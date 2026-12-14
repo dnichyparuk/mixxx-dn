@@ -103,26 +103,26 @@ sequenceDiagram
 
     UI->>CRW: newTrack(pTrack, stemMask)
     CRW->>SSP: SoundSourceProxy(pTrack).openAudioSource(OpenParams)
-    alt ChannelCount > stereo && Stems Enabled && !bypassCachedStems
-        SSP->>RES: resolveCachedStem(pTrack, originalUrl)
+    alt params.stemCacheSubstitution() && (ChannelCount > stereo || stemMask != 0) && Stems Enabled && track not bypassed
+        SSP->>RES: resolveForTrack(*pTrack) (fast path only, no decoding)
         alt Cache Hit (valid .stem.mp4)
-            RES-->>SSP: StemLease(cachedStemUrl)
+            RES-->>SSP: ResolvedStemSource(cachedStemUrl, stemInfos, lease)
             SSP->>STEM: open(cachedStemUrl, OpenParams)
             alt STEM open OK & verifyReadable()
-                SSP->>TRK: updateStreamInfoFromSource(streamInfo, effectiveStemFilePath)
-                Note over TRK: Imports StemInfo from cachedStemUrl,<br/>WITHOUT changing Track::getLocation() or Track::getType()
-                SSP-->>CRW: AudioSourceTrackProxy(pTrack, pSoundSourceSTEM, StemLease)
+                SSP->>TRK: setResolvedStemInfo(resolved.stemInfos)
+                Note over TRK: Sets StemInfo from the cache index,<br/>WITHOUT changing Track::getLocation(), getType(),<br/>sample rate or bitrate (see 5.3)
+                SSP-->>CRW: StemLeaseAudioSource(AudioSourceTrackProxy(pTrack, pSoundSourceSTEM), lease)
             else STEM corrupted / read error
-                SSP->>RES: markCorrupted(cachedStemUrl)
+                SSP->>RES: reportCorrupted(cachedStemUrl)
                 SSP->>ORIG: Fallback open(originalUrl, OpenParams)
-                SSP->>TRK: updateStreamInfoFromSource(origStreamInfo, std::nullopt)
+                SSP->>TRK: updateStreamInfoFromSource(origStreamInfo) + clear resolved StemInfo
                 SSP-->>CRW: AudioSourceTrackProxy(pTrack, pOriginalSoundSource)
             end
-        else Cache Miss
+        else Cache Miss (or binding stale → background re-verification queued)
             SSP->>ORIG: open(originalUrl, OpenParams)
             SSP-->>CRW: AudioSourceTrackProxy(pTrack, pOriginalSoundSource)
         end
-    else Stereo-only (Sampler/Preview) or Stems Disabled
+    else Plain stereo without stemMask (Sampler/Preview), caller did not opt in (analysis, menu probe), or Stems Disabled
         SSP->>ORIG: open(originalUrl, OpenParams)
         SSP-->>CRW: AudioSourceTrackProxy(pTrack, pOriginalSoundSource)
     end
@@ -135,9 +135,9 @@ sequenceDiagram
 
 ### 3.1. Architectural Requirements and GPLv2 Compatibility
 
-Mixxx is licensed under **GPLv2**. Directly linking Mixxx core against ML runtimes (ONNX Runtime, PyTorch/LibTorch, TensorRT, Apache 2.0 CoreML wrappers, or proprietary CUDA libraries) introduces three major issues:
+Mixxx is licensed under **GPL version 2 or (at your option) any later version** (see `LICENSE`). Directly linking Mixxx core against ML runtimes (ONNX Runtime, PyTorch/LibTorch, TensorRT, Apache 2.0 CoreML wrappers, or proprietary CUDA libraries) introduces three major issues:
 
-1. **License conflict**: Apache 2.0 is incompatible with GPLv2-only; proprietary SDKs are incompatible with GPLv2.
+1. **License conflict**: Apache 2.0 code is incompatible with GPLv2 but compatible with GPLv3, so linking it in-process would force the combined binary to be distributed under GPLv3 — a licensing decision for the Mixxx project, not for this feature. Proprietary SDKs (e.g. CUDA runtime components) are incompatible with any GPL version.
 2. **Fault isolation**: ML engines and GPU drivers are prone to OOM, hangs, and segfaults. An in-process plugin crash would bring down Mixxx in the middle of a live DJ set.
 3. **Distribution size and ABI**: Demucs models are hundreds of megabytes, and CUDA/ROCm/DirectML dependencies are platform-specific.
 
@@ -215,7 +215,10 @@ To integrate existing tools (`stemgen`, `demucs` + `ni-stem`, custom scripts) wi
      {"type":"done","model":"htdemucs","version":"4.0.1"}
      ```
    - For third-party CLIs without JSON output, the parser supports a fallback regex defined in the profile (e.g. `(\d+)%`) or indeterminate progress mode (`-1.0f`).
-3. **Clean cancellation**: when `cancelFlag` is set, sends `SIGTERM` (on Windows: `CTRL_BREAK_EVENT` / closing a Job Object), followed by `kill()` after a 3-second timeout. The temporary `.part` file is guaranteed to be removed by `StemCacheManager`.
+3. **Clean cancellation**:
+   - **POSIX**: the child is started in its own process group; on cancel, send `SIGTERM` to the group, then `SIGKILL` after a 3-second timeout (so Python/FFmpeg grandchildren also die).
+   - **Windows**: `QProcess::terminate()` only posts `WM_CLOSE` (ignored by console apps), and `CTRL_BREAK_EVENT` requires `CREATE_NEW_PROCESS_GROUP`. Instead, the child is assigned to a **Job Object** with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (via `QProcess::setCreateProcessArgumentsModifier()` with `CREATE_SUSPENDED`, then `AssignProcessToJobObject()` + `ResumeThread()`). Cancel = `TerminateJobObject()`; the whole process tree is also killed automatically if Mixxx crashes.
+   - The temporary `.part` file is guaranteed to be removed by `StemCacheManager`.
 4. **Security**: arguments are passed strictly via `QProcess::start(program, QStringList args)` (never through a shell like `/bin/sh -c` or `cmd.exe`), preventing command injection through track filenames.
 
 ### 3.4. Stable C ABI for Native Plugins (`include/mixxx_stem_plugin_v1.h`)
@@ -314,15 +317,19 @@ A critical Mixxx behavior: whenever a user edits metadata (comments, rating, BPM
 **Proposed solution — two-level addressing (`Track/File Fast-Path` + `Audio Content Key`)**:
 
 1. **Tag-invariant audio key (`audio_fingerprint`)**:
-   - Computed from decoded PCM audio (or tag-stripped audio payload): e.g., `SHA-256` of `(sample_rate, channel_count, total_frames, PCM slices: first 2 s + middle 2 s + last 2 s)`. Decoding 6 seconds via `SoundSourceProxy` takes ~15–30 ms and is **completely invariant to ID3/APEv2/MP4/Vorbis tag edits and file renames**.
+   - Computed from decoded PCM audio: `SHA-256` of `(sample_rate, channel_count, total_frames, PCM of the first 10 s decoded sequentially from frame 0)`. It is **invariant to ID3/APEv2/MP4/Vorbis tag edits and file renames**.
+   - **No seeks**: sampling the middle/end of the file is avoided because seeking is not guaranteed to be sample-exact across decoders (or decoder versions), which would make the fingerprint unstable. `total_frames` still detects truncation/extension of the audio.
+   - **Cost is decoder-dependent**: opening a source can be much more expensive than decoding 10 s (e.g. the MP3 source scans the whole file on open to build its seek table), so a fingerprint can take tens to hundreds of milliseconds. It is therefore **never computed on the deck-load path** (see point 3).
+   - The fingerprint decode opens the original file through `SoundSourceProxy` **without** setting the `stemCacheSubstitution` opt-in flag (see 5.2), so it cannot recurse into the resolver.
 2. **Cache entry key (`cache_key`)**:
    ```text
    cache_key = SHA-256(audio_fingerprint + "|" + provider_id + "|" + model_id + "|" + codec_profile + "|" + stem_format_version)
    ```
 3. **Fast lookup on track open (`CachingReaderWorker::loadTrack`)**:
-   - To avoid decoding 6 seconds on every deck load, `stems_cache.sqlite` indexes `(canonical_path, file_size, mtime_utc) -> cache_key` and `track_id -> cache_key`.
-   - **Fast-path (< 0.5 ms)**: if `(canonical_path, file_size, mtime_utc)` match, immediately return the `.stem.mp4` path and verify its existence on disk.
-   - **Tag-edit recovery path**: if `mtime_utc` or `file_size` changed (the user edited a tag) while `track_id` or `canonical_path` exists in the index, recompute `audio_fingerprint`. If it matches the stored `audio_fingerprint`, update `(file_size, mtime_utc)` in the index and **preserve the cache without regeneration**. If the underlying audio payload actually changed, treat it as a cache miss.
+   - `stems_cache.sqlite` indexes `(canonical_path, profile_id) -> (source_size, source_mtime, cache_key)` and `track_id -> cache_key` (see 4.2).
+   - **Fast-path (< 0.5 ms, the only path used during deck load)**: if `(canonical_path, file_size, mtime_utc)` match for the active profile, immediately return the `.stem.mp4` path and verify its existence on disk.
+   - **Tag-edit recovery path (off the load path)**: if `mtime_utc` or `file_size` changed (e.g. the user edited a tag) while `track_id` or `canonical_path` exists in the index, the current load is treated as a **cache miss** (the original plays) and a low-priority **re-verification job** is queued in `StemGenerationScheduler`. That job recomputes `audio_fingerprint` on the scheduler thread; if it matches the stored fingerprint, it updates `(file_size, mtime_utc)` and **preserves the cache without regeneration** — the stems are used from the next load on (Wave 2: hot-swapped). If the audio payload actually changed, the binding is dropped and the entry becomes eligible for LRU eviction.
+   - Tag edits made by Mixxx itself (`exportTrackMetadataBeforeSaving()`) can trigger re-verification proactively right after export, so the binding is usually refreshed before the next load.
 
 ### 4.2. Cache Directory Layout and SQLite Index Schema
 
@@ -345,6 +352,11 @@ Default location: `<UserSettings::getSettingsPath()>/stems_cache/` (configurable
 - Zero SQLite lock contention with `TrackDAO` / `AnalysisDao`.
 
 ```sql
+-- Executed on every connection open:
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;   -- required, otherwise ON DELETE CASCADE is silently ignored
+PRAGMA busy_timeout = 2000;
+
 CREATE TABLE stem_entries (
     cache_key          TEXT PRIMARY KEY,
     audio_fingerprint  TEXT NOT NULL,
@@ -364,14 +376,17 @@ CREATE TABLE stem_entries (
 
 CREATE TABLE track_stem_bindings (
     track_id           INTEGER,             -- optional (may be NULL for files outside library)
-    canonical_path     TEXT PRIMARY KEY,
+    canonical_path     TEXT NOT NULL,
+    profile_id         TEXT NOT NULL,       -- provider_id|model_id|codec_profile|stem_format_version
     source_size_bytes  INTEGER NOT NULL,
     source_mtime_utc   INTEGER NOT NULL,
     audio_fingerprint  TEXT NOT NULL,
-    cache_key          TEXT NOT NULL REFERENCES stem_entries(cache_key) ON DELETE CASCADE
+    cache_key          TEXT NOT NULL REFERENCES stem_entries(cache_key) ON DELETE CASCADE,
+    PRIMARY KEY (canonical_path, profile_id) -- one binding per file AND per profile,
+                                             -- so ALAC/AAC or different models coexist
 );
 
-CREATE INDEX idx_bindings_track_id ON track_stem_bindings(track_id);
+CREATE INDEX idx_bindings_track_id ON track_stem_bindings(track_id, profile_id);
 CREATE INDEX idx_entries_lru ON stem_entries(pinned, last_accessed_utc);
 ```
 
@@ -391,7 +406,16 @@ To ensure `CachingReaderWorker`, `AnalyzerThread`, and the DB never observe part
 
 - Preferences define a max cache size quota (e.g., default `10 GB` or `Unlimited`) and an optional TTL.
 - When `commitGeneratedStem()` exceeds the quota, LRU eviction runs ordered by `last_accessed_utc ASC`, skipping rows with `pinned = 1` and entries holding active **in-memory leases**.
-- **Active Lease Pinning**: `StemCacheManager` maintains an in-memory `std::unordered_map<QString /*cache_key*/, std::atomic<int> /*active_leases*/>` (guarded by a lightweight `QMutex`, accessed **only** on `open`/`close` in non-RT threads). When `SoundSourceProxy` opens a cached stem, it receives an RAII `StemCacheLease` stored inside `AudioSourceTrackProxy` (or an `AudioSource` wrapper). While a track is loaded in a deck or being analyzed, `active_leases > 0`, ensuring LRU eviction **never deletes a file out from under an open handle** (critical on Windows due to file locking and on POSIX for seek/reopen).
+- **Active Lease Pinning**: `StemCacheManager` maintains an in-memory `QHash<QString /*cache_key*/, int /*active_leases*/>` guarded by a `QMutex` (a plain `int` is sufficient because every access already holds the mutex; accessed **only** on `open`/`close` in non-RT threads). When `SoundSourceProxy` opens a cached stem, it wraps the returned `AudioSourceTrackProxy` in a small `StemLeaseAudioSource` (`src/stems/cache/`, derived from the existing `mixxx::AudioSourceProxy`) that owns the RAII `StemCacheLease` — `AudioSourceTrackProxy` itself is **not modified**. While a track is loaded in a deck or being analyzed, `active_leases > 0`, ensuring LRU eviction **never deletes a file out from under an open handle** (critical on Windows due to file locking and on POSIX for seek/reopen).
+
+### 4.5. Threading Model of the Cache Index
+
+The index is accessed from several threads: one `CachingReaderWorker` per deck, `AnalyzerThread`(s), the `StemGenerationScheduler` worker, and the GUI thread. A `QSqlDatabase` connection must not be shared across threads, so:
+
+- `StemCacheManager` owns a dedicated `mixxx::DbConnectionPool` for `stems_cache.sqlite` (independent from the library pool). Every non-GUI thread that touches the index obtains its **thread-local connection** via `DbConnectionPooler`, exactly like other Mixxx worker threads.
+- Writes are short single-statement transactions; WAL + `busy_timeout` handle concurrent readers/writers. Updating `last_accessed_utc` on load is a fire-and-forget write on the worker thread.
+- **The GUI thread never runs SQL**. `StemCacheManager` maintains an in-memory snapshot `QHash<TrackId, StemCacheStatus>` (status + parsed `stem_info_json`), filled once at startup and updated on commit/evict/delete. `WTrackMenu`, the library status column, and `DlgPrefStems` read only this snapshot (mutex-protected, O(1)).
+- The RT audio thread never touches the cache (see 5.5).
 
 ---
 
@@ -415,10 +439,12 @@ This separation guarantees that:
 
 ### 5.2. Interception Point in `SoundSourceProxy::openAudioSource()`
 
-A lightweight injectable resolver interface is introduced (following the same static pattern as `s_soundSourceProviders` in `SoundSourceProxy` — initialized in `CoreServices::initialize()`, cleared in `CoreServices::finalize()`, and `nullptr` by default so all existing unit tests remain unaffected):
+A lightweight injectable resolver interface is introduced (following the same static pattern as `s_soundSourceProviders` in `SoundSourceProxy` — initialized in `CoreServices::initialize()`, cleared in `CoreServices::finalize()`, and `nullptr` by default so all existing unit tests remain unaffected).
+
+The header lives in the isolated module (`src/stems/istemresolver.h`). It is a dependency-free pure interface; `soundsourceproxy.{h,cpp}` include it and use `s_pStemResolver` **only under `#ifdef __STEM_CACHE__`**, so with `-DSTEM_CACHE=OFF` neither the header nor the module is referenced.
 
 ```cpp
-// src/sources/istemresolver.h
+// src/stems/istemresolver.h
 namespace mixxx {
 
 struct ResolvedStemSource {
@@ -438,23 +464,35 @@ class IStemResolver {
 } // namespace mixxx
 ```
 
-An optional flag is added to `mixxx::AudioSource::OpenParams` (`src/sources/audiosource.h`, under `#ifdef __STEM__`):
-- `bool allowCachedStemSubstitution() const` (defaults to `true` when requesting `channelCount == ChannelCount::stem()` or `kAnalysisMaxChannels`, and `false` when the user explicitly disables stems for a deck or in preferences).
+An **opt-in** flag is added to `mixxx::AudioSource::OpenParams` (`src/sources/audiosource.h`, under `#ifdef __STEM_CACHE__`):
+- `void setStemCacheSubstitution(bool)` / `bool stemCacheSubstitution() const`, **default `false`**.
+
+Opt-in (rather than opt-out) is deliberate: `openAudioSource()` has several callers that request 8 channels but must **not** be substituted, and any future caller gets the original file by default:
+
+| Caller | Requested channels | Opt-in? | Reason |
+|---|---|---|---|
+| `CachingReaderWorker::loadTrack()` (deck/sampler/preview load) | `m_maxSupportedChannel` + `stemMask` | **Yes** (1-line seam) | The only playback path that should hear cached stems. |
+| `AnalyzerThread` — stem waveform rebuild job (`trackStemsReady`) | `kAnalysisMaxChannels` (8) | **Yes**, only for waveform-only stem jobs | Produces the 4-stem waveform for `WaveformRendererStem`. |
+| `AnalyzerThread` — regular analysis (BPM, key, ReplayGain, beats) | `kAnalysisMaxChannels` (8) | **No** | Analysis must run on the original audio: the sum of separated stems is not bit-identical (and lossy for AAC), so BPM/key/gain/beatgrid would drift from the original. |
+| `WTrackMenu::generateTrackLoadMenu()` probe (`src/widget/wtrackmenu.cpp:948-957`) | `kMaxEngineChannelInputCount` (8) on the **GUI thread** | **No** | Must not open 4 FFmpeg streams to build a menu; cached stem info comes from the in-memory snapshot instead (see 6.3). |
+| Fingerprint decode, metadata import, tests | any | **No** | Always operate on the original file. |
 
 **`SoundSourceProxy::openAudioSource(params)` algorithm**:
 1. Check if the track is already a native `.stem.mp4` (`m_pSoundSource->getType() == "stem.mp4"` or `StemInfoImporter::hasStemFileExtension(...)`). If so, follow the standard path without invoking the resolver.
-2. Check substitution preconditions:
+2. Check substitution preconditions (single rule, used consistently in 2.2 and here):
    - `s_pStemResolver != nullptr`;
+   - `params.stemCacheSubstitution() == true` (caller opted in);
    - global setting `[Stems], use_cached_stems == true`;
-   - `params.allowCachedStemSubstitution() == true`;
-   - more than 2 channels requested (`params.getSignalInfo().getChannelCount() > ChannelCount::stereo()`) OR a non-empty `params.stemMask()` is provided (for samplers/preview decks requesting plain stereo without a mask, substitution is **skipped**, saving CPU on decoding 4 streams).
-3. Call `s_pStemResolver->resolveForTrack(*m_pTrack)`.
+   - the track is not in the per-track bypass set (see 5.4);
+   - more than 2 channels requested (`getChannelCount() > ChannelCount::stereo()`, i.e. main decks) **OR** a non-empty `params.stemMask()` (a single stem loaded into a stereo deck/sampler via `WTrackStemMenu`; `SoundSourceSTEM` then mixes the selected stems down to stereo, `src/sources/soundsourcestem.cpp:178-209`).
+   - A **plain stereo request without a mask** (samplers/preview decks loading the full track) is **not** substituted: the original stereo file is already the correct audio, and decoding 4 streams would only cost CPU.
+3. Call `s_pStemResolver->resolveForTrack(*m_pTrack)` (fast path only — never decodes; see 4.1).
 4. On **Cache Hit**:
    - Instantiate `SoundSourceSTEM(resolved.stemFileUrl)` via `SoundSourceProviderSTEM`.
    - Call `pStemSource->open(OpenMode::Strict, params)` and `pStemSource->verifyReadable()`.
    - **Success**:
      - Update `StemInfo` on `m_pTrack` from `resolved.stemInfos` (without overwriting the original `Track::getType()` or `bitrate`; see 5.3).
-     - Return `AudioSourceTrackProxy` (extended to hold `resolved.cacheLease`), which closes `pStemSource` and releases the lease upon destruction.
+     - Return `StemLeaseAudioSource(AudioSourceTrackProxy::create(m_pTrack, pStemSource), resolved.cacheLease)`, which closes `pStemSource` and releases the lease upon destruction (see 4.4).
    - **Open/read failure (corrupted cache)**:
      - Call `s_pStemResolver->reportCorrupted(resolved.stemFileUrl)` (marks entry corrupted for cleanup).
      - **Seamlessly fall back** to `openSoundSource(params)` on the original `m_url`.
@@ -478,12 +516,15 @@ This is a critical detail in the existing codebase (`src/track/track.cpp:1953-20
 ### 5.4. `WaveformRendererStem`, `AnalyzerWaveform`, and `EngineDeck` Compatibility
 
 Because `Track::getStemInfo()` and `Track::hasStem()` are populated whenever a valid cached stem is present:
-- **`EngineDeck::slotTrackLoaded()`** (`src/engine/channels/enginedeck.cpp:108`) sees `pNewTrack->getStemInfo().size() == 4` and sets `m_pStemCount` = 4.
+- **`EngineDeck::slotTrackLoaded()`** (`src/engine/channels/enginedeck.cpp:93`) sees `pNewTrack->getStemInfo().size() == 4` and sets `m_pStemCount` = 4.
 - **`BaseTrackPlayerImpl::slotTrackLoaded()`** (`src/mixer/basetrackplayer.cpp:733`) automatically sets `m_pStemColors[0..3]` from `StemInfo` (Drums/Bass/Other/Vocals colors).
-- **`AnalyzerWaveform::shouldAnalyze()`** (`src/analyzer/analyzerwaveform.cpp:108, 156`) detects `isStemTrack == true` and `!waveformHasStemData`, and when `AnalyzerThread` runs (opening the track via `SoundSourceProxy` with `kAnalysisMaxChannels`), it generates the full 4-stem waveform automatically.
+- **`AnalyzerWaveform::shouldAnalyze()`** (`src/analyzer/analyzerwaveform.cpp:108, 156`) detects `isStemTrack == true` and `!waveformHasStemData`; the **waveform-only stem job** (the only analysis that opts into substitution, see 5.2) then generates the full 4-stem waveform. Regular analysis (BPM, key, ReplayGain, beats) keeps reading the original file.
+- **Stale stem waveform after eviction/deletion**: `shouldAnalyze()` regenerates only in the direction "stem track without stem waveform" (`analyzerwaveform.cpp:149-158`); it does **not** regenerate when a stored waveform has stem data but the track no longer has stems. Therefore, whenever `StemCacheManager` evicts or deletes an entry of a **non-native** track, `StemService` clears the track's resolved `StemInfo` and deletes the stored waveform analysis for that track (via `AnalysisDao`, on a non-GUI thread), so the next load/analysis rebuilds a plain stereo waveform. This is done inside `src/stems/` and needs no change to `AnalyzerWaveform`.
 - **`allshader::WaveformRendererStem::preprocessInner()`** (`src/waveform/renderers/allshader/waveformrendererstem.cpp:125-150`) renders the 4 stems automatically while `WaveformRendererRGB` and other renderers yield to it.
-- **Per-deck stem bypass toggle**:
-  - A deck-level `ControlPushButton` `[ChannelN], stem_cache_bypass` (and/or a "Load Original (Stereo)" action in `WTrackStemMenu`) sets `config.setAllowCachedStemSubstitution(false)` in `CachingReaderWorker::loadTrack()`. `SoundSourceProxy` opens the original stereo file, `CachingReader` reports `ChannelCount::stereo()`, and `EngineDeck` plays standard stereo with zero RT engine modifications.
+- **Bypass ("Load Original (Stereo)") — per track, resolver-side in Wave 1**:
+  - `SoundSourceProxy::openAudioSource()` does not know which deck it is loading for, so a per-deck bypass would require passing the deck group through `CachingReaderWorker` and `OpenParams` (more engine-side edits). Wave 1 therefore implements the bypass **per track** inside `StemService`: the "Load Original (Stereo)" action (track load menu / `WTrackStemMenu`) adds the `TrackId` to an in-memory bypass set and loads the track; the resolver returns `std::nullopt` for tracks in that set. A "Use Cached Stems" action removes it. The set is session-scoped (cleared on restart).
+  - `SoundSourceProxy` then opens the original stereo file, `CachingReader` reports `ChannelCount::stereo()`, and `EngineDeck` plays standard stereo with zero RT engine modifications.
+  - A deck-level control (`[ChannelN], stem_cache_bypass`) is deferred to Wave 2, which modifies the engine anyway.
 
 ### 5.5. Real-Time Safety Guarantees
 
@@ -555,8 +596,8 @@ Modeled on `TrackAnalysisScheduler` (`src/analyzer/trackanalysisscheduler.h`) an
      - **Cancel Stem Generation** (when queued or running).
      - **Delete Cached Stems** (removes from `StemCacheManager` and clears `m_stemInfo` for non-native tracks).
    - **Integration with `WTrackMenu::generateTrackLoadMenu()`**:
-     - Currently lines 949–957 open the audio source to probe `StemInfo` if `!pTrack->hasStreamInfoFromSource()`.
-     - For cached tracks, a fast non-blocking lookup in `StemCacheManager` (reading cached `stem_info_json` from `stems_cache.sqlite` without opening FFmpeg) instantly populates `WTrackStemMenu` (Drums / Bass / Other / Vocals) plus an optional "Load Original (Stereo)" action.
+     - Currently lines 948–957 open the audio source on the **GUI thread** with `kMaxEngineChannelInputCount` channels to probe `StemInfo` if `!pTrack->hasStreamInfoFromSource()`. This probe does not opt into substitution (5.2), so it keeps opening only the original file.
+     - Under `#ifdef __STEM_CACHE__`, a short seam asks `StemTrackMenuAdapter` first: if the in-memory snapshot (4.5) has stem info for this non-native track, it calls `pTrack->setResolvedStemInfo(...)` (no SQL, no FFmpeg) so `hasStem()` becomes true and `WTrackStemMenu` (Drums / Bass / Other / Vocals) is populated instantly, plus "Load Original (Stereo)" / "Use Cached Stems" actions.
 
 2. **Library status and progress indication**:
    - Mirroring how `Library::onTrackAnalyzerProgress(TrackId, AnalyzerProgress)` updates progress in `DlgAnalysis` / `BaseTrackTableModel`:
@@ -568,7 +609,7 @@ Modeled on `TrackAnalysisScheduler` (`src/analyzer/trackanalysisscheduler.h`) an
    - Compact queue progress indicator (in the sidebar mirroring `AnalysisFeature::setTitleProgress(current, total)`, or in the status bar).
 
 3. **Preferences page `DlgPrefStems` in `DlgPreferences` (`src/preferences/dialog/dlgpreferences.{h,cpp}`)**:
-   - Subclasses `DlgPreferencePage`, registered in `DlgPreferences` under `#ifdef __STEM__`.
+   - Subclasses `DlgPreferencePage`, registered in `DlgPreferences` under `#ifdef __STEM_CACHE__`.
    - Sections:
      - **Playback**: `[x] Automatically use cached stems when loading a track to a deck`.
      - **Provider & Model**: provider selector (`CLI: stemgen`, `CLI: Custom`, `Native Plugin`), executable/plugin path, model selector (`htdemucs`, `htdemucs_ft`, ...), compute device (`Auto / CPU / CUDA / ROCm / CoreML / DirectML`), container codec (`ALAC Lossless` / `AAC 256 kbps`), and a **"Test Provider"** button.
@@ -582,11 +623,13 @@ Modeled on `TrackAnalysisScheduler` (`src/analyzer/trackanalysisscheduler.h`) an
 | Risk | Impact | Mitigation |
 |---|---|---|
 | **Beatgrid and cue-point drift** due to AAC encoder priming delay or sample rate mismatch in `.stem.mp4` | Critical (out-of-sync live set) | Pass original `targetSampleRate`; default to ALAC (0 delay) in Stage 1A and validate MP4 `elst` + frame alignment in Stage 1B (`commitGeneratedStem()`); fall back to original on `sampleRate` mismatch. |
-| **Cache invalidation after editing ID3/Vorbis/MP4 tags** | High (minutes of redundant ML work) | Two-level key: fast-path `(path, size, mtime)` + fallback check via tag-invariant PCM `audio_fingerprint`, updating `track_stem_bindings` without re-running inference. |
+| **Cache invalidation after editing ID3/Vorbis/MP4 tags** | High (minutes of redundant ML work) | Two-level key: fast-path `(path, size, mtime)` on load + background re-verification via tag-invariant PCM `audio_fingerprint` (never on the load path), updating `track_stem_bindings` without re-running inference. |
+| **Analysis results computed from stems instead of the original** | High (BPM/key/ReplayGain/beatgrid drift) | `OpenParams::stemCacheSubstitution` is opt-in; only deck loading and the waveform-only stem job opt in. |
+| **Concurrent SQLite access from several threads** | Medium (lock errors, GUI stalls) | Dedicated `DbConnectionPool` with thread-local connections, WAL + `busy_timeout`; GUI reads an in-memory snapshot only (4.5). |
 | **Audio dropouts (xruns)** during background generation while playing | Critical | Optional auto-pause when any deck is playing (`pause_during_playback`, especially for CPU-only); lowered OS process priority (`BELOW_NORMAL_PRIORITY_CLASS` / `nice`); 1 worker by default; complete isolation from the RT audio thread. |
 | **ML engine crash / OOM crashes Mixxx** | Critical | Out-of-process execution (`QProcess` for CLI and optional `mixxx-stem-host` for C ABI plugins). On worker crash, the job is marked `Failed` while Mixxx keeps running. |
-| **GPLv2 license violation** when loading Apache 2.0 / proprietary ML libraries | Legal (upstream blocker) | Strict process boundary (CLI/IPC) for non-GPLv2 backends; explicit documentation of GPLv2-compatible licensing requirements for in-process C ABI plugins. |
-| **Deleting `.stem.mp4` out from under a playing deck** during LRU eviction | High (audio dropout) | RAII `StemCacheLease` with in-memory refcounting held by `AudioSourceTrackProxy` for the entire lifetime of the open `AudioSource`. |
+| **GPL license violation** when loading Apache 2.0 / proprietary ML libraries in-process (Mixxx is GPLv2-or-later; Apache 2.0 would force GPLv3 for the combined work, proprietary SDKs are incompatible with any GPL version) | Legal (upstream blocker) | Strict process boundary (CLI/IPC) for non-GPL backends; explicit documentation of licensing requirements for in-process C ABI plugins (Wave 2). |
+| **Deleting `.stem.mp4` out from under a playing deck** during LRU eviction | High (audio dropout) | RAII `StemCacheLease` with in-memory refcounting held by the `StemLeaseAudioSource` wrapper for the entire lifetime of the open `AudioSource`. |
 | **UI / `SoundSourceProxy` inconsistency on corrupted cache** | Medium | Pre-publish validation before atomic `rename` + automatic `reportCorrupted()` and fallback to the original file with cleanup of transient `m_stemInfo`. |
 
 ---
@@ -604,32 +647,38 @@ src/stems/
 ├── stems.cmake                  # STEM_CACHE option, module sources, and unit tests
 ├── istemresolver.h              # Minimal DIP interface consumed by SoundSourceProxy
 ├── stemservice.{h,cpp}          # Single lifecycle facade for CoreServices
-├── cache/                       # StemCacheManager, StemCacheLease, audio_fingerprint
+├── cache/                       # StemCacheManager, StemCacheLease, StemLeaseAudioSource, audio_fingerprint
 ├── providers/                   # StemGeneratorProvider, CliStemGeneratorProvider (+ Wave 2: Native C ABI)
 ├── scheduler/                   # StemGenerationScheduler
 └── ui/                          # DlgPrefStems, StemTrackMenuAdapter, StemLibraryStatusAdapter
 ```
 
-- `CMakeLists.txt` gets a single hook `include(src/stems/stems.cmake)` guarded by the `STEM_CACHE` option (defining `#ifdef __STEM_CACHE__`).
+- `CMakeLists.txt` gets a single hook `include(src/stems/stems.cmake)` placed **after** the existing `STEM` option block (`CMakeLists.txt:2984-2989`).
+- `STEM_CACHE` depends on `STEM` (it reuses `SoundSourceSTEM`, `StemInfo`, and `WaveformRendererStem`): it is declared with `default_option(STEM_CACHE "Generated stems cache" "STEM")` and is forced `OFF` when `STEM` is off. When enabled it defines `__STEM_CACHE__` on `mixxx-lib` (and `mixxx-qml-lib` if needed).
 - With `-DSTEM_CACHE=OFF`, the project must build identically to clean upstream Mixxx.
 
 ### 8.2. Thin Seams Map in Upstream Files (Wave 1)
 
 No business logic is placed in existing Mixxx files — only short delegation points under `#ifdef __STEM_CACHE__`:
 
-| Upstream File | Patch Size | Isolation Mechanism |
-|---|---|---|
-| `CMakeLists.txt` | ~3–5 lines | `include(src/stems/stems.cmake)` |
-| `src/coreservices.{h,cpp}` | ~10 lines | Single `m_pStemService` member + `initialize()`, `stopPendingTasks()`, `finalize()` calls |
-| `src/sources/soundsourceproxy.{h,cpp}` | ~15 lines | Depends only on `IStemResolver` (DIP); single hook in `openAudioSource()` |
-| `src/track/track.{h,cpp}` | ~8 lines | Single `setResolvedStemInfo()` method without `markDirty()`, emits `stemsUpdated()` |
-| `src/widget/wtrackmenu.{h,cpp}` | ~8 lines | Delegates to `StemTrackMenuAdapter` (`src/stems/ui/`) |
-| `src/preferences/dialog/dlgpreferences.{h,cpp}` | ~5 lines | Registers `DlgPrefStems` page (`src/stems/ui/`) |
-| `src/library/...` *(status column)* | ~10 lines | Delegates status/progress formatting to `StemLibraryStatusAdapter` |
+| # | Upstream File | Patch Size | Isolation Mechanism |
+|---|---|---|---|
+| 1 | `CMakeLists.txt` | ~3–5 lines | `include(src/stems/stems.cmake)` after the `STEM` option block |
+| 2 | `src/coreservices.{h,cpp}` | ~10 lines | Single `m_pStemService` member + `initialize()`, `stopPendingTasks()`, `finalize()` calls |
+| 3 | `src/sources/audiosource.h` | ~8 lines | Opt-in `OpenParams::setStemCacheSubstitution()` / `stemCacheSubstitution()` (default `false`) |
+| 4 | `src/sources/soundsourceproxy.{h,cpp}` | ~20 lines | Depends only on `IStemResolver` (DIP); `setStemResolver()` + single hook in `openAudioSource()` |
+| 5 | `src/engine/cachingreader/cachingreaderworker.cpp` | ~3 lines | `config.setStemCacheSubstitution(true)` in `loadTrack()` — worker (non-RT) thread only |
+| 6 | `src/analyzer/analyzerthread.cpp` (+ scheduled-track flag) | ~5–10 lines | Opt in only for waveform-only stem rebuild jobs |
+| 7 | `src/track/track.{h,cpp}` | ~8 lines | Single `setResolvedStemInfo()` method without `markDirty()`, emits `stemsUpdated()` |
+| 8 | `src/widget/wtrackmenu.{h,cpp}` | ~10 lines | `Stems` submenu + load-menu stem info from snapshot, delegated to `StemTrackMenuAdapter` (`src/stems/ui/`) |
+| 9 | `src/preferences/dialog/dlgpreferences.{h,cpp}` | ~5 lines | Registers `DlgPrefStems` page (`src/stems/ui/`) |
+| 10 | `src/library/...` *(status column)* | ~10 lines | Delegates status/progress formatting to `StemLibraryStatusAdapter` |
+
+All hooks are guarded by `#ifdef __STEM_CACHE__`.
 
 ### 8.3. Zero-Touch Upstream Hotspots in Wave 1
 
-- **`src/engine/`** (`EngineBuffer`, `CachingReader`, `EngineMixer`) — **0 lines changed** (Hot-Swap is isolated to Wave 2).
+- **Real-time engine code** (`EngineBuffer`, `EngineDeck`, `CachingReader::process()`, `EngineMixer`) — **0 lines changed** (Hot-Swap is isolated to Wave 2). The only `src/engine/` edit in Wave 1 is the ~3-line opt-in in `CachingReaderWorker::loadTrack()`, which runs on the non-RT worker thread.
 - **`res/schema.xml` and `TrackDAO`** — **0 lines changed** (separate `stems_cache.sqlite`, zero conflicts with `mixxxdb.sqlite` migrations).
 - **`res/skins/*` and `res/qml/*`** — **0 lines changed** (leverages existing `Track::m_stemInfo`, `SoundSourceSTEM`, and `WaveformRendererStem`).
 
@@ -655,8 +704,8 @@ Wave goal: deliver a complete, live-set-safe end-to-end pipeline for generating 
    - `StemGeneratorProvider` + `CliStemGeneratorProvider` (shell-free `QProcess`, JSON-lines progress, cancellation, `stemgen`/`demucs` preset targeting **ALAC Lossless** with zero encoder delay).
    - `StemSourceResolver` (`IStemResolver`).
 2. **Transparent substitution on track open**:
-   - Hook in `SoundSourceProxy::openAudioSource()` (audio-only when `> 2` channels or `stemMask` requested, leaving `Track::getLocation()` and `Track::getType()` untouched).
-   - `Track::setResolvedStemInfo()` + automatic fallback to original on missing/corrupted cache + bypass toggle (`stem_cache_bypass` / "Load Original (Stereo)" in `WTrackStemMenu`).
+   - Opt-in `OpenParams::stemCacheSubstitution` (set only by `CachingReaderWorker::loadTrack()` and the waveform-only stem job) and hook in `SoundSourceProxy::openAudioSource()` (when `> 2` channels or a `stemMask` is requested, leaving `Track::getLocation()` and `Track::getType()` untouched).
+   - `Track::setResolvedStemInfo()` + automatic fallback to original on missing/corrupted cache + per-track bypass ("Load Original (Stereo)" / "Use Cached Stems", resolver-side, session-scoped).
    - Wire `StemService` into `CoreServices` (`initialize()` / `finalize()`).
 3. **Scheduler, waveforms, and UI**:
    - `StemGenerationScheduler` (1 worker default, lowered OS priority, optional auto-pause on deck `play` — allows parallel GPU generation when unchecked).
@@ -706,7 +755,7 @@ Estimates are expressed in **person-days (p/d)** for an experienced C++/Qt devel
 | 1A.1 | `src/stems/` scaffold, `stems.cmake`, `CMakeLists.txt` & `CoreServices` seams, `StemService` facade | S | 0.5 | 1.0 | 1.5 | `-DSTEM_CACHE=ON/OFF` option, service lifecycle |
 | 1A.2 | `StemCacheManager`: `stems_cache.sqlite` (WAL), atomic `.tmp` → `rename`, `StemCacheLease`, LRU quota, `audio_fingerprint` (tag-edit resilience) | L | 2.0 | 3.0 | 4.5 | Cross-platform `rename`/Windows locking and basic ALAC `.stem.mp4` validation |
 | 1A.3 | Provider layer: `StemGeneratorProvider`, `StemGeneratorRegistry`, `CliStemGeneratorProvider` (`QProcess`, JSON-lines, cancellation, ALAC `stemgen`/`demucs` preset) | M | 1.5 | 2.5 | 3.5 | Process cancellation on Windows (Job Object) & POSIX, progress parsing, provider test |
-| 1A.4 | Transparent substitution: `IStemResolver`, `SoundSourceProxy::openAudioSource()` seam, lease retention in `AudioSourceTrackProxy`, `Track::setResolvedStemInfo()`, fallback & `stem_cache_bypass` | M | 1.5 | 2.0 | 3.5 | Audio vs metadata separation, `sampleRate` guard (no complex AAC delay debugging yet) |
+| 1A.4 | Transparent substitution: `IStemResolver`, opt-in `OpenParams` flag, `SoundSourceProxy::openAudioSource()` / `CachingReaderWorker` / `AnalyzerThread` seams, `StemLeaseAudioSource`, `Track::setResolvedStemInfo()`, fallback & per-track bypass | M | 1.5 | 2.0 | 3.5 | Audio vs metadata separation, `sampleRate` guard (no complex AAC delay debugging yet) |
 | 1A.5 | `StemGenerationScheduler`: priority/cancel queue, 1–2 workers, optional auto-pause on `[ChannelN], play`, `AnalyzerWaveform` trigger | M | 1.5 | 2.5 | 3.5 | Synchronization with `GlobalTrackCache` and `Library::analyzeTracks()` |
 | 1A.6 | Library UI: `StemTrackMenuAdapter` (`WTrackMenu` + instant `WTrackStemMenu` from cache), `StemLibraryStatusAdapter` (status/progress column/badge) | M | 2.0 | 2.5 | 4.0 | Multi-select support, throttled cell updates during frequent progress signals |
 | 1A.7 | Preferences UI: `DlgPrefStems` (`.ui` + logic + `DlgPreferences` registration) | S–M | 1.0 | 1.5 | 2.5 | Cache path, quota, clear/prune, provider/model/device, auto-pause |
@@ -770,7 +819,7 @@ Splitting Wave 1 into **Stage 1A (ALAC)** and **Stage 1B (AAC)** yields 5 sequen
 3. **Slice 1A-3 — "Cache Resilience and Waveforms" (~4–4.5 p/d, ~2.5 p/d with AI)**:
    - Atomic `.tmp` → `rename`, `audio_fingerprint` (tag-edit resilience), `StemCacheLease`, LRU quota, optional auto-pause on `play`, and `AnalyzerWaveform` auto-trigger.
 4. **Slice 1A-4 — "Preferences, Library Status, and GPU Verification" (~4.5–5.5 p/d, ~3–3.5 p/d with AI)**:
-   - `DlgPrefStems` (cache path, quota, provider/model/device, auto-pause), library status/progress column, `stem_cache_bypass` / "Load Original (Stereo)", GoogleTest suite, `-DSTEM_CACHE=OFF` build check, and live run on a GPU laptop.
+   - `DlgPrefStems` (cache path, quota, provider/model/device, auto-pause), library status/progress column, per-track "Load Original (Stereo)" / "Use Cached Stems" bypass, GoogleTest suite, `-DSTEM_CACHE=OFF` build check, and live run on a GPU laptop.
    - *Milestone*: **production-ready Stage 1A (ALAC) release**.
 5. **Slice 1B — "AAC Support and `elst`/Delay Validation" (~2.5 p/d, ~1.5–2 p/d with AI)**:
    - **AAC 256 kbps** profile in `CliStemGeneratorProvider`, `ALAC / AAC` selector in `DlgPrefStems`, MP4 `elst` / priming delay verification in `StemCacheManager::commitGeneratedStem()`, and automated frame-alignment tests against originals.
