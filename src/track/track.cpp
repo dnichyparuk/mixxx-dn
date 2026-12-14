@@ -1497,6 +1497,18 @@ bool Track::importPendingStemInfosWhileLocked() {
     return setStemInfosWhileLocked(stemInfos);
 }
 #endif
+#ifdef __STEM_CACHE__
+void Track::setResolvedStemInfo(QList<StemInfo> stemInfos) {
+    auto locked = QMutexLocker(&m_qMutex);
+    m_stemInfoFromCache = !stemInfos.isEmpty();
+    if (m_stemInfo == stemInfos) {
+        return;
+    }
+    setStemInfosWhileLocked(std::move(stemInfos));
+    locked.unlock();
+    emit stemsUpdated();
+}
+#endif
 
 void Track::importPendingCueInfosMarkDirtyAndUnlock(
         QMutexLocker<QRecursiveMutex>* pLock) {
@@ -1957,7 +1969,10 @@ void Track::updateStreamInfoFromSource(
 
     const bool importBeats = m_pBeatsImporterPending && !m_pBeatsImporterPending->isEmpty();
     const bool importCueInfos = m_pCueInfoImporterPending && !m_pCueInfoImporterPending->isEmpty();
-#ifdef __STEM__
+#if defined(__STEM_CACHE__)
+    const bool importStemInfos = !m_stemInfoFromCache &&
+            mixxx::StemInfoImporter::maybeStemFile(getLocation());
+#elif defined(__STEM__)
     const bool importStemInfos = mixxx::StemInfoImporter::maybeStemFile(getLocation());
 #endif
 

@@ -250,10 +250,23 @@ class AudioSource : public UrlResource, public virtual /*implements*/ IAudioSour
             m_signalInfo.setSampleRate(sampleRate);
         }
 
+#ifdef __STEM_CACHE__
+        bool stemCacheSubstitution() const {
+            return m_stemCacheSubstitution;
+        }
+
+        void setStemCacheSubstitution(bool stemCacheSubstitution) {
+            m_stemCacheSubstitution = stemCacheSubstitution;
+        }
+#endif
+
       private:
         audio::SignalInfo m_signalInfo;
 #ifdef __STEM__
         mixxx::StemChannelSelection m_stemMask;
+#endif
+#ifdef __STEM_CACHE__
+        bool m_stemCacheSubstitution = false;
 #endif
     };
 
