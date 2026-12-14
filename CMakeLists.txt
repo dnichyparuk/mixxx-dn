@@ -3251,6 +3251,9 @@ if(BUILD_TESTING)
   endif()
 endif() # BUILD_TESTING
 
+# Generated stems cache (needs mixxx-lib and mixxx-test to exist)
+include(src/stems/stems.cmake)
+
 #
 # Resources
 #
