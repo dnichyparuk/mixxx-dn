@@ -83,6 +83,19 @@ struct StemCacheBinding {
     bool confirmed = false;
 };
 
+/// A binding together with the facts of its entry that re-verification needs
+/// (R18a): the fingerprint is `binding.audioFingerprint`, the entry key is
+/// `binding.cacheKey`.
+struct StemCacheBindingInfo {
+    StemCacheBinding binding;
+    /// Decoder that produced the stored fingerprint (compare before
+    /// comparing fingerprints). Empty if the entry is gone.
+    QString fingerprintDecoder;
+    QString codecProfile;
+    QString modelId;
+    bool entryUsable = false;
+};
+
 /// Status snapshot per track, read by GUI code without SQL.
 struct StemCacheStatus {
     enum class State {
@@ -180,11 +193,24 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     /// and false is returned; the file is deleted when the lease count drops
     /// to 0 (see releaseLease()) or by processDeferredDeletes().
     bool removeEntry(const QString& cacheKey, const QString& absoluteFilePath);
+    /// Atomically (with respect to lookup()) removes the entry and its
+    /// bindings if it has no lease and is not pinned. Returns false and
+    /// changes nothing otherwise. The removed bindings are appended to
+    /// `pRemovedBindings` if given. The caller deletes the file.
+    bool removeEntryIfEvictable(
+            const QString& cacheKey, QList<StemCacheBinding>* pRemovedBindings = nullptr);
     void markEntryCorrupted(const QString& cacheKey);
 
     std::optional<StemCacheEntry> entry(const QString& cacheKey) const;
     QList<StemCacheBinding> bindingsForPath(const QString& canonicalPath) const;
     QList<StemCacheBinding> bindingsForTrack(TrackId trackId) const;
+    /// All bindings of the track across profiles and paths, with the
+    /// fingerprint decoder of their entries (re-verification, R18a).
+    QList<StemCacheBindingInfo> bindingInfosForTrack(TrackId trackId) const;
+    QList<StemCacheBinding> bindingsForCacheKey(const QString& cacheKey) const;
+    /// Snapshots for the startup sweep and eviction.
+    QList<StemCacheEntry> entries() const;
+    QList<StemCacheBinding> allBindings() const;
     int entryCount() const;
     int bindingCount() const;
 

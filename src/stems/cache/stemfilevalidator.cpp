@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QUrl>
 
+#include "sources/soundsourceffmpeg.h"
 #include "sources/soundsourcestem.h"
 #include "track/steminfoimporter.h"
 #include "util/logger.h"
@@ -26,9 +27,41 @@ StemFileValidationResult failed(StemFileValidationResult result, const QString& 
 } // anonymous namespace
 
 // static
+QString StemFileValidator::checkStemStreamRanges(const QString& stemFilePath) {
+    // Stream 0 is the main mix, streams 1..4 are the stems (as in
+    // SoundSourceSTEM).
+    QList<IndexRange> ranges;
+    for (int streamIndex = 1; streamIndex <= kStemCount; ++streamIndex) {
+        SoundSourceFFmpeg stream(QUrl::fromLocalFile(stemFilePath), streamIndex);
+        AudioSource::OpenParams params;
+        params.setChannelCount(audio::ChannelCount::stereo());
+        if (stream.open(AudioSource::OpenMode::Strict, params) !=
+                AudioSource::OpenResult::Succeeded) {
+            return QStringLiteral("Stem stream %1 cannot be opened").arg(streamIndex);
+        }
+        ranges.append(stream.frameIndexRange());
+        stream.close();
+    }
+    for (int i = 1; i < ranges.size(); ++i) {
+        if (ranges[i] != ranges.front()) {
+            return QStringLiteral(
+                    "Stem streams differ in length: stream 1 has frames "
+                    "[%1, %2), stream %3 has frames [%4, %5)")
+                    .arg(QString::number(ranges.front().start()),
+                            QString::number(ranges.front().end()),
+                            QString::number(i + 1),
+                            QString::number(ranges[i].start()),
+                            QString::number(ranges[i].end()));
+        }
+    }
+    return QString();
+}
+
+// static
 StemFileValidationResult StemFileValidator::validate(const QString& stemFilePath,
         audio::SampleRate expectedSampleRate,
-        SINT expectedFrameLength) {
+        SINT expectedFrameLength,
+        const StemAlignmentOptions& options) {
     StemFileValidationResult result;
     if (!QFileInfo(stemFilePath).isFile()) {
         return failed(result,
@@ -58,6 +91,12 @@ StemFileValidationResult StemFileValidator::validate(const QString& stemFilePath
         result.frameLength = stemSource.frameLength();
         stemSource.close();
     }
+    // The 4 stems are aligned with each other: identical stream ranges
+    // (the mix of them is correlated with the original below).
+    const QString streamError = checkStemStreamRanges(stemFilePath);
+    if (!streamError.isEmpty()) {
+        return failed(result, streamError);
+    }
     if (result.sampleRate != expectedSampleRate) {
         return failed(result,
                 QStringLiteral("Sample rate %1 Hz of the stems differs from %2 Hz of "
@@ -65,12 +104,22 @@ StemFileValidationResult StemFileValidator::validate(const QString& stemFilePath
                         .arg(QString::number(result.sampleRate.value()),
                                 QString::number(expectedSampleRate.value())));
     }
-    if (result.frameLength != expectedFrameLength) {
+    // Lossy codecs may end up to one codec frame early (never late).
+    const SINT shortfall = expectedFrameLength - result.frameLength;
+    if (shortfall < 0 || shortfall > options.maxTailShortfallFrames()) {
         return failed(result,
                 QStringLiteral("Length of the stems (%1 frames) differs from the "
                                "original (%2 frames)")
                         .arg(QString::number(result.frameLength),
                                 QString::number(expectedFrameLength)));
+    }
+    if (!options.referenceWavPath.isEmpty()) {
+        result.alignmentChecked = true;
+        result.alignment = StemAlignment::check(stemFilePath, options);
+        if (!result.alignment.passed()) {
+            return failed(result, result.alignment.errorMessage);
+        }
+        result.warningMessage = result.alignment.warningMessage;
     }
     result.valid = true;
     return result;

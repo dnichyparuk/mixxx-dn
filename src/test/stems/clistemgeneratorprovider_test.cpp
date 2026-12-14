@@ -323,6 +323,32 @@ TEST_F(CliStemGeneratorProviderTest, ArgumentsAreNotShellSplit) {
     EXPECT_EQ(QStringLiteral("cuda"), args[9]);
 }
 
+TEST_F(CliStemGeneratorProviderTest, AacCodecAndBitrateReachTheCli) {
+    const QString echoFile = m_tempDir.filePath(QStringLiteral("echo.txt"));
+    CliStemGeneratorProvider provider(fakeProfile({QStringLiteral("--echo-args"),
+                                              echoFile,
+                                              QStringLiteral("--codec"),
+                                              QStringLiteral("{codec}"),
+                                              QStringLiteral("--bitrate"),
+                                              QStringLiteral("{bitrate}")}),
+            QString());
+    StemGenerationRequest req = request();
+    req.audioCodec = QStringLiteral("aac");
+    req.bitrateKbps = 256;
+    std::atomic<bool> cancel{false};
+    const StemGenerationResult result = provider.generate(req, cancel, {});
+    ASSERT_EQ(StemGeneratorStatus::Succeeded, result.status) << result.errorMessage.toStdString();
+    QFile file(echoFile);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const QStringList args = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    const int codecIndex = args.indexOf(QStringLiteral("--codec"));
+    ASSERT_GE(codecIndex, 0);
+    EXPECT_EQ(QStringLiteral("aac"), args[codecIndex + 1]);
+    const int bitrateIndex = args.indexOf(QStringLiteral("--bitrate"));
+    ASSERT_GE(bitrateIndex, 0);
+    EXPECT_EQ(QStringLiteral("256"), args[bitrateIndex + 1]);
+}
+
 TEST(CliStemWrapperPathTest, SearchOrder) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());

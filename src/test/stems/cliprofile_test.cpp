@@ -164,6 +164,35 @@ TEST(CliProfileTest, StemgenPresetArgsMatchPinnedVersion) {
     EXPECT_EQ(expected, args);
 }
 
+TEST(CliProfileTest, MixxxDemucsAacArgsAreExpandedFromTheConfiguredCodec) {
+    const CliProfile profile = CliProfile::mixxxDemucs();
+    CliArgumentValues v = sampleValues();
+    v.codec = QStringLiteral("aac");
+    v.bitrateKbps = 256;
+    const QStringList args = profile.expandArguments(v);
+    const int codecIndex = args.indexOf(QStringLiteral("--codec"));
+    ASSERT_GE(codecIndex, 0);
+    EXPECT_EQ(QStringLiteral("aac"), args[codecIndex + 1]);
+    const int bitrateIndex = args.indexOf(QStringLiteral("--bitrate"));
+    ASSERT_GE(bitrateIndex, 0);
+    EXPECT_EQ(QStringLiteral("256"), args[bitrateIndex + 1]);
+
+    // ALAC is still expanded verbatim (no inference from the bitrate).
+    v.codec = QStringLiteral("alac");
+    const QStringList alacArgs = profile.expandArguments(v);
+    EXPECT_EQ(QStringLiteral("alac"), alacArgs[alacArgs.indexOf(QStringLiteral("--codec")) + 1]);
+}
+
+TEST(CliProfileTest, StemgenPassesAacAsFormat) {
+    const CliProfile profile = CliProfile::stemgen();
+    CliArgumentValues v = sampleValues();
+    v.codec = QStringLiteral("aac");
+    const QStringList args = profile.expandArguments(v);
+    const int formatIndex = args.indexOf(QStringLiteral("-f"));
+    ASSERT_GE(formatIndex, 0);
+    EXPECT_EQ(QStringLiteral("aac"), args[formatIndex + 1]);
+}
+
 TEST(CliProfileTest, PresetsMapToModelAndOverlap) {
     for (const CliProfile& profile : CliProfile::builtInProfiles()) {
         EXPECT_EQ(QStringLiteral("htdemucs"), profile.preset(QStringLiteral("fast")).model);

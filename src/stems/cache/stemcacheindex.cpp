@@ -219,6 +219,39 @@ bool StemCacheIndex::removeEntry(const QString& cacheKey, const QString& absolut
     return true;
 }
 
+bool StemCacheIndex::removeEntryIfEvictable(
+        const QString& cacheKey, QList<StemCacheBinding>* pRemovedBindings) {
+    const QMutexLocker locker(&m_mutex);
+    const auto entryIt = m_entries.constFind(cacheKey);
+    if (entryIt == m_entries.constEnd() || entryIt.value().pinned ||
+            m_leaseCounts.value(cacheKey) > 0) {
+        return false;
+    }
+    m_entries.erase(entryIt);
+    QList<StemCacheBinding> removed;
+    for (auto it = m_bindingsByPath.begin(); it != m_bindingsByPath.end();) {
+        auto& bindings = it.value();
+        for (int i = bindings.size() - 1; i >= 0; --i) {
+            if (bindings[i].cacheKey == cacheKey) {
+                removed.append(bindings.takeAt(i));
+            }
+        }
+        if (bindings.isEmpty()) {
+            it = m_bindingsByPath.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const auto& binding : std::as_const(removed)) {
+        removeBindingFromTrackLocked(binding);
+    }
+    m_dirtyAccessTimes.remove(cacheKey);
+    if (pRemovedBindings) {
+        pRemovedBindings->append(removed);
+    }
+    return true;
+}
+
 void StemCacheIndex::markEntryCorrupted(const QString& cacheKey) {
     const QMutexLocker locker(&m_mutex);
     auto it = m_entries.find(cacheKey);
@@ -251,6 +284,57 @@ std::optional<StemCacheEntry> StemCacheIndex::entry(const QString& cacheKey) con
 QList<StemCacheBinding> StemCacheIndex::bindingsForPath(const QString& canonicalPath) const {
     const QMutexLocker locker(&m_mutex);
     return orderedBindingsLocked(canonicalPath);
+}
+
+QList<StemCacheBindingInfo> StemCacheIndex::bindingInfosForTrack(TrackId trackId) const {
+    const QMutexLocker locker(&m_mutex);
+    QList<StemCacheBindingInfo> result;
+    const auto paths = m_pathsByTrack.value(trackId);
+    for (const auto& path : paths) {
+        for (const auto& binding : m_bindingsByPath.value(path)) {
+            if (binding.trackId != trackId) {
+                continue;
+            }
+            StemCacheBindingInfo info;
+            info.binding = binding;
+            const auto entryIt = m_entries.constFind(binding.cacheKey);
+            if (entryIt != m_entries.constEnd()) {
+                info.fingerprintDecoder = entryIt.value().fingerprintDecoder;
+                info.codecProfile = entryIt.value().codecProfile;
+                info.modelId = entryIt.value().modelId;
+                info.entryUsable = !entryIt.value().corrupted;
+            }
+            result.append(info);
+        }
+    }
+    return result;
+}
+
+QList<StemCacheBinding> StemCacheIndex::bindingsForCacheKey(const QString& cacheKey) const {
+    const QMutexLocker locker(&m_mutex);
+    QList<StemCacheBinding> result;
+    for (auto it = m_bindingsByPath.cbegin(); it != m_bindingsByPath.cend(); ++it) {
+        for (const auto& binding : it.value()) {
+            if (binding.cacheKey == cacheKey) {
+                result.append(binding);
+            }
+        }
+    }
+    return result;
+}
+
+QList<StemCacheEntry> StemCacheIndex::entries() const {
+    const QMutexLocker locker(&m_mutex);
+    return m_entries.values();
+}
+
+QList<StemCacheBinding> StemCacheIndex::allBindings() const {
+    const QMutexLocker locker(&m_mutex);
+    QList<StemCacheBinding> result;
+    for (auto it = m_bindingsByPath.cbegin(); it != m_bindingsByPath.cend(); ++it) {
+        result.append(it.value());
+    }
+    return result;
 }
 
 QList<StemCacheBinding> StemCacheIndex::bindingsForTrack(TrackId trackId) const {

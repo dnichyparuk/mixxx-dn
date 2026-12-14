@@ -35,7 +35,8 @@ class StemCacheManager;
 /// - After a commit, the track is looked up in GlobalTrackCache without
 ///   loading it. If it is loaded in any player, publishing is deferred until
 ///   it is loaded nowhere (R18e); otherwise Track::setResolvedStemInfo() is
-///   called. Waveform jobs are not part of this slice.
+///   called. stemWaveformDue() follows the publication: it is never emitted
+///   while the publication is deferred.
 class StemGenerationScheduler : public QObject {
     Q_OBJECT
 
@@ -59,13 +60,9 @@ class StemGenerationScheduler : public QObject {
     /// Default: GlobalTrackCacheLocker::lookupTrackById().
     void setTrackLookup(TrackLookup trackLookup);
     /// Uses PlayerInfo::isTrackLoaded() and flushes deferred publications on
-    /// PlayerInfo::trackChanged (R18e). Without a PlayerInfo (and no
-    /// provider, see below), tracks are never considered loaded.
+    /// PlayerInfo::trackChanged (R18e). Without a PlayerInfo, tracks are
+    /// never considered loaded. Called by StemService::bindToPlayers().
     void bindToPlayerInfo(PlayerInfo* pPlayerInfo);
-    /// Binds lazily to the PlayerInfo returned by `provider` when a job is
-    /// committed, if bindToPlayerInfo() has not been called. PlayerInfo is
-    /// created after the stem service.
-    void setPlayerInfoProvider(std::function<PlayerInfo*()> provider);
     /// Test hook replacing the PlayerInfo check (R18e). Deferred
     /// publications are then flushed through flushPendingPublications().
     void setTrackLoadedPredicate(TrackLoadedPredicate predicate);
@@ -108,6 +105,19 @@ class StemGenerationScheduler : public QObject {
     /// Publishes the deferred tracks that are no longer loaded anywhere.
     void flushPendingPublications();
 
+    /// A re-verification confirmed or re-bound the cached stems of the track
+    /// (plan 5, R18a): emits statusChanged() and, unless the track has a
+    /// generation job, trackStemsReady() and stemWaveformDue(). If the track
+    /// is loaded in a player, stemWaveformDue() is deferred like a
+    /// publication (R18e) and the live track gets the stem info when it is
+    /// loaded nowhere; otherwise nothing is published and the next load (or
+    /// primeStemInfo) picks the binding up.
+    void notifyStemsReverified(TrackId trackId);
+    /// The cached stems of the track were removed (eviction, Delete Cached
+    /// Stems, dropped binding): forgets a deferred publication and emits
+    /// statusChanged().
+    void notifyStemsRemoved(TrackId trackId);
+
   public slots:
     /// Holds back the next job (OQ-8); the running job continues.
     void suspend();
@@ -117,11 +127,17 @@ class StemGenerationScheduler : public QObject {
 
   signals:
     void statusChanged(TrackId trackId);
-    /// The stems of the track have been committed to the cache.
+    /// The stems of the track have been committed to the cache, or a
+    /// re-verification confirmed them (see notifyStemsReverified()).
     void trackStemsReady(TrackId trackId);
     /// Track::setResolvedStemInfo() was called for the live track (possibly
     /// deferred, R18e).
     void trackStemsPublished(TrackId trackId);
+    /// The stems of the track are ready and the track is loaded in no
+    /// player (R18e): after a commit or a re-verification whose publication
+    /// was not deferred, or when a deferred publication is flushed. The
+    /// receiver (StemService) decides whether a stem waveform job is run.
+    void stemWaveformDue(TrackId trackId);
     void jobFailed(TrackId trackId, const QString& errorMessage);
     /// The queue ran empty.
     void finished();
@@ -149,15 +165,13 @@ class StemGenerationScheduler : public QObject {
     void setStatus(TrackId trackId, StemCacheStatus::State state, const QString& errorMessage);
     void publish(TrackId trackId);
     bool publishNow(const TrackPointer& pTrack);
-    bool isTrackLoaded(const TrackPointer& pTrack);
-    void ensurePlayerInfoBound();
+    bool isTrackLoaded(const TrackPointer& pTrack) const;
 
     StemCacheManager* const m_pCacheManager;
     StemGenerationWorker* const m_pWorker;
     StemGenerationSettings m_settings;
     TrackLookup m_trackLookup;
     TrackLoadedPredicate m_trackLoadedPredicate;
-    std::function<PlayerInfo*()> m_playerInfoProvider;
     QPointer<PlayerInfo> m_pPlayerInfo;
 
     QList<QueuedJob> m_queue;

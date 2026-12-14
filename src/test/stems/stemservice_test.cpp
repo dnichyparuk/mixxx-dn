@@ -3,14 +3,28 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThread>
+#include <functional>
 
 #include "sources/soundsourceproxy.h"
+#include "stems/providers/cliprofile.h"
+#include "stems/providers/clistemgeneratorprovider.h"
+#include "stems/providers/stemgeneratorregistry.h"
+#include "stems/scheduler/stemgenerationscheduler.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
+#include "util/db/dbconnectionpooler.h"
+#include "waveform/waveform.h"
 
 using namespace mixxx;
 using namespace mixxx::stems;
@@ -18,6 +32,36 @@ using namespace mixxx::stems;
 namespace {
 
 const TrackId kTrackId = TrackId(QVariant(42));
+const TrackId kOtherTrackId = TrackId(QVariant(43));
+
+QList<StemInfo> fourStems() {
+    return {StemInfo(QStringLiteral("A"), Qt::red),
+            StemInfo(QStringLiteral("B"), Qt::green),
+            StemInfo(QStringLiteral("C"), Qt::blue),
+            StemInfo(QStringLiteral("D"), Qt::yellow)};
+}
+
+/// A live track with resolved stem info and a (stem) waveform in memory.
+TrackPointer newTrackWithStems(const QString& path, TrackId trackId) {
+    auto pTrack = Track::newDummy(path, trackId);
+    pTrack->setResolvedStemInfo(fourStems());
+    pTrack->setWaveform(WaveformPointer::create());
+    pTrack->setWaveformSummary(WaveformPointer::create());
+    return pTrack;
+}
+
+bool waitFor(const std::function<bool()>& condition, int timeoutMillis = 60 * 1000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!condition()) {
+        if (timer.elapsed() > timeoutMillis) {
+            return false;
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(2);
+    }
+    return true;
+}
 
 } // anonymous namespace
 
@@ -117,25 +161,6 @@ TEST_F(StemServiceTest, ReportedCorruptionIsMissAndPersistedByFlush) {
     EXPECT_FALSE(service.resolveForTrack(*pTrack));
 }
 
-TEST_F(StemServiceTest, MatchDevImportFilesByBaseName) {
-    const QString importDir = m_tempDir.filePath(QStringLiteral("import"));
-    ASSERT_TRUE(QDir().mkpath(importDir));
-    mixxxtest::copyFile(alacFixture(), QDir(importDir).filePath(QStringLiteral("trance.stem.mp4")));
-    mixxxtest::copyFile(alacFixture(), QDir(importDir).filePath(QStringLiteral("other.stem.mp4")));
-    mixxxtest::copyFile(alacFixture(), QDir(importDir).filePath(QStringLiteral("twice.stem.mp4")));
-    const QSet<QString> locations{
-            m_originalPath,
-            QStringLiteral("/music/a/twice.mp3"),
-            QStringLiteral("/music/b/twice.flac"),
-            QStringLiteral("/music/unrelated.mp3"),
-    };
-    const auto matches = StemService::matchDevImportFiles(importDir, locations);
-    ASSERT_EQ(1, matches.size());
-    EXPECT_EQ(m_originalPath, matches.first().first);
-    EXPECT_EQ(QDir(importDir).filePath(QStringLiteral("trance.stem.mp4")), matches.first().second);
-    EXPECT_TRUE(StemService::matchDevImportFiles(QString(), locations).isEmpty());
-}
-
 TEST_F(StemServiceTest, OpensSeededStemThroughSoundSourceProxy) {
     const auto pService = createSeededService();
     SoundSourceProxy::setStemResolver(pService);
@@ -159,5 +184,288 @@ TEST_F(StemServiceTest, OpensSeededStemThroughSoundSourceProxy) {
         EXPECT_EQ(audio::ChannelCount::stereo(), pSource->getSignalInfo().getChannelCount());
         EXPECT_EQ(QUrl::fromLocalFile(m_originalPath), pSource->getUrl());
     }
+}
+
+TEST_F(StemServiceTest, ActiveProfileFollowsGenerationSettings) {
+    config()->setValue(StemService::kGeneratorProviderConfigKey, QStringLiteral("cli.stemgen"));
+    config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("htdemucs"));
+    config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("alac"));
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    EXPECT_EQ(QStringLiteral("cli.stemgen|htdemucs|alac|1"),
+            service.cacheManager().activeProfileId());
+    config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("aac"));
+    service.reloadGenerationSettings();
+    EXPECT_EQ(QStringLiteral("cli.stemgen|htdemucs|aac|1"),
+            service.cacheManager().activeProfileId());
+}
+
+TEST_F(StemServiceTest, CacheQuotaFromConfig) {
+    EXPECT_EQ(static_cast<qint64>(10) * 1024 * 1024 * 1024,
+            StemService::cacheQuotaBytesFromConfig(config()));
+    config()->setValue(StemService::kCacheQuotaGbConfigKey, 0.5);
+    EXPECT_EQ(static_cast<qint64>(512) * 1024 * 1024,
+            StemService::cacheQuotaBytesFromConfig(config()));
+    config()->setValue(StemService::kCacheQuotaGbConfigKey, -1.0);
+    EXPECT_EQ(static_cast<qint64>(10) * 1024 * 1024 * 1024,
+            StemService::cacheQuotaBytesFromConfig(config()));
+}
+
+// Plan 5 (StemCacheManagerTest.EvictionClearsStemInfoAndWaveformAnalysis)
+// at service level: the follow-up of an eviction.
+TEST_F(StemServiceTest, EvictionClearsStemInfoAndWaveformAnalysis) {
+    const QString otherPath = m_tempDir.filePath(QStringLiteral("music/other.wav"));
+    mixxxtest::copyFile(stemFixture(QStringLiteral("01-drum.wav")), otherPath);
+    // About 1 KB: everything but the protected entry is evicted.
+    config()->setValue(StemService::kCacheQuotaGbConfigKey, 1e-6);
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    const auto evicted = service.importExistingStem(kTrackId, m_originalPath, alacFixture());
+    const auto kept = service.importExistingStem(kOtherTrackId, otherPath, alacFixture());
+    ASSERT_TRUE(evicted);
+    ASSERT_TRUE(kept);
+    ASSERT_NE(evicted->cacheKey, kept->cacheKey);
+
+    const auto pTrack = newTrackWithStems(m_originalPath, kTrackId);
+    const auto pOtherTrack = newTrackWithStems(otherPath, kOtherTrackId);
+    service.setTrackLookup([&](TrackId trackId) -> TrackPointer {
+        return trackId == kTrackId ? pTrack : (trackId == kOtherTrackId ? pOtherTrack : nullptr);
+    });
+    QList<TrackId> waveformCleanups;
+    service.setWaveformCleanup([&waveformCleanups](TrackId trackId) {
+        waveformCleanups.append(trackId);
+    });
+    QSignalSpy statusSpy(service.scheduler(), &StemGenerationScheduler::statusChanged);
+
+    StemCacheEvictionResult result;
+    {
+        // As on the worker thread after the commit of `kept`.
+        const DbConnectionPooler pooler(service.cacheManager().dbConnectionPool());
+        result = service.enforceQuota(kept->cacheKey);
+    }
+    EXPECT_EQ(QStringList{evicted->cacheKey}, result.evictedCacheKeys);
+    EXPECT_EQ(QList<TrackId>{kTrackId}, result.affectedTrackIds);
+    EXPECT_FALSE(service.hasCachedStems(kTrackId));
+    EXPECT_TRUE(service.hasCachedStems(kOtherTrackId));
+    // Stored analysis (worker thread) and live track (GUI thread).
+    EXPECT_EQ(QList<TrackId>{kTrackId}, waveformCleanups);
+    EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    EXPECT_FALSE(pTrack->getWaveform());
+    EXPECT_FALSE(pTrack->getWaveformSummary());
+    EXPECT_EQ(1, statusSpy.size());
+    // The protected entry's track is untouched.
+    EXPECT_EQ(4, pOtherTrack->getStemInfo().size());
+    EXPECT_TRUE(pOtherTrack->getWaveform());
+}
+
+TEST_F(StemServiceTest, EnforceQuotaWithinQuotaChangesNothing) {
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    const auto entry = service.importExistingStem(kTrackId, m_originalPath, alacFixture());
+    ASSERT_TRUE(entry);
+    const DbConnectionPooler pooler(service.cacheManager().dbConnectionPool());
+    const auto result = service.enforceQuota(QString());
+    EXPECT_TRUE(result.evictedCacheKeys.isEmpty());
+    EXPECT_TRUE(service.hasCachedStems(kTrackId));
+}
+
+TEST_F(StemServiceTest, DeleteClearsStemInfoAndQueuesWaveformCleanup) {
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    ASSERT_TRUE(service.importExistingStem(kTrackId, m_originalPath, alacFixture()));
+    const auto pTrack = newTrackWithStems(m_originalPath, kTrackId);
+    service.setTrackLookup([&](TrackId trackId) -> TrackPointer {
+        return trackId == kTrackId ? pTrack : nullptr;
+    });
+    QList<TrackId> waveformCleanups;
+    service.setWaveformCleanup([&waveformCleanups](TrackId trackId) {
+        waveformCleanups.append(trackId);
+    });
+
+    ASSERT_TRUE(service.deleteCachedStems(kTrackId));
+    // Live track now (R13), stored analysis on the worker.
+    EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    EXPECT_FALSE(pTrack->getWaveform());
+    EXPECT_FALSE(pTrack->getWaveformSummary());
+    EXPECT_TRUE(waveformCleanups.isEmpty());
+    EXPECT_EQ(1, service.pendingMaintenanceTaskCount());
+    EXPECT_EQ(1, service.runQueuedMaintenanceTasks());
+    EXPECT_EQ(QList<TrackId>{kTrackId}, waveformCleanups);
+}
+
+TEST_F(StemServiceTest, StartupSweepConfirmsAndQueuesStaleBindings) {
+    {
+        StemService service(config());
+        ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+        ASSERT_TRUE(service.importExistingStem(kTrackId, m_originalPath, alacFixture()));
+    }
+    {
+        // Unchanged: confirmed by the sweep, primable, nothing queued.
+        StemService service(config());
+        ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+        EXPECT_EQ(0, service.pendingMaintenanceTaskCount());
+        EXPECT_EQ(4, service.primableStemInfos(kTrackId, m_originalPath).size());
+    }
+    {
+        QFile file(m_originalPath);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTimeUtc().addSecs(-3600),
+                QFileDevice::FileModificationTime));
+    }
+    // Stale: not primable, one re-verification queued.
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    EXPECT_EQ(1, service.pendingMaintenanceTaskCount());
+    EXPECT_TRUE(service.primableStemInfos(kTrackId, m_originalPath).isEmpty());
+    EXPECT_EQ(1, service.pendingMaintenanceTaskCount());
+}
+
+TEST_F(StemServiceTest, DisabledPreferenceNeverSubstitutes) {
+    config()->setValue(StemService::kUseCachedStemsConfigKey, false);
+    const auto pService = createSeededService();
+    ASSERT_FALSE(pService->isEnabled());
+    SoundSourceProxy::setStemResolver(pService);
+
+    // Resolved earlier, e.g. while the cache was still enabled.
+    const auto pTrack = newTrackWithStems(m_originalPath, kTrackId);
+    EXPECT_TRUE(pService->primableStemInfos(kTrackId, m_originalPath).isEmpty());
+    AudioSource::OpenParams params;
+    params.setChannelCount(audio::ChannelCount::stem());
+    params.setStemCacheSubstitution(true);
+    for (int i = 0; i < 2; ++i) {
+        const auto pSource = SoundSourceProxy(pTrack).openAudioSource(params);
+        ASSERT_NE(nullptr, pSource);
+        EXPECT_EQ(QUrl::fromLocalFile(m_originalPath), pSource->getUrl());
+        EXPECT_EQ(audio::ChannelCount::stereo(), pSource->getSignalInfo().getChannelCount());
+        // R5: the miss clears the resolved stem info.
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    }
+    // The entry itself is untouched.
+    EXPECT_TRUE(pService->hasCachedStems(kTrackId));
+    EXPECT_EQ(0,
+            pService->cacheManager().index()->leaseCount(
+                    pService->cacheStatus(kTrackId).cacheKey));
+}
+
+TEST_F(StemServiceTest, ShutdownWithRunningJobIsCleanAndFast) {
+    // A fake CLI that reports progress once and then sleeps for a minute.
+    // It writes its arguments to `startedMarker` when it starts.
+    const QString startedMarker = m_tempDir.filePath(QStringLiteral("cli-started.txt"));
+    CliProfile profile;
+    profile.id = QStringLiteral("cli.fake-sleep");
+    profile.displayName = QStringLiteral("Fake sleeping CLI");
+    profile.program = QStringLiteral(MIXXX_STEM_FAKECLI_PATH);
+    profile.argumentTemplate = QStringList{QStringLiteral("--copy-from"),
+            alacFixture(),
+            QStringLiteral("--out"),
+            QStringLiteral("{output}"),
+            QStringLiteral("--sleep-ms"),
+            QStringLiteral("60000"),
+            QStringLiteral("--echo-args"),
+            startedMarker};
+    profile.progressMode = CliProgressMode::JsonLines;
+    profile.outputMode = CliOutputMode::File;
+    profile.presets.insert(QStringLiteral("default"), {QStringLiteral("htdemucs"), 0.25});
+    config()->setValue(StemService::kGeneratorProviderConfigKey, profile.id);
+    config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+
+    auto pService = std::make_unique<StemService>(config());
+    ASSERT_TRUE(pService->registry()->registerProvider(
+            std::make_shared<CliStemGeneratorProvider>(profile, QString())));
+    const auto pTrack = Track::newDummy(m_originalPath, kTrackId);
+    pService->setTrackLookup([&](TrackId trackId) -> TrackPointer {
+        return trackId == kTrackId ? pTrack : nullptr;
+    });
+    pService->scheduler()->setTrackLoadedPredicate([](const TrackPointer&) {
+        return false;
+    });
+    ASSERT_TRUE(pService->initialize());
+    ASSERT_TRUE(pService->scheduler()->scheduleTrack(pTrack));
+    // Running: the CLI process has started and sleeps now.
+    ASSERT_TRUE(waitFor([&] {
+        return QFile::exists(startedMarker) &&
+                pService->cacheStatus(kTrackId).state == StemCacheStatus::State::Generating;
+    }));
+    QThread::msleep(200);
+
+    QElapsedTimer timer;
+    timer.start();
+    pService->shutdown();
+    EXPECT_LT(timer.elapsed(), 5000);
+    EXPECT_TRUE(pService->scheduler()->isStopped());
+    EXPECT_FALSE(pService->scheduler()->isRunning());
+    EXPECT_EQ(StemCacheStatus::State::None, pService->cacheStatus(kTrackId).state);
+    EXPECT_FALSE(pService->hasCachedStems(kTrackId));
+    // Idempotent, and nothing can be scheduled afterwards.
+    pService->shutdown();
+    EXPECT_FALSE(pService->scheduler()->scheduleTrack(pTrack));
+    pService.reset();
+    QCoreApplication::processEvents();
+
+    // No partial output, decoded WAV or job directory is left behind.
+    QStringList leftovers;
+    QDirIterator it(QDir(m_cacheDir).filePath(QStringLiteral(".tmp")),
+            QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden,
+            QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        leftovers.append(it.next());
+    }
+    EXPECT_TRUE(leftovers.isEmpty()) << leftovers.join(' ').toStdString();
+}
+
+// Regenerate (R13): the stored stem waveform is deleted on the worker before
+// the stem waveform job is requested, otherwise AnalyzerWaveform would keep
+// the old one.
+TEST_F(StemServiceTest, StemWaveformAfterRemovalCleansUpStoredWaveformFirst) {
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    ASSERT_TRUE(service.importExistingStem(kTrackId, m_originalPath, alacFixture()));
+    const auto pTrack = newTrackWithStems(m_originalPath, kTrackId);
+    service.setTrackLookup([&](TrackId trackId) -> TrackPointer {
+        return trackId == kTrackId ? pTrack : nullptr;
+    });
+    service.scheduler()->setTrackLoadedPredicate([](const TrackPointer&) {
+        return false;
+    });
+    QStringList events;
+    service.setWaveformCleanup([&events](TrackId) {
+        events.append(QStringLiteral("cleanup"));
+    });
+    QObject::connect(&service,
+            &StemService::analyzeTracks,
+            &service,
+            [&events](const QList<AnalyzerScheduledTrack>&) {
+                events.append(QStringLiteral("analyze"));
+            });
+
+    // Without a removal the stem waveform is requested at once.
+    service.scheduler()->notifyStemsReverified(kTrackId);
+    EXPECT_EQ(QStringList{QStringLiteral("analyze")}, events);
+    EXPECT_EQ(StemService::StemWaveformState::Requested, service.stemWaveformState(kTrackId));
+    events.clear();
+
+    // Delete, then new stems (as committed by a regeneration job).
+    ASSERT_TRUE(service.deleteCachedStems(kTrackId));
+    ASSERT_TRUE(service.importExistingStem(kTrackId, m_originalPath, alacFixture()));
+    pTrack->setWaveform(WaveformPointer::create());
+    pTrack->setWaveformSummary(WaveformPointer::create());
+    service.scheduler()->notifyStemsReverified(kTrackId);
+    // Nothing is requested before the worker has deleted the stored waveform.
+    EXPECT_TRUE(events.isEmpty());
+    EXPECT_EQ(2, service.pendingMaintenanceTaskCount());
+    EXPECT_EQ(2, service.runQueuedMaintenanceTasks());
+    EXPECT_EQ((QStringList{QStringLiteral("cleanup"),
+                      QStringLiteral("cleanup"),
+                      QStringLiteral("analyze")}),
+            events);
+    EXPECT_FALSE(pTrack->getWaveform());
+    EXPECT_FALSE(pTrack->getWaveformSummary());
+    EXPECT_EQ(StemService::StemWaveformState::Requested, service.stemWaveformState(kTrackId));
+    events.clear();
+
+    // The reset is done once: a later re-verification requests directly.
+    service.scheduler()->notifyStemsReverified(kTrackId);
+    EXPECT_EQ(QStringList{QStringLiteral("analyze")}, events);
+    EXPECT_EQ(0, service.pendingMaintenanceTaskCount());
 }
 // AI-generated: this file was autonomously generated by an AI agent.

@@ -322,7 +322,7 @@ StemGenerationResult CliStemGeneratorProvider::generate(
     // D2: the device is passed through; never replaced by a CPU fallback.
     values.device = request.device.isEmpty() ? kDefaultDevice : request.device;
     values.codec = request.audioCodec.isEmpty() ? kDefaultCodec : request.audioCodec;
-    values.bitrateKbps = request.bitrateKbps;
+    values.bitrateKbps = request.bitrateKbps > 0 ? request.bitrateKbps : 256;
     values.sampleRate = request.targetSampleRate;
     values.segment = request.segment;
     values.overlap = request.overlap > 0.0 ? request.overlap : preset.overlap;

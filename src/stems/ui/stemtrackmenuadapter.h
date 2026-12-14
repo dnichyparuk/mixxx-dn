@@ -3,6 +3,7 @@
 
 #include <QList>
 #include <QMenu>
+#include <QString>
 #include <functional>
 
 #include "track/track_decl.h"
@@ -17,10 +18,10 @@ namespace stems {
 
 class StemService;
 
-/// The "Stems" submenu of WTrackMenu (plan 4, slice 1A-2).
+/// The "Stems" submenu of WTrackMenu (plan 4 and 6).
 ///
 /// GUI thread only. Uses StemService::instance(); without a service every
-/// action is disabled. Regenerate, Cancel and the bypass actions are 1A-4.
+/// action is disabled.
 class StemTrackMenuAdapter : public QMenu {
     Q_OBJECT
 
@@ -37,6 +38,13 @@ class StemTrackMenuAdapter : public QMenu {
     /// - Generate Stems: the active provider is available, and at least one
     ///   track with a TrackId is not a native stem file, has no cached stems
     ///   and no generation job.
+    /// - Regenerate Stems: the active provider is available, and at least
+    ///   one track that is not a native stem file has cached stems and no
+    ///   generation job.
+    /// - Cancel Stem Generation: at least one track is queued or generating.
+    /// - Load Original (Stereo): at least one track has cached stems and is
+    ///   not bypassed.
+    /// - Use Cached Stems: at least one track is bypassed.
     /// - Delete Cached Stems: at least one track has cached stems and no
     ///   generation job.
     void updateForTracks(const QList<TrackRef>& trackRefs);
@@ -47,6 +55,18 @@ class StemTrackMenuAdapter : public QMenu {
     QAction* deleteAction() const {
         return m_pDeleteAction.get();
     }
+    QAction* regenerateAction() const {
+        return m_pRegenerateAction.get();
+    }
+    QAction* cancelAction() const {
+        return m_pCancelAction.get();
+    }
+    QAction* loadOriginalAction() const {
+        return m_pLoadOriginalAction.get();
+    }
+    QAction* useCachedStemsAction() const {
+        return m_pUseCachedStemsAction.get();
+    }
 
     /// R5 / 11.2: called after the load-menu probe in WTrackMenu. Sets the
     /// cached stems on the track with Track::setResolvedStemInfo() only if
@@ -55,14 +75,33 @@ class StemTrackMenuAdapter : public QMenu {
     /// marks the track dirty. Not deferred while the track is loaded (R18e).
     static void primeStemInfo(const TrackPointer& pTrack);
 
+    /// R14: the bypass entry beside a deck's entry in WTrackMenu's load
+    /// menu. If the track has cached stems, appends "<label>: Load Original
+    /// (Stereo)" (or "<label>: Use Cached Stems" if it is bypassed) to
+    /// `pMenu`, owned by `pMenu`. Triggering it sets the bypass with
+    /// StemService::setTrackBypassed() and then calls `load`. Returns the
+    /// action, or nullptr if nothing was added.
+    static QAction* addLoadBypassAction(QMenu* pMenu,
+            const TrackPointer& pTrack,
+            const QString& label,
+            std::function<void()> load);
+
   private slots:
     void slotGenerateStems();
     void slotDeleteCachedStems();
+    void slotRegenerateStems();
+    void slotCancelGeneration();
+    void slotLoadOriginal();
+    void slotUseCachedStems();
 
   private:
     const TrackPointersProvider m_trackPointersProvider;
     parented_ptr<QAction> m_pGenerateAction;
     parented_ptr<QAction> m_pDeleteAction;
+    parented_ptr<QAction> m_pRegenerateAction;
+    parented_ptr<QAction> m_pCancelAction;
+    parented_ptr<QAction> m_pLoadOriginalAction;
+    parented_ptr<QAction> m_pUseCachedStemsAction;
 };
 
 } // namespace stems

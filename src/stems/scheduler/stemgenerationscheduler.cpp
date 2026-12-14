@@ -74,10 +74,6 @@ void StemGenerationScheduler::bindToPlayerInfo(PlayerInfo* pPlayerInfo) {
     }
 }
 
-void StemGenerationScheduler::setPlayerInfoProvider(std::function<PlayerInfo*()> provider) {
-    m_playerInfoProvider = std::move(provider);
-}
-
 void StemGenerationScheduler::setTrackLoadedPredicate(TrackLoadedPredicate predicate) {
     m_trackLoadedPredicate = std::move(predicate);
 }
@@ -262,6 +258,9 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
         setStatus(trackId, StemCacheStatus::State::None, QString());
         emit trackStemsReady(trackId);
         publish(trackId);
+        if (!m_pendingPublications.contains(trackId)) {
+            emit stemWaveformDue(trackId);
+        }
         break;
     case StemGeneratorStatus::Cancelled:
         setStatus(trackId, StemCacheStatus::State::None, QString());
@@ -277,17 +276,10 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
     }
 }
 
-void StemGenerationScheduler::ensurePlayerInfoBound() {
-    if (!m_pPlayerInfo && m_playerInfoProvider) {
-        bindToPlayerInfo(m_playerInfoProvider());
-    }
-}
-
-bool StemGenerationScheduler::isTrackLoaded(const TrackPointer& pTrack) {
+bool StemGenerationScheduler::isTrackLoaded(const TrackPointer& pTrack) const {
     if (m_trackLoadedPredicate) {
         return m_trackLoadedPredicate(pTrack);
     }
-    ensurePlayerInfoBound();
     return m_pPlayerInfo && m_pPlayerInfo->isTrackLoaded(pTrack);
 }
 
@@ -326,17 +318,46 @@ void StemGenerationScheduler::flushPendingPublications() {
     const auto pending = m_pendingPublications;
     for (const auto& trackId : pending) {
         const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
-        if (!pTrack) {
-            // Not alive anymore: the next Track object is primed on load.
-            m_pendingPublications.remove(trackId);
-            continue;
-        }
-        if (isTrackLoaded(pTrack)) {
+        if (pTrack && isTrackLoaded(pTrack)) {
             continue;
         }
         m_pendingPublications.remove(trackId);
-        publishNow(pTrack);
+        if (m_pCacheManager->index()->status(trackId).state != StemCacheStatus::State::Cached) {
+            // A new generation job has been queued meanwhile.
+            continue;
+        }
+        if (pTrack) {
+            publishNow(pTrack);
+        }
+        // Without a live track the next Track object is primed on load.
+        emit stemWaveformDue(trackId);
     }
+}
+
+void StemGenerationScheduler::notifyStemsReverified(TrackId trackId) {
+    if (!trackId.isValid()) {
+        return;
+    }
+    emit statusChanged(trackId);
+    if (isScheduled(trackId)) {
+        return;
+    }
+    emit trackStemsReady(trackId);
+    const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+    if (pTrack && isTrackLoaded(pTrack)) {
+        // R18e: published and announced once it is loaded nowhere.
+        m_pendingPublications.insert(trackId);
+        return;
+    }
+    emit stemWaveformDue(trackId);
+}
+
+void StemGenerationScheduler::notifyStemsRemoved(TrackId trackId) {
+    if (!trackId.isValid()) {
+        return;
+    }
+    m_pendingPublications.remove(trackId);
+    emit statusChanged(trackId);
 }
 
 void StemGenerationScheduler::slotPlayerTrackChanged() {

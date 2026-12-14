@@ -287,6 +287,64 @@ void StemGenerationWorker::stop() {
     const QMutexLocker locker(&m_mutex);
     m_pendingJob.reset();
     m_pendingCancelled = false;
+    m_maintenanceQueue.clear();
+    m_maintenanceKeys.clear();
+}
+
+void StemGenerationWorker::setAfterCommit(std::function<void(const QString&)> afterCommit) {
+    DEBUG_ASSERT(!isRunning());
+    m_afterCommit = std::move(afterCommit);
+}
+
+bool StemGenerationWorker::queueMaintenanceTask(const QString& key, MaintenanceTask task) {
+    VERIFY_OR_DEBUG_ASSERT(task) {
+        return false;
+    }
+    const QMutexLocker locker(&m_mutex);
+    if (m_stopRequested || m_maintenanceKeys.contains(key)) {
+        return false;
+    }
+    m_maintenanceKeys.insert(key);
+    m_maintenanceQueue.append(MaintenanceItem{key, std::move(task)});
+    m_condition.wakeAll();
+    return true;
+}
+
+bool StemGenerationWorker::isMaintenanceTaskPending(const QString& key) const {
+    const QMutexLocker locker(&m_mutex);
+    return m_maintenanceKeys.contains(key);
+}
+
+int StemGenerationWorker::pendingMaintenanceTaskCount() const {
+    const QMutexLocker locker(&m_mutex);
+    return static_cast<int>(m_maintenanceKeys.size());
+}
+
+int StemGenerationWorker::runQueuedMaintenanceTasks() {
+    VERIFY_OR_DEBUG_ASSERT(!isRunning()) {
+        return 0;
+    }
+    int count = 0;
+    while (true) {
+        MaintenanceItem item;
+        {
+            const QMutexLocker locker(&m_mutex);
+            if (m_maintenanceQueue.isEmpty()) {
+                break;
+            }
+            item = m_maintenanceQueue.takeFirst();
+        }
+        runMaintenanceItem(item);
+        ++count;
+    }
+    return count;
+}
+
+void StemGenerationWorker::runMaintenanceItem(const MaintenanceItem& item) {
+    item.task();
+    // Requests for the same key are deduplicated until the task has run.
+    const QMutexLocker locker(&m_mutex);
+    m_maintenanceKeys.remove(item.key);
 }
 
 void StemGenerationWorker::run() {
@@ -311,9 +369,10 @@ void StemGenerationWorker::run() {
 
     while (true) {
         std::optional<StemGenerationJob> job;
+        std::optional<MaintenanceItem> maintenance;
         {
             QMutexLocker locker(&m_mutex);
-            while (!m_stopRequested && !m_pendingJob) {
+            while (!m_stopRequested && !m_pendingJob && m_maintenanceQueue.isEmpty()) {
                 const qint64 remaining = m_flushIntervalMillis - sinceFlush.elapsed();
                 if (remaining <= 0 ||
                         !m_condition.wait(&m_mutex, static_cast<unsigned long>(remaining))) {
@@ -325,11 +384,24 @@ void StemGenerationWorker::run() {
             if (m_stopRequested) {
                 break;
             }
-            job = std::move(m_pendingJob);
-            m_pendingJob.reset();
-            m_runningJobId = job->jobId;
-            m_cancelFlag.store(m_pendingCancelled);
-            m_pendingCancelled = false;
+            // Generation first, but one maintenance task between two
+            // generation jobs: neither starves.
+            if (!m_maintenanceQueue.isEmpty() && (!m_pendingJob || m_maintenanceOwed)) {
+                maintenance = m_maintenanceQueue.takeFirst();
+                m_maintenanceOwed = false;
+            } else {
+                job = std::move(m_pendingJob);
+                m_pendingJob.reset();
+                m_runningJobId = job->jobId;
+                m_cancelFlag.store(m_pendingCancelled);
+                m_pendingCancelled = false;
+                m_maintenanceOwed = true;
+            }
+        }
+        if (maintenance) {
+            runMaintenanceItem(*maintenance);
+            flushIfDue(false);
+            continue;
         }
         const quint64 jobId = job->jobId;
         const TrackId trackId = job->trackId;
@@ -338,6 +410,10 @@ void StemGenerationWorker::run() {
         job.reset();
         kLogger.info() << "Stem generation job" << jobId << "for track" << trackId
                        << statusText(result.status) << result.errorMessage;
+        if (result.status == StemGeneratorStatus::Succeeded && !result.cacheKey.isEmpty() &&
+                m_afterCommit && pooler.isPooling()) {
+            m_afterCommit(result.cacheKey);
+        }
         {
             const QMutexLocker locker(&m_mutex);
             m_runningJobId = 0;
@@ -495,15 +571,22 @@ StemGenerationJobResult StemGenerationWorker::runJob(StemGenerationJob job) {
                         ? QStringLiteral("The stem generator %1").arg(statusText(generated.status))
                         : generated.errorMessage);
     }
-    // The input WAV is not needed anymore.
-    QDir(jobDirPath).removeRecursively();
-
-    // (5) Validate.
+    // (5) Validate, including the alignment against the decoded input WAV
+    // (removed by cleanUp() afterwards).
     emit jobProgress(job.jobId, job.trackId, 1.0, QStringLiteral("validating"));
-    const auto validation = StemFileValidator::validate(
-            partPath, fingerprint->signalInfo.getSampleRate(), fingerprint->frameLength);
+    StemAlignmentOptions alignmentOptions;
+    alignmentOptions.referenceWavPath = wavPath;
+    alignmentOptions.codecProfile = settings.codec;
+    const auto validation = StemFileValidator::validate(partPath,
+            fingerprint->signalInfo.getSampleRate(),
+            fingerprint->frameLength,
+            alignmentOptions);
     if (!validation) {
         return finishAndCleanUp(StemGeneratorStatus::Failed, validation.errorMessage);
+    }
+    if (!validation.warningMessage.isEmpty()) {
+        kLogger.info() << "Stem validation warning for track" << job.trackId << ":"
+                       << validation.warningMessage;
     }
 
     // (6) Commit (consumes the .part file).

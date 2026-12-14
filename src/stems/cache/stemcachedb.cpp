@@ -116,8 +116,20 @@ QString placeholders(int count) {
 
 bool insertOrReplaceEntryImpl(const QSqlDatabase& db, const StemCacheEntry& entry) {
     QSqlQuery query(db);
-    query.prepare(QStringLiteral("INSERT OR REPLACE INTO stem_entries (%1) VALUES (%2)")
-                    .arg(kEntryColumns, placeholders(21)));
+    // An UPSERT, not INSERT OR REPLACE: replacing deletes the old row first,
+    // and ON DELETE CASCADE would delete the bindings of other tracks that
+    // share the entry.
+    QStringList updates;
+    const auto columns = kEntryColumns.split(QChar(','));
+    for (const auto& column : columns) {
+        if (column != QStringLiteral("cache_key")) {
+            updates.append(QStringLiteral("%1=excluded.%1").arg(column));
+        }
+    }
+    query.prepare(QStringLiteral(
+            "INSERT INTO stem_entries (%1) VALUES (%2) "
+            "ON CONFLICT(cache_key) DO UPDATE SET %3")
+                    .arg(kEntryColumns, placeholders(21), updates.join(QChar(','))));
     query.addBindValue(entry.cacheKey);
     query.addBindValue(entry.audioFingerprint);
     query.addBindValue(entry.fingerprintDecoder);
@@ -312,6 +324,29 @@ bool StemCacheDb::updateBindingStat(const QString& canonicalPath,
     query.addBindValue(canonicalPath);
     query.addBindValue(profileId);
     return execPrepared(query) && query.numRowsAffected() > 0;
+}
+
+bool StemCacheDb::replaceBinding(
+        const StemCacheBinding& newBinding, const QString& deleteOldPath) {
+    const QSqlDatabase db = connection();
+    SqlTransaction transaction(db);
+    if (!transaction) {
+        return false;
+    }
+    if (!insertOrReplaceBindingImpl(db, newBinding)) {
+        return false;
+    }
+    if (!deleteOldPath.isEmpty() && deleteOldPath != newBinding.canonicalPath) {
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+                "DELETE FROM track_stem_bindings WHERE canonical_path = ? AND profile_id = ?"));
+        query.addBindValue(deleteOldPath);
+        query.addBindValue(newBinding.profileId);
+        if (!execPrepared(query)) {
+            return false;
+        }
+    }
+    return transaction.commit();
 }
 
 bool StemCacheDb::setEntryCorrupted(const QString& cacheKey, bool corrupted) {

@@ -209,6 +209,9 @@ CliProfile CliProfile::mixxxDemucs() {
             QStringLiteral("{samplerate}"),
             QStringLiteral("--codec"),
             QStringLiteral("{codec}"),
+            // AAC bitrate per track in kbit/s; the wrapper ignores it for alac.
+            QStringLiteral("--bitrate"),
+            QStringLiteral("{bitrate}"),
             QStringLiteral("--model"),
             QStringLiteral("{model}"),
             QStringLiteral("--device"),
@@ -244,7 +247,10 @@ CliProfile CliProfile::stemgen() {
     // -s demucs shifts. Output is <input name>.stem.m4a in the folder. It
     // prints no progress and has no segment/overlap option, so {segment},
     // {overlap}, {bitrate} and {samplerate} are unused. It always resamples
-    // to 44.1 kHz, hence supported_sample_rates = [44100].
+    // to 44.1 kHz, hence supported_sample_rates = [44100]. "-f aac" is
+    // supported by 2.1.1, so the codec selector applies; its AAC bitrate is
+    // fixed by stemgen (not controllable), the alignment of its AAC output is
+    // checked by the validator like any other.
     // TODO(verify): "-s 0" (deterministic, D3) is accepted by the bundled
     // demucs call; stemgen's own default is 1.
     p.argumentTemplate = {

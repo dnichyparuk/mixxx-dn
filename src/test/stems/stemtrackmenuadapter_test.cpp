@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
+#include <QMenu>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
@@ -211,19 +212,15 @@ TEST_F(StemTrackMenuAdapterTest, PrimeStemInfoOnlyForConfirmedCached) {
     EXPECT_TRUE(pDisabledTrack->getStemInfo().isEmpty());
     m_pService->setEnabled(true);
 
-    // Restart: Cached but not confirmed since startup, so nothing.
+    // Restart: the stat sweep at startup (1A-3) confirms the unchanged
+    // binding, so it is primed. Stale bindings are covered by
+    // StemReverifyTest.
     destroyService();
     createService();
     const auto pFreshTrack = Track::newDummy(m_originalPath, kTrackId);
     const auto status = m_pService->cacheStatus(kTrackId);
     ASSERT_EQ(StemCacheStatus::State::Cached, status.state);
-    EXPECT_FALSE(status.confirmed);
-    StemTrackMenuAdapter::primeStemInfo(pFreshTrack);
-    EXPECT_TRUE(pFreshTrack->getStemInfo().isEmpty());
-
-    // A hit (deck load) confirms the binding: primed afterwards.
-    ASSERT_TRUE(m_pService->resolveForTrack(*pFreshTrack));
-    EXPECT_TRUE(m_pService->cacheStatus(kTrackId).confirmed);
+    EXPECT_TRUE(status.confirmed);
     const bool freshDirtyBefore = pFreshTrack->isDirty();
     StemTrackMenuAdapter::primeStemInfo(pFreshTrack);
     EXPECT_EQ(4, pFreshTrack->getStemInfo().size());
@@ -233,11 +230,25 @@ TEST_F(StemTrackMenuAdapterTest, PrimeStemInfoOnlyForConfirmedCached) {
 TEST_F(StemTrackMenuAdapterTest, ActionsDisabledWithoutService) {
     const auto pAdapter = newAdapter();
     EXPECT_EQ(QStringLiteral("Stems"), pAdapter->title());
-    ASSERT_EQ(2, pAdapter->actions().size());
+    int actionCount = 0;
+    for (const auto* pAction : pAdapter->actions()) {
+        actionCount += pAction->isSeparator() ? 0 : 1;
+    }
+    ASSERT_EQ(6, actionCount);
     pAdapter->updateForTracks(trackRefs());
     EXPECT_FALSE(pAdapter->isEnabled());
     EXPECT_FALSE(pAdapter->generateAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->regenerateAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->cancelAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->loadOriginalAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->useCachedStemsAction()->isEnabled());
     EXPECT_FALSE(pAdapter->deleteAction()->isEnabled());
+    // No load-menu entry without a service.
+    QMenu menu;
+    EXPECT_EQ(nullptr,
+            StemTrackMenuAdapter::addLoadBypassAction(
+                    &menu, m_pTrack, QStringLiteral("Deck 1"), [] {}));
+    EXPECT_TRUE(menu.actions().isEmpty());
 }
 
 TEST_F(StemTrackMenuAdapterTest, NativeStemFileAndNoTrackIdCannotBeGenerated) {
@@ -321,5 +332,117 @@ TEST_F(StemTrackMenuAdapterTest, DeleteWhileLeasedDefersFileDeletion) {
     resolved.reset();
     EXPECT_FALSE(QFile::exists(stemFilePath));
     EXPECT_TRUE(m_pService->cacheManager().index()->pendingDeletes().isEmpty());
+}
+
+TEST_F(StemTrackMenuAdapterTest, RegenerateReplacesStemsAndCleansWaveformFirst) {
+    createService();
+    seedCache();
+    QStringList events;
+    m_pService->setWaveformCleanup([&events](TrackId) {
+        // Worker thread; the GUI thread waits in waitFor() meanwhile.
+        events.append(QStringLiteral("cleanup"));
+    });
+    QSignalSpy analyzeSpy(m_pService.get(), &StemService::analyzeTracks);
+    QObject::connect(m_pService.get(),
+            &StemService::analyzeTracks,
+            m_pService.get(),
+            [&events](const QList<AnalyzerScheduledTrack>&) {
+                events.append(QStringLiteral("analyze"));
+            });
+    QSignalSpy finishedSpy(m_pService->scheduler(), &StemGenerationScheduler::finished);
+    const auto pAdapter = newAdapter();
+    pAdapter->updateForTracks(trackRefs());
+    EXPECT_FALSE(pAdapter->generateAction()->isEnabled());
+    ASSERT_TRUE(pAdapter->regenerateAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->cancelAction()->isEnabled());
+    const QString oldCacheKey = m_pService->cacheStatus(kTrackId).cacheKey;
+    StemTrackMenuAdapter::primeStemInfo(m_pTrack);
+    ASSERT_EQ(4, m_pTrack->getStemInfo().size());
+
+    pAdapter->regenerateAction()->trigger();
+    // Deleted (D17 semantics) and queued.
+    EXPECT_TRUE(m_pService->scheduler()->isScheduled(kTrackId));
+    EXPECT_FALSE(m_pService->hasCachedStems(kTrackId));
+    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+    pAdapter->updateForTracks(trackRefs());
+    EXPECT_FALSE(pAdapter->regenerateAction()->isEnabled());
+    EXPECT_TRUE(pAdapter->cancelAction()->isEnabled());
+
+    ASSERT_TRUE(waitFor([&] { return !finishedSpy.isEmpty(); }));
+    ASSERT_TRUE(waitFor([&] { return !analyzeSpy.isEmpty(); }));
+    EXPECT_EQ(1, m_pProvider->m_callCount.load());
+    EXPECT_TRUE(m_pService->hasCachedStems(kTrackId));
+    EXPECT_FALSE(oldCacheKey.isEmpty());
+    // The stored stem waveform was deleted before the job was requested.
+    ASSERT_GE(events.size(), 2);
+    EXPECT_EQ(QStringLiteral("analyze"), events.last());
+    EXPECT_EQ(QStringLiteral("cleanup"), events.at(events.size() - 2));
+    EXPECT_EQ(1, events.count(QStringLiteral("analyze")));
+    EXPECT_EQ(StemService::StemWaveformState::Requested, m_pService->stemWaveformState(kTrackId));
+}
+
+TEST_F(StemTrackMenuAdapterTest, CancelRemovesQueuedJob) {
+    createService();
+    // Suspended: the job stays queued.
+    m_pService->scheduler()->suspend();
+    const auto pAdapter = newAdapter();
+    pAdapter->updateForTracks(trackRefs());
+    pAdapter->generateAction()->trigger();
+    ASSERT_TRUE(m_pService->scheduler()->isScheduled(kTrackId));
+    pAdapter->updateForTracks(trackRefs());
+    ASSERT_TRUE(pAdapter->cancelAction()->isEnabled());
+    pAdapter->cancelAction()->trigger();
+    EXPECT_FALSE(m_pService->scheduler()->isScheduled(kTrackId));
+    EXPECT_EQ(StemCacheStatus::State::None, m_pService->cacheStatus(kTrackId).state);
+    pAdapter->updateForTracks(trackRefs());
+    EXPECT_FALSE(pAdapter->cancelAction()->isEnabled());
+    EXPECT_TRUE(pAdapter->generateAction()->isEnabled());
+    EXPECT_EQ(0, m_pProvider->m_callCount.load());
+}
+
+TEST_F(StemTrackMenuAdapterTest, BypassActionsInSubmenuAndLoadMenu) {
+    createService();
+    seedCache();
+    const auto pAdapter = newAdapter();
+    pAdapter->updateForTracks(trackRefs());
+    ASSERT_TRUE(pAdapter->loadOriginalAction()->isEnabled());
+    EXPECT_FALSE(pAdapter->useCachedStemsAction()->isEnabled());
+
+    pAdapter->loadOriginalAction()->trigger();
+    EXPECT_TRUE(m_pService->isTrackBypassed(kTrackId));
+    pAdapter->updateForTracks(trackRefs());
+    EXPECT_FALSE(pAdapter->loadOriginalAction()->isEnabled());
+    EXPECT_TRUE(pAdapter->useCachedStemsAction()->isEnabled());
+    // Bypassed tracks are not primed by the load menu.
+    StemTrackMenuAdapter::primeStemInfo(m_pTrack);
+    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+
+    pAdapter->useCachedStemsAction()->trigger();
+    EXPECT_FALSE(m_pService->isTrackBypassed(kTrackId));
+
+    // Load menu (R14): beside the deck entry; sets the bypass, then loads.
+    QMenu menu;
+    int loads = 0;
+    QAction* pAction = StemTrackMenuAdapter::addLoadBypassAction(
+            &menu, m_pTrack, QStringLiteral("Deck 1"), [&loads] { ++loads; });
+    ASSERT_NE(nullptr, pAction);
+    EXPECT_EQ(QStringLiteral("Deck 1: Load Original (Stereo)"), pAction->text());
+    EXPECT_EQ(&menu, pAction->parent());
+    pAction->trigger();
+    EXPECT_EQ(1, loads);
+    EXPECT_TRUE(m_pService->isTrackBypassed(kTrackId));
+    pAction = StemTrackMenuAdapter::addLoadBypassAction(
+            &menu, m_pTrack, QStringLiteral("Deck 1"), [&loads] { ++loads; });
+    ASSERT_NE(nullptr, pAction);
+    EXPECT_EQ(QStringLiteral("Deck 1: Use Cached Stems"), pAction->text());
+    pAction->trigger();
+    EXPECT_EQ(2, loads);
+    EXPECT_FALSE(m_pService->isTrackBypassed(kTrackId));
+
+    // Nothing for a track without cached stems.
+    const auto pOtherTrack = Track::newDummy(m_originalPath, kOtherTrackId);
+    EXPECT_EQ(nullptr,
+            StemTrackMenuAdapter::addLoadBypassAction(
+                    &menu, pOtherTrack, QStringLiteral("Deck 2"), [] {}));
 }
 // AI-generated: this file was autonomously generated by an AI agent.

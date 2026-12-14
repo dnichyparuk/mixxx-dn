@@ -5,19 +5,23 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QMutexLocker>
+#include <QThread>
 
-#include "library/dao/trackdao.h"
-#include "library/trackcollection.h"
-#include "library/trackcollectionmanager.h"
+#include "control/controlproxy.h"
+#include "library/dao/analysisdao.h"
 #include "mixer/playerinfo.h"
 #include "moc_stemservice.cpp"
+#include "preferences/waveformsettings.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
+#include "stems/scheduler/stemreverifier.h"
+#include "stems/ui/stemlibrarystatusadapter.h"
 #include "track/globaltrackcache.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
+#include "util/db/dbconnectionpooled.h"
 #include "util/db/dbconnectionpooler.h"
 #include "util/logger.h"
 
@@ -35,6 +39,33 @@ const QString kDefaultGeneratorDevice = QStringLiteral("cuda");
 const QString kDefaultGeneratorCodec = QStringLiteral("alac");
 
 constexpr int kStemCount = 4;
+constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
+
+const QString kReverifyTaskPrefix = QStringLiteral("reverify|");
+const QString kWaveformCleanupTaskPrefix = QStringLiteral("waveforms|");
+const QString kStemWaveformTaskPrefix = QStringLiteral("stemwaveform|");
+
+const ConfigKey kNumDecksConfigKey =
+        ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks"));
+
+ConfigKey deckPlayConfigKey(int deckIndex) {
+    // PlayerManager::groupForDeck()
+    return ConfigKey(QStringLiteral("[Channel%1]").arg(deckIndex + 1), QStringLiteral("play"));
+}
+
+/// Distinct valid TrackIds of the bindings whose original is not a native
+/// stem file (only those get resolved stem info and stem waveforms).
+QList<TrackId> nonNativeTrackIds(const QList<StemCacheBinding>& bindings) {
+    QList<TrackId> trackIds;
+    for (const auto& binding : bindings) {
+        if (!binding.trackId.isValid() || trackIds.contains(binding.trackId) ||
+                StemInfoImporter::hasStemFileExtension(binding.canonicalPath)) {
+            continue;
+        }
+        trackIds.append(binding.trackId);
+    }
+    return trackIds;
+}
 
 TrackPointer lookupInGlobalTrackCache(TrackId trackId) {
     // Only looks up a cached Track object; never loads one.
@@ -51,9 +82,6 @@ const ConfigKey StemService::kUseCachedStemsConfigKey =
 // static
 const ConfigKey StemService::kCacheDirConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("cache_dir"));
-// static
-const ConfigKey StemService::kDevImportDirConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("dev_import_dir"));
 
 // static
 const ConfigKey StemService::kGeneratorProviderConfigKey =
@@ -77,6 +105,17 @@ const ConfigKey StemService::kGeneratorCodecConfigKey =
 // static
 const ConfigKey StemService::kFfmpegPathConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("ffmpeg_path"));
+
+// static
+const ConfigKey StemService::kCacheQuotaGbConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("cache_quota_gb"));
+
+// static
+const ConfigKey StemService::kPauseDuringPlaybackConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("pause_during_playback"));
+// static
+const ConfigKey StemService::kAutoWaveformConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("auto_waveform"));
 
 // static
 std::atomic<StemService*> StemService::s_pInstance = nullptr;
@@ -124,6 +163,46 @@ StemGenerationSettings StemService::generationSettingsFromConfig(
     return settings;
 }
 
+// static
+QString StemService::profileIdFromSettings(const StemGenerationSettings& settings) {
+    // The same fallbacks as the commit in StemGenerationWorker::runJob().
+    StemCacheImportOptions options;
+    options.providerId = settings.providerId;
+    options.modelId =
+            settings.modelId.isEmpty() ? QStringLiteral("default") : settings.modelId;
+    options.codecProfile = settings.codec;
+    return options.profileId();
+}
+
+// static
+qint64 StemService::cacheQuotaBytesFromConfig(const UserSettingsPointer& pConfig) {
+    double quotaGb = pConfig->getValue(kCacheQuotaGbConfigKey, kDefaultCacheQuotaGb);
+    if (!(quotaGb > 0.0)) {
+        quotaGb = kDefaultCacheQuotaGb;
+    }
+    return static_cast<qint64>(quotaGb * kBytesPerGb);
+}
+
+// static
+StemService::WaveformCleanup StemService::libraryWaveformCleanup(
+        UserSettingsPointer pConfig, DbConnectionPoolPtr pDbConnectionPool) {
+    return [pConfig = std::move(pConfig),
+                   pDbConnectionPool = std::move(pDbConnectionPool)](TrackId trackId) {
+        // A short-lived connection of the library database on this thread.
+        const DbConnectionPooler pooler(pDbConnectionPool);
+        if (!pooler.isPooling()) {
+            kLogger.warning() << "Cannot delete the waveform analyses of track" << trackId
+                              << ": no library database connection";
+            return;
+        }
+        AnalysisDao analysisDao(pConfig);
+        analysisDao.initialize(DbConnectionPooled(pDbConnectionPool));
+        if (!analysisDao.deleteAnalysesForTrack(trackId)) {
+            kLogger.warning() << "Failed to delete the waveform analyses of track" << trackId;
+        }
+    };
+}
+
 StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
         : QObject(pParent),
           m_pConfig(std::move(pConfig)),
@@ -137,10 +216,25 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
     m_pWorker->setPeriodicFlush([this]() {
         persistPendingState();
     });
-    // PlayerInfo is created after this service (R18e).
-    m_pScheduler->setPlayerInfoProvider([]() {
-        return &PlayerInfo::instance();
+    m_pWorker->setAfterCommit([this](const QString& cacheKey) {
+        enforceQuota(cacheKey);
     });
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::stemWaveformDue,
+            this,
+            &StemService::onStemWaveformDue);
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::statusChanged,
+            this,
+            &StemService::statusChanged);
+    // Queued: the scheduler defers a publication (R18e) only after it has
+    // emitted trackStemsReady(), and emits nothing afterwards.
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::trackStemsReady,
+            this,
+            &StemService::statusChanged,
+            Qt::QueuedConnection);
+    m_pStatusAdapter = std::make_unique<StemLibraryStatusAdapter>(this);
     reloadGenerationSettings();
 }
 
@@ -150,31 +244,224 @@ StemService::~StemService() {
     m_pScheduler->stop();
 }
 
-bool StemService::initialize() {
-    const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
-    if (!pooler.isPooling() || !m_cacheManager.open()) {
-        kLogger.warning() << "Failed to open the stem cache in" << m_cacheManager.cacheDir()
-                          << "- cached stems are disabled for this session";
-        m_cacheManager.index()->setEnabled(false);
-        // No generation without a cache: the scheduler reports jobs as failed.
-        m_pWorker->stop();
-        return false;
+bool StemService::initialize(WorkerMode workerMode) {
+    StemCacheSweepResult sweep;
+    {
+        const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
+        if (!pooler.isPooling() || !m_cacheManager.open()) {
+            kLogger.warning() << "Failed to open the stem cache in" << m_cacheManager.cacheDir()
+                              << "- cached stems are disabled for this session";
+            m_cacheManager.index()->setEnabled(false);
+            // No generation without a cache: the scheduler reports jobs as failed.
+            m_pWorker->stop();
+            return false;
+        }
+        // OQ-10: preferred by lookups.
+        m_cacheManager.setActiveProfileId(
+                profileIdFromSettings(generationSettingsFromConfig(m_pConfig)));
+        // Before the worker starts: purges .tmp, orphans and rows without a
+        // file, and confirms the bindings whose original is unchanged.
+        sweep = m_cacheManager.sweepOnStartup();
     }
     kLogger.info() << "Opened the stem cache in" << m_cacheManager.cacheDir() << "with"
                    << m_cacheManager.index()->entryCount() << "entries and"
                    << m_cacheManager.index()->bindingCount() << "bindings";
-    m_pWorker->startWorker();
+    for (const auto& binding : std::as_const(sweep.staleBindings)) {
+        requestReverification(binding.trackId, binding.canonicalPath);
+    }
+    if (!sweep.missingOriginalBindings.isEmpty()) {
+        // R18a: kept; a relocated file is re-bound when the track is
+        // resolved or primed under its new path.
+        kLogger.info() << "Keeping" << sweep.missingOriginalBindings.size()
+                       << "bindings whose original file is missing";
+    }
+    if (workerMode == WorkerMode::Thread) {
+        m_pWorker->startWorker();
+    }
     return true;
 }
 
 void StemService::shutdown() {
+    m_shutDown = true;
+    m_deckPlayProxies.clear();
+    m_pNumDecksProxy.reset();
+    m_pScheduler->bindToPlayerInfo(nullptr);
     m_pScheduler->stop();
     flush();
 }
 
+void StemService::bindToPlayers() {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    if (m_shutDown) {
+        return;
+    }
+    // R18e: deferred publication while a track is loaded anywhere.
+    m_pScheduler->bindToPlayerInfo(&PlayerInfo::instance());
+    // R9: decks only, rebuilt when the deck count changes.
+    if (!m_pNumDecksProxy) {
+        m_pNumDecksProxy = std::make_unique<ControlProxy>(kNumDecksConfigKey, this);
+        m_pNumDecksProxy->connectValueChanged(this, [this](double) {
+            rebuildDeckPlayProxies();
+        });
+    }
+    rebuildDeckPlayProxies();
+}
+
+void StemService::rebuildDeckPlayProxies() {
+    const int numDecks = m_pNumDecksProxy ? static_cast<int>(m_pNumDecksProxy->get()) : 0;
+    while (static_cast<int>(m_deckPlayProxies.size()) > std::max(numDecks, 0)) {
+        m_deckPlayProxies.pop_back();
+    }
+    while (static_cast<int>(m_deckPlayProxies.size()) < numDecks) {
+        auto pProxy = std::make_unique<ControlProxy>(
+                deckPlayConfigKey(static_cast<int>(m_deckPlayProxies.size())),
+                this,
+                ControlFlag::NoAssertIfMissing);
+        pProxy->connectValueChanged(this, [this](double) {
+            updateAutoPause();
+        });
+        m_deckPlayProxies.push_back(std::move(pProxy));
+    }
+    updateAutoPause();
+}
+
+bool StemService::isPauseDuringPlayback() const {
+    return m_pConfig->getValue(kPauseDuringPlaybackConfigKey, false);
+}
+
+void StemService::setPauseDuringPlayback(bool pauseDuringPlayback) {
+    m_pConfig->setValue(kPauseDuringPlaybackConfigKey, pauseDuringPlayback);
+    updateAutoPause();
+}
+
+void StemService::updateAutoPause() {
+    bool anyDeckPlaying = false;
+    if (isPauseDuringPlayback()) {
+        for (const auto& pProxy : m_deckPlayProxies) {
+            // Audible or not (R9): an inaudible playing deck still pauses.
+            if (pProxy->valid() && pProxy->get() > 0.0) {
+                anyDeckPlaying = true;
+                break;
+            }
+        }
+    }
+    if (anyDeckPlaying == m_autoPaused) {
+        return;
+    }
+    m_autoPaused = anyDeckPlaying;
+    if (m_autoPaused) {
+        // OQ-8: a running job continues, the next one waits.
+        kLogger.info() << "Holding back stem generation while a deck is playing";
+        m_pScheduler->suspend();
+    } else {
+        kLogger.info() << "Resuming stem generation";
+        m_pScheduler->resume();
+    }
+}
+
+StemService::StemWaveformState StemService::stemWaveformState(TrackId trackId) const {
+    if (m_pScheduler->pendingPublications().contains(trackId)) {
+        return StemWaveformState::Deferred;
+    }
+    return m_stemWaveformStates.value(trackId, StemWaveformState::None);
+}
+
+bool StemService::isNativeStemTrack(TrackId trackId) const {
+    const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+    if (pTrack) {
+        return StemInfoImporter::hasStemFileExtension(pTrack->getLocation());
+    }
+    const auto bindings = m_cacheManager.index()->bindingsForTrack(trackId);
+    return !bindings.isEmpty() && nonNativeTrackIds(bindings).isEmpty();
+}
+
+void StemService::onStemWaveformDue(TrackId trackId) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    if (!trackId.isValid()) {
+        return;
+    }
+    if (m_shutDown || !m_pConfig->getValue(kAutoWaveformConfigKey, true) ||
+            isNativeStemTrack(trackId)) {
+        m_stemWaveformStates.remove(trackId);
+        emit statusChanged(trackId);
+        return;
+    }
+    if (isTrackBypassed(trackId)) {
+        // A publication right after a commit does not know the bypass. A
+        // stem waveform job would open the original (a bypassed track is a
+        // miss), so it is requested when the track is un-bypassed.
+        const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+        if (pTrack) {
+            pTrack->setResolvedStemInfo({});
+        }
+        m_stemWaveformStates.remove(trackId);
+        emit statusChanged(trackId);
+        return;
+    }
+    if (!WaveformSettings(m_pConfig).waveformGenerationWithAnalysisEnabled()) {
+        // R3: the analyzer has no waveform analyzer and would skip the job.
+        kLogger.info() << "Not generating the stem waveform of track" << trackId
+                       << ": waveform generation with analysis is disabled";
+        m_stemWaveformStates.insert(trackId, StemWaveformState::WaveformAnalysisDisabled);
+        emit statusChanged(trackId);
+        return;
+    }
+    if (!m_stemWaveformResetPending.contains(trackId)) {
+        requestStemWaveform(trackId);
+        return;
+    }
+    // Regenerate (R13): AnalyzerWaveform skips a track with a stored stem
+    // waveform, so the old one is deleted first. Both run in one task on
+    // the worker, and the request is posted only after the deletion. Tasks
+    // run in queue order, so an earlier cleanup is done by then as well.
+    if (m_pWorker->queueMaintenanceTask(
+                kStemWaveformTaskPrefix + trackId.toString(), [this, trackId]() {
+                    cleanUpStoredWaveforms({trackId});
+                    QMetaObject::invokeMethod(
+                            this,
+                            [this, trackId]() {
+                                if (m_shutDown || isTrackBypassed(trackId) ||
+                                        !hasCachedStems(trackId) ||
+                                        m_pScheduler->isScheduled(trackId)) {
+                                    // Changed meanwhile; the reset stays
+                                    // pending for the next stems.
+                                    return;
+                                }
+                                requestStemWaveform(trackId);
+                            },
+                            Qt::AutoConnection);
+                })) {
+        kLogger.debug() << "Queued the stem waveform reset of track" << trackId;
+    } else if (m_pWorker->isStopped()) {
+        kLogger.warning() << "Not requesting the stem waveform of track" << trackId
+                          << ": the stem worker is stopped";
+    }
+}
+
+void StemService::requestStemWaveform(TrackId trackId) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    m_stemWaveformResetPending.remove(trackId);
+    // R13: AnalyzerWaveform checks the live waveform before the database. The
+    // track is loaded nowhere (R18e), so nothing displays it.
+    const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+    if (pTrack) {
+        pTrack->setWaveform(ConstWaveformPointer());
+        pTrack->setWaveformSummary(ConstWaveformPointer());
+    }
+    AnalyzerTrack::Options options;
+    options.stemWaveformOnly = true;
+    m_stemWaveformStates.insert(trackId, StemWaveformState::Requested);
+    kLogger.info() << "Requesting the stem waveform of track" << trackId;
+    emit statusChanged(trackId);
+    emit analyzeTracks({AnalyzerScheduledTrack(trackId, options)});
+}
+
 void StemService::reloadGenerationSettings() {
     registerBuiltInProviders();
-    m_pScheduler->setSettings(generationSettingsFromConfig(m_pConfig));
+    const StemGenerationSettings settings = generationSettingsFromConfig(m_pConfig);
+    m_pScheduler->setSettings(settings);
+    m_cacheManager.setActiveProfileId(profileIdFromSettings(settings));
+    updateAutoPause();
 }
 
 void StemService::registerBuiltInProviders() {
@@ -199,6 +486,11 @@ void StemService::setTrackLookup(TrackLookup trackLookup) {
     m_pScheduler->setTrackLookup(std::move(trackLookup));
 }
 
+void StemService::setWaveformCleanup(WaveformCleanup waveformCleanup) {
+    const QMutexLocker locker(&m_mutex);
+    m_waveformCleanup = std::move(waveformCleanup);
+}
+
 bool StemService::isEnabled() const {
     return m_cacheManager.index()->isEnabled();
 }
@@ -216,7 +508,13 @@ std::optional<ResolvedStemSource> StemService::resolveForTrack(const Track& trac
     }
     auto result = m_cacheManager.lookup(trackId, track.getLocation());
     if (result.reason != StemCacheIndex::LookupReason::Hit) {
-        // Stale bindings are re-verified by the cache worker (1A-3).
+        // A stale binding, or a track that is bound under another path
+        // (relocated file, R18a): a miss now, re-verified on the worker.
+        if (result.reason == StemCacheIndex::LookupReason::Stale ||
+                (result.reason == StemCacheIndex::LookupReason::NoBinding &&
+                        result.trackBoundUnderOtherPath)) {
+            requestReverification(trackId, result.canonicalPath);
+        }
         return std::nullopt;
     }
     DEBUG_ASSERT(result.source);
@@ -234,6 +532,60 @@ void StemService::reportCorrupted(const QUrl& stemFileUrl) {
     m_cacheManager.index()->markEntryCorrupted(cacheKey);
     const QMutexLocker locker(&m_mutex);
     m_pendingCorruptedKeys.insert(cacheKey);
+}
+
+void StemService::requestReverification(TrackId trackId, const QString& canonicalPath) {
+    if (canonicalPath.isEmpty()) {
+        return;
+    }
+    const StemReverifyRequest request{trackId, canonicalPath};
+    // Only the TrackId and the path cross threads (R18b).
+    if (m_pWorker->queueMaintenanceTask(kReverifyTaskPrefix + request.key(),
+                [this, trackId, canonicalPath]() {
+                    runReverification(trackId, canonicalPath);
+                })) {
+        kLogger.debug() << "Queued re-verification of" << canonicalPath << "for track"
+                        << trackId;
+    }
+}
+
+void StemService::runReverification(TrackId trackId, const QString& canonicalPath) {
+    const StemReverifyResult result =
+            StemReverifier::run(&m_cacheManager, StemReverifyRequest{trackId, canonicalPath});
+    if (result.failed || !result.hasChanges()) {
+        return;
+    }
+    kLogger.info() << "Re-verified" << canonicalPath << "for track" << trackId << ":"
+                   << result.confirmedBindings << "confirmed," << result.droppedBindings
+                   << "dropped," << result.reboundBindings << "re-bound";
+    if (result.droppedBindings > 0 && trackId.isValid() && !hasCachedStems(trackId) &&
+            !StemInfoImporter::hasStemFileExtension(canonicalPath)) {
+        // The stem waveform of audio that has changed is stale too.
+        cleanUpStoredWaveforms({trackId});
+    }
+    // The follow-up on live tracks and the notifications are GUI thread.
+    QMetaObject::invokeMethod(
+            this,
+            [this, result]() {
+                onReverified(result);
+            },
+            Qt::AutoConnection);
+}
+
+void StemService::onReverified(const StemReverifyResult& result) {
+    const TrackId trackId = result.trackId;
+    if (!trackId.isValid()) {
+        return;
+    }
+    if (result.hasNewOrConfirmedBinding()) {
+        m_pScheduler->notifyStemsReverified(trackId);
+    } else if (result.droppedBindings > 0) {
+        if (hasCachedStems(trackId)) {
+            m_pScheduler->notifyStemsRemoved(trackId);
+        } else {
+            resetLiveTracks({trackId});
+        }
+    }
 }
 
 StemCacheStatus StemService::cacheStatus(TrackId trackId) const {
@@ -258,29 +610,99 @@ bool StemService::hasCachedStems(TrackId trackId) const {
     return false;
 }
 
-QList<StemInfo> StemService::primableStemInfos(TrackId trackId, const QString& location) const {
+QList<StemInfo> StemService::primableStemInfos(TrackId trackId, const QString& location) {
     const auto& pIndex = m_cacheManager.index();
     if (!trackId.isValid() || !pIndex->isEnabled() || pIndex->isBypassed(trackId)) {
         return {};
     }
     const StemCacheStatus status = pIndex->status(trackId);
-    if (status.state != StemCacheStatus::State::Cached || !status.confirmed ||
+    if (status.state != StemCacheStatus::State::Cached ||
             status.stemInfos.size() != kStemCount) {
         return {};
     }
     // R18a: the confirmed binding must be the one for the current path.
-    const QString canonicalPath = StemCacheManager::canonicalPath(location);
+    // Resolving the canonical path stats the file anyway, so size and mtime
+    // are compared as well: a binding confirmed earlier in this session may
+    // have become stale since.
+    const QFileInfo fileInfo(location);
+    const QString canonicalPath = fileInfo.canonicalFilePath();
     if (canonicalPath.isEmpty()) {
         return {};
     }
+    const qint64 sizeBytes = fileInfo.size();
+    const qint64 mtimeUtc = fileInfo.lastModified().toMSecsSinceEpoch();
+    bool freshUnderPath = false;
     const auto bindings = pIndex->bindingsForPath(canonicalPath);
     for (const auto& binding : bindings) {
-        if (binding.trackId == trackId && binding.cacheKey == status.cacheKey &&
-                binding.confirmed) {
+        if (binding.trackId != trackId || !binding.confirmed ||
+                binding.sourceSizeBytes != sizeBytes || binding.sourceMtimeUtc != mtimeUtc) {
+            continue;
+        }
+        freshUnderPath = true;
+        if (status.confirmed && binding.cacheKey == status.cacheKey) {
             return status.stemInfos;
         }
     }
+    if (!freshUnderPath) {
+        // Stale here, or bound only under another path (relocated): never
+        // primed, but re-verified so that the next load may hit.
+        requestReverification(trackId, canonicalPath);
+    }
     return {};
+}
+
+void StemService::setTrackBypassed(TrackId trackId, bool bypassed) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    if (!trackId.isValid()) {
+        // OQ-4
+        return;
+    }
+    const auto& pIndex = m_cacheManager.index();
+    if (pIndex->isBypassed(trackId) == bypassed) {
+        return;
+    }
+    pIndex->setBypassed(trackId, bypassed);
+    kLogger.info() << (bypassed ? "Bypassing" : "Un-bypassing") << "the cached stems of track"
+                   << trackId;
+    if (bypassed) {
+        const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+        if (pTrack && !StemInfoImporter::hasStemFileExtension(pTrack->getLocation())) {
+            // OQ-11: a deck playing the cached stems keeps its source.
+            pTrack->setResolvedStemInfo({});
+        }
+        m_stemWaveformStates.remove(trackId);
+        // Forgets a deferred publication and emits statusChanged().
+        m_pScheduler->notifyStemsRemoved(trackId);
+    } else if (hasCachedStems(trackId)) {
+        // Publishes (deferred while loaded, R18e) and requests the stem
+        // waveform like a confirmed re-verification; emits statusChanged().
+        m_pScheduler->notifyStemsReverified(trackId);
+    } else {
+        emit statusChanged(trackId);
+    }
+}
+
+bool StemService::isTrackBypassed(TrackId trackId) const {
+    return trackId.isValid() && m_cacheManager.index()->isBypassed(trackId);
+}
+
+bool StemService::regenerateStems(const TrackPointer& pTrack) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    if (m_shutDown || !pTrack) {
+        return false;
+    }
+    const TrackId trackId = pTrack->getId();
+    if (!trackId.isValid() || StemInfoImporter::hasStemFileExtension(pTrack->getLocation()) ||
+            m_pScheduler->isScheduled(trackId)) {
+        return false;
+    }
+    if (!m_cacheManager.index()->bindingsForTrack(trackId).isEmpty() &&
+            !deleteCachedStems(trackId)) {
+        return false;
+    }
+    // Normally set by deleteCachedStems() already.
+    m_stemWaveformResetPending.insert(trackId);
+    return m_pScheduler->scheduleTrack(pTrack);
 }
 
 bool StemService::deleteCachedStems(TrackId trackId) {
@@ -292,14 +714,21 @@ bool StemService::deleteCachedStems(TrackId trackId) {
                        << "while it has a generation job";
         return false;
     }
+    const auto& pIndex = m_cacheManager.index();
     QStringList cacheKeys;
-    for (const auto& binding : m_cacheManager.index()->bindingsForTrack(trackId)) {
+    for (const auto& binding : pIndex->bindingsForTrack(trackId)) {
         if (!cacheKeys.contains(binding.cacheKey)) {
             cacheKeys.append(binding.cacheKey);
         }
     }
     if (cacheKeys.isEmpty()) {
         return false;
+    }
+    // Every binding of the deleted entries goes, including those of other
+    // tracks with identical audio.
+    QList<StemCacheBinding> removedBindings;
+    for (const auto& cacheKey : std::as_const(cacheKeys)) {
+        removedBindings.append(pIndex->bindingsForCacheKey(cacheKey));
     }
     bool deleted = false;
     {
@@ -321,11 +750,99 @@ bool StemService::deleteCachedStems(TrackId trackId) {
         return false;
     }
     kLogger.info() << "Deleted cached stems of track" << trackId;
-    const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
-    if (pTrack && !StemInfoImporter::hasStemFileExtension(pTrack->getLocation())) {
-        pTrack->setResolvedStemInfo({});
+    QList<TrackId> affectedTrackIds = nonNativeTrackIds(removedBindings);
+    if (!affectedTrackIds.contains(trackId)) {
+        // resetLiveTracks() checks the live track's location itself.
+        affectedTrackIds.append(trackId);
     }
+    resetLiveTracks(affectedTrackIds);
+    queueStoredWaveformCleanup(nonNativeTrackIds(removedBindings));
     return true;
+}
+
+StemCacheEvictionResult StemService::enforceQuota(const QString& protectedCacheKey) {
+    const qint64 quotaBytes = cacheQuotaBytesFromConfig(m_pConfig);
+    StemCacheEvictionResult result = m_cacheManager.evictToQuota(quotaBytes, protectedCacheKey);
+    if (result.removedBindings.isEmpty()) {
+        return result;
+    }
+    const QList<TrackId> trackIds = nonNativeTrackIds(result.removedBindings);
+    // Worker thread: the stored waveforms.
+    cleanUpStoredWaveforms(trackIds);
+    // GUI thread: the live tracks.
+    postResetLiveTracks(trackIds);
+    return result;
+}
+
+void StemService::cleanUpStoredWaveforms(const QList<TrackId>& trackIds) {
+    WaveformCleanup waveformCleanup;
+    {
+        const QMutexLocker locker(&m_mutex);
+        waveformCleanup = m_waveformCleanup;
+    }
+    if (!waveformCleanup) {
+        return;
+    }
+    for (const auto& trackId : trackIds) {
+        waveformCleanup(trackId);
+    }
+}
+
+void StemService::queueStoredWaveformCleanup(const QList<TrackId>& trackIds) {
+    for (const auto& trackId : trackIds) {
+        const bool queued = m_pWorker->queueMaintenanceTask(
+                kWaveformCleanupTaskPrefix + trackId.toString(), [this, trackId]() {
+                    cleanUpStoredWaveforms({trackId});
+                });
+        if (!queued && m_pWorker->isStopped()) {
+            // Not run here: the GUI thread holds its own connection to the
+            // library database, a second DbConnectionPooler would fail.
+            kLogger.warning() << "Not deleting the stored waveforms of track" << trackId
+                              << ": the stem worker is stopped";
+        }
+    }
+}
+
+void StemService::postResetLiveTracks(const QList<TrackId>& trackIds) {
+    if (trackIds.isEmpty()) {
+        return;
+    }
+    QMetaObject::invokeMethod(
+            this,
+            [this, trackIds]() {
+                resetLiveTracks(trackIds);
+            },
+            Qt::AutoConnection);
+}
+
+void StemService::resetLiveTracks(const QList<TrackId>& trackIds) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    for (const auto& trackId : trackIds) {
+        const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+        if (pTrack && !StemInfoImporter::hasStemFileExtension(pTrack->getLocation())) {
+            pTrack->setResolvedStemInfo({});
+            // R13: AnalyzerWaveform checks the live waveform before the
+            // database; the stem waveform must not survive until unload.
+            pTrack->setWaveform(ConstWaveformPointer());
+            pTrack->setWaveformSummary(ConstWaveformPointer());
+        }
+        m_stemWaveformStates.remove(trackId);
+        m_stemWaveformResetPending.insert(trackId);
+        m_pScheduler->notifyStemsRemoved(trackId);
+    }
+}
+
+int StemService::pendingMaintenanceTaskCount() const {
+    return m_pWorker->pendingMaintenanceTaskCount();
+}
+
+int StemService::runQueuedMaintenanceTasks() {
+    const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
+    if (!pooler.isPooling()) {
+        kLogger.warning() << "Cannot run maintenance tasks: no database connection";
+        return 0;
+    }
+    return m_pWorker->runQueuedMaintenanceTasks();
 }
 
 std::optional<StemCacheEntry> StemService::importExistingStem(TrackId trackId,
@@ -338,73 +855,6 @@ std::optional<StemCacheEntry> StemService::importExistingStem(TrackId trackId,
         return std::nullopt;
     }
     return m_cacheManager.importExistingStem(trackId, originalLocation, stemFilePath, options);
-}
-
-// static
-QList<QPair<QString, QString>> StemService::matchDevImportFiles(
-        const QString& importDir, const QSet<QString>& trackLocations) {
-    QList<QPair<QString, QString>> matches;
-    const QDir dir(importDir);
-    if (importDir.isEmpty() || !dir.exists()) {
-        return matches;
-    }
-    const QStringList stemFileNames = dir.entryList(
-            {QStringLiteral("*") + StemCacheManager::kStemFileSuffix},
-            QDir::Files | QDir::Readable);
-    if (stemFileNames.isEmpty()) {
-        return matches;
-    }
-    QHash<QString, QStringList> locationsByBaseName;
-    for (const auto& location : trackLocations) {
-        locationsByBaseName[QFileInfo(location).completeBaseName()].append(location);
-    }
-    for (const auto& stemFileName : stemFileNames) {
-        const QString baseName =
-                stemFileName.left(stemFileName.size() - StemCacheManager::kStemFileSuffix.size());
-        const auto locations = locationsByBaseName.value(baseName);
-        if (locations.size() != 1) {
-            if (locations.size() > 1) {
-                kLogger.warning() << "Skipping ambiguous dev import" << stemFileName << "for"
-                                  << locations;
-            }
-            continue;
-        }
-        matches.append({locations.first(), dir.filePath(stemFileName)});
-    }
-    return matches;
-}
-
-int StemService::importDevDirectory(TrackCollectionManager* pTrackCollectionManager) {
-    VERIFY_OR_DEBUG_ASSERT(pTrackCollectionManager) {
-        return 0;
-    }
-    const QString importDir = m_pConfig->getValueString(kDevImportDirConfigKey).trimmed();
-    if (importDir.isEmpty()) {
-        return 0;
-    }
-    TrackDAO& trackDao = pTrackCollectionManager->internalCollection()->getTrackDAO();
-    const auto matches = matchDevImportFiles(importDir, trackDao.getAllExistingTrackLocations());
-    int importCount = 0;
-    for (const auto& [originalLocation, stemFilePath] : matches) {
-        const QString canonicalPath = StemCacheManager::canonicalPath(originalLocation);
-        if (canonicalPath.isEmpty() ||
-                !m_cacheManager.index()->bindingsForPath(canonicalPath).isEmpty()) {
-            continue;
-        }
-        const auto trackIds = trackDao.resolveTrackIds(
-                QList<QUrl>{QUrl::fromLocalFile(originalLocation)},
-                TrackDAO::ResolveTrackIdFlag::ResolveOnly);
-        if (trackIds.size() != 1 || !trackIds.first().isValid()) {
-            continue;
-        }
-        if (importExistingStem(trackIds.first(), originalLocation, stemFilePath)) {
-            kLogger.info() << "Dev import of" << stemFilePath << "for" << originalLocation;
-            ++importCount;
-        } else {
-            kLogger.warning() << "Dev import failed for" << stemFilePath;
-        }
-    }
-    return importCount;
 }
 
 void StemService::flush() {

@@ -4,6 +4,7 @@
 #include <QList>
 #include <QMetaType>
 #include <QMutex>
+#include <QSet>
 #include <QString>
 #include <QThread>
 #include <QWaitCondition>
@@ -114,7 +115,34 @@ class StemGenerationWorker : public QThread {
     bool isStopped() const;
 
     /// Cancels the running job, stops the thread and joins it. Idempotent.
+    /// Queued maintenance tasks are dropped.
     void stop();
+
+    // ---- maintenance tasks (re-verification, waveform cleanup) ----
+
+    /// A short low-priority task that runs on the worker thread with its
+    /// cache DB connection.
+    using MaintenanceTask = std::function<void()>;
+
+    /// Queues a task (any thread). Returns false and drops it if a task with
+    /// the same `key` is queued or running, or after stop().
+    ///
+    /// Ordering: generation jobs come first, but at least one queued
+    /// maintenance task runs between two generation jobs, so neither
+    /// starves; without generation jobs the queue is drained.
+    bool queueMaintenanceTask(const QString& key, MaintenanceTask task);
+    /// Queued or running (any thread).
+    bool isMaintenanceTaskPending(const QString& key) const;
+    /// Queued and running tasks (any thread).
+    int pendingMaintenanceTaskCount() const;
+    /// Tests: runs the queued tasks on the calling thread, which must hold a
+    /// DbConnectionPooler for the cache database. The worker thread must not
+    /// be running. Returns the number of tasks run.
+    int runQueuedMaintenanceTasks();
+
+    /// Runs on the worker thread after a job has been committed, before
+    /// jobFinished() is emitted (LRU eviction). Set before start().
+    void setAfterCommit(std::function<void(const QString& cacheKey)> afterCommit);
 
   signals:
     void jobStarted(quint64 jobId, TrackId trackId);
@@ -126,12 +154,19 @@ class StemGenerationWorker : public QThread {
     void run() override;
 
   private:
+    struct MaintenanceItem {
+        QString key;
+        MaintenanceTask task;
+    };
+
     StemGenerationJobResult runJob(StemGenerationJob job);
+    void runMaintenanceItem(const MaintenanceItem& item);
     void sweepJobDirectories() const;
 
     StemCacheManager* const m_pCacheManager;
     const std::shared_ptr<StemGeneratorRegistry> m_pRegistry;
     std::function<void()> m_periodicFlush;
+    std::function<void(const QString&)> m_afterCommit;
     int m_flushIntervalMillis = kDefaultFlushIntervalMillis;
 
     mutable QMutex m_mutex;
@@ -141,6 +176,11 @@ class StemGenerationWorker : public QThread {
     bool m_pendingCancelled = false;
     quint64 m_runningJobId = 0;
     bool m_stopRequested = false;
+    QList<MaintenanceItem> m_maintenanceQueue;
+    /// Keys of the queued and the running maintenance tasks.
+    QSet<QString> m_maintenanceKeys;
+    /// A generation job ran since the last maintenance task.
+    bool m_maintenanceOwed = false;
 
     /// Set for the running job; read by the provider and the decoder.
     std::atomic<bool> m_cancelFlag = false;

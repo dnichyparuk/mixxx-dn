@@ -25,6 +25,7 @@ if(STEM_CACHE)
     src/stems/providers/cliprogressparser.cpp
     src/stems/providers/stemgeneratorregistry.cpp
     src/stems/providers/clistemgeneratorprovider.cpp
+    src/stems/providers/stemproviderselftest.cpp
   )
   set(STEM_CACHE_PROCESS_SOURCES)
   if(WIN32)
@@ -34,12 +35,23 @@ if(STEM_CACHE)
   endif()
   set(
     STEM_CACHE_SCHED_SOURCES
+    src/stems/cache/stemalignment.cpp
     src/stems/cache/stemfilevalidator.cpp
     src/stems/scheduler/stemgenerationscheduler.cpp
     src/stems/scheduler/stemgenerationworker.cpp
   )
-  set(STEM_CACHE_UI_SOURCES src/stems/ui/stemtrackmenuadapter.cpp)
-  set(STEM_CACHE_SERVICE_SOURCES src/stems/stemservice.cpp)
+  set(
+    STEM_CACHE_UI_SOURCES
+    src/stems/ui/stemtrackmenuadapter.cpp
+    src/stems/ui/stemlibrarystatusadapter.cpp
+    src/stems/ui/dlgprefstems.cpp
+    src/stems/ui/dlgprefstemsdlg.ui
+  )
+  set(
+    STEM_CACHE_SERVICE_SOURCES
+    src/stems/stemservice.cpp
+    src/stems/scheduler/stemreverifier.cpp
+  )
   set(
     STEM_CACHE_TEST_SOURCES
     src/test/stems/cliprofile_test.cpp
@@ -57,6 +69,16 @@ if(STEM_CACHE)
     src/test/stems/stemgenerationscheduler_test.cpp
     src/test/stems/clistemgeneratorprovider_test.cpp
     src/test/stems/stemtrackmenuadapter_test.cpp
+    src/test/stems/stembypass_test.cpp
+    src/test/stems/stemstatus_test.cpp
+    src/test/stems/stemalignment_test.cpp
+    src/test/stems/stemfilevalidator_test.cpp
+    src/test/stems/stemwaveformjob_test.cpp
+    src/test/stems/stemreverify_test.cpp
+    src/test/stems/stemautopause_test.cpp
+    src/test/stems/stempublish_test.cpp
+    src/test/stems/dlgprefstems_test.cpp
+    src/test/stems/stemproviderselftest_test.cpp
   )
 
   target_sources(

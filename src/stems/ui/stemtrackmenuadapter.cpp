@@ -36,21 +36,58 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
             &QAction::triggered,
             this,
             &StemTrackMenuAdapter::slotGenerateStems);
+    m_pRegenerateAction = make_parented<QAction>(tr("Regenerate Stems"), this);
+    connect(m_pRegenerateAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotRegenerateStems);
+    m_pCancelAction = make_parented<QAction>(tr("Cancel Stem Generation"), this);
+    connect(m_pCancelAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotCancelGeneration);
+    //: Bypasses the cached stems of the track for this session
+    m_pLoadOriginalAction = make_parented<QAction>(tr("Load Original (Stereo)"), this);
+    connect(m_pLoadOriginalAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotLoadOriginal);
+    m_pUseCachedStemsAction = make_parented<QAction>(tr("Use Cached Stems"), this);
+    connect(m_pUseCachedStemsAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotUseCachedStems);
     m_pDeleteAction = make_parented<QAction>(tr("Delete Cached Stems"), this);
     connect(m_pDeleteAction,
             &QAction::triggered,
             this,
             &StemTrackMenuAdapter::slotDeleteCachedStems);
     addAction(m_pGenerateAction);
+    addAction(m_pRegenerateAction);
+    addAction(m_pCancelAction);
+    addSeparator();
+    addAction(m_pLoadOriginalAction);
+    addAction(m_pUseCachedStemsAction);
+    addSeparator();
     addAction(m_pDeleteAction);
-    m_pGenerateAction->setEnabled(false);
-    m_pDeleteAction->setEnabled(false);
+    for (QAction* pAction : {m_pGenerateAction.get(),
+                 m_pRegenerateAction.get(),
+                 m_pCancelAction.get(),
+                 m_pLoadOriginalAction.get(),
+                 m_pUseCachedStemsAction.get(),
+                 m_pDeleteAction.get()}) {
+        pAction->setEnabled(false);
+    }
 }
 
 StemTrackMenuAdapter::~StemTrackMenuAdapter() = default;
 
 void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     bool canGenerate = false;
+    bool canRegenerate = false;
+    bool canCancel = false;
+    bool canBypass = false;
+    bool canUnbypass = false;
     bool canDelete = false;
     StemService* const pService = StemService::instance();
     if (pService) {
@@ -60,20 +97,30 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
         for (const auto& trackRef : trackRefs) {
             const TrackId trackId = trackRef.getId();
             // OQ-4: no stem cache without a TrackId.
-            if (!trackId.isValid() || (pScheduler && pScheduler->isScheduled(trackId))) {
+            if (!trackId.isValid()) {
                 continue;
             }
+            const bool bypassed = pService->isTrackBypassed(trackId);
+            canUnbypass |= bypassed;
+            if (pScheduler && pScheduler->isScheduled(trackId)) {
+                canCancel = true;
+                continue;
+            }
+            const bool nativeStemFile = isNativeStemFile(trackRef.getLocation());
             if (pService->hasCachedStems(trackId)) {
                 canDelete = true;
-            } else if (providerAvailable && !isNativeStemFile(trackRef.getLocation())) {
+                canBypass |= !bypassed && !nativeStemFile;
+                canRegenerate |= providerAvailable && !nativeStemFile;
+            } else if (providerAvailable && !nativeStemFile) {
                 canGenerate = true;
-            }
-            if (canDelete && (canGenerate || !providerAvailable)) {
-                break;
             }
         }
     }
     m_pGenerateAction->setEnabled(canGenerate);
+    m_pRegenerateAction->setEnabled(canRegenerate);
+    m_pCancelAction->setEnabled(canCancel);
+    m_pLoadOriginalAction->setEnabled(canBypass);
+    m_pUseCachedStemsAction->setEnabled(canUnbypass);
     m_pDeleteAction->setEnabled(canDelete);
     setEnabled(pService != nullptr);
 }
@@ -110,12 +157,100 @@ void StemTrackMenuAdapter::slotDeleteCachedStems() {
     kLogger.info() << "Deleted cached stems of" << count << "track(s)";
 }
 
+void StemTrackMenuAdapter::slotRegenerateStems() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !m_trackPointersProvider) {
+        return;
+    }
+    int count = 0;
+    for (const auto& pTrack : m_trackPointersProvider()) {
+        // Tracks without cached stems are left to Generate Stems.
+        if (pTrack && pService->hasCachedStems(pTrack->getId()) &&
+                pService->regenerateStems(pTrack)) {
+            ++count;
+        }
+    }
+    kLogger.info() << "Scheduled stem regeneration for" << count << "track(s)";
+}
+
+void StemTrackMenuAdapter::slotCancelGeneration() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !pService->scheduler() || !m_trackPointersProvider) {
+        return;
+    }
+    for (const auto& pTrack : m_trackPointersProvider()) {
+        if (pTrack && pService->scheduler()->isScheduled(pTrack->getId())) {
+            pService->scheduler()->cancelTrack(pTrack->getId());
+        }
+    }
+}
+
+void StemTrackMenuAdapter::slotLoadOriginal() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !m_trackPointersProvider) {
+        return;
+    }
+    for (const auto& pTrack : m_trackPointersProvider()) {
+        if (pTrack && pService->hasCachedStems(pTrack->getId()) &&
+                !isNativeStemFile(pTrack->getLocation())) {
+            pService->setTrackBypassed(pTrack->getId(), true);
+        }
+    }
+}
+
+void StemTrackMenuAdapter::slotUseCachedStems() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !m_trackPointersProvider) {
+        return;
+    }
+    for (const auto& pTrack : m_trackPointersProvider()) {
+        if (pTrack) {
+            pService->setTrackBypassed(pTrack->getId(), false);
+        }
+    }
+}
+
+// static
+QAction* StemTrackMenuAdapter::addLoadBypassAction(QMenu* pMenu,
+        const TrackPointer& pTrack,
+        const QString& label,
+        std::function<void()> load) {
+    StemService* const pService = StemService::instance();
+    if (!pMenu || !pTrack || !pService) {
+        return nullptr;
+    }
+    const TrackId trackId = pTrack->getId();
+    if (!pService->hasCachedStems(trackId) || isNativeStemFile(pTrack->getLocation())) {
+        return nullptr;
+    }
+    const bool bypassed = pService->isTrackBypassed(trackId);
+    //: %1 is a deck, e.g. "Deck 1"
+    const QString text = bypassed ? tr("%1: Use Cached Stems").arg(label)
+                                  : tr("%1: Load Original (Stereo)").arg(label);
+    auto* pAction = new QAction(text, pMenu);
+    connect(pAction,
+            &QAction::triggered,
+            pMenu,
+            [trackId, bypassed, load = std::move(load)]() {
+                // The service may be gone by now.
+                StemService* const pService = StemService::instance();
+                if (pService) {
+                    pService->setTrackBypassed(trackId, !bypassed);
+                }
+                if (load) {
+                    load();
+                }
+            });
+    pMenu->addAction(pAction);
+    return pAction;
+}
+
 // static
 void StemTrackMenuAdapter::primeStemInfo(const TrackPointer& pTrack) {
     if (!pTrack) {
         return;
     }
-    const StemService* const pService = StemService::instance();
+    StemService* const pService = StemService::instance();
     if (!pService) {
         return;
     }

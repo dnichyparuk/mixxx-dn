@@ -21,7 +21,9 @@ bool isSubstitutionRequested(const AudioSource::OpenParams& params);
 ///
 /// Has no side effects if isSubstitutionRequested(params) is false or
 /// the track is a native stem file. Otherwise any miss clears stem info
-/// previously resolved from the cache.
+/// previously resolved from the cache. If the stored stream info of the
+/// original does not match the track's metadata (R4), it is a miss and
+/// IStemResolver::requestReverification() is called.
 AudioSourcePointer tryOpenCachedStem(
         IStemResolver& resolver,
         const TrackPointer& pTrack,

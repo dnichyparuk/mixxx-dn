@@ -2,12 +2,14 @@
 #pragma once
 
 #include <QList>
+#include <QString>
 #include <QUrl>
 #include <memory>
 #include <optional>
 
 #include "audio/streaminfo.h"
 #include "track/steminfo.h"
+#include "track/trackid.h"
 #include "util/types.h"
 
 class Track;
@@ -32,6 +34,11 @@ class IStemResolver {
     // Called from reader/analyzer worker threads. Must not block on SQL.
     virtual std::optional<ResolvedStemSource> resolveForTrack(const Track& track) = 0;
     virtual void reportCorrupted(const QUrl& stemFileUrl) = 0;
+    /// Queues a deduplicated, low-priority re-verification of the bindings
+    /// of the original at `canonicalPath` and, for a valid `trackId`, of the
+    /// track's bindings under other paths (R4, R18a). Any thread, never
+    /// blocks; a request that is already queued or running is ignored.
+    virtual void requestReverification(TrackId trackId, const QString& canonicalPath) = 0;
 };
 
 } // namespace mixxx

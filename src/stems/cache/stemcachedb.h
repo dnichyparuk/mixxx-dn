@@ -75,6 +75,10 @@ class StemCacheDb final {
             const QString& profileId,
             qint64 sourceSizeBytes,
             qint64 sourceMtimeUtc);
+    /// Re-binding (R18a): inserts `newBinding` and, if `deleteOldPath` is
+    /// not empty, deletes the binding (deleteOldPath, newBinding.profileId)
+    /// in the same transaction.
+    bool replaceBinding(const StemCacheBinding& newBinding, const QString& deleteOldPath);
     bool setEntryCorrupted(const QString& cacheKey, bool corrupted);
     /// cache key -> last_accessed_utc, in one transaction.
     bool updateLastAccessed(const QHash<QString, qint64>& lastAccessedUtc);

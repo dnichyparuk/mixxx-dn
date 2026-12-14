@@ -5,6 +5,7 @@
 #include <QString>
 
 #include "audio/types.h"
+#include "stems/cache/stemalignment.h"
 #include "track/steminfo.h"
 #include "util/types.h"
 
@@ -20,6 +21,11 @@ struct StemFileValidationResult {
     QList<StemInfo> stemInfos;
     audio::SampleRate sampleRate;
     SINT frameLength = 0;
+    /// Set if the alignment check ran (options with a reference).
+    bool alignmentChecked = false;
+    StemAlignmentResult alignment;
+    /// Non-fatal findings, e.g. insufficient signal for the alignment check.
+    QString warningMessage;
 
     explicit operator bool() const {
         return valid;
@@ -28,21 +34,31 @@ struct StemFileValidationResult {
 
 /// Pre-publish validation of a generated stem file (doc 4.3).
 ///
-/// Minimal version of slice 1A-2: exactly 4 StemInfo entries in the
-/// manifest, SoundSourceSTEM opens the file with all stems and it is
-/// readable, and sample rate and frame count equal those of the original.
-/// Slice 1A-3 extends it.
+/// Checks: exactly 4 StemInfo entries in the manifest, SoundSourceSTEM
+/// opens the file with all stems and it is readable, the sample rate equals
+/// the original's, and the frame count equals the original's (ALAC) or is
+/// shorter by at most one AAC frame at the tail (codec profile "aac").
+/// The 4 stem streams must have identical frame ranges. If
+/// `options.referenceWavPath` is set, the mix of the stems must also be
+/// aligned with that reference (StemAlignment: lag 0, minimum score).
 ///
 /// Blocking file I/O; call from a worker thread (or tests).
 class StemFileValidator final {
   public:
     static constexpr int kStemCount = 4;
 
+    /// Opens each of the 4 stem streams on its own (SoundSourceFFmpeg,
+    /// streams 1..4) and requires identical frame index ranges (same start
+    /// and length). Returns an error message naming the differing streams,
+    /// or an empty string.
+    static QString checkStemStreamRanges(const QString& stemFilePath);
+
     /// `stemFilePath` may have any extension (e.g. ".stem.mp4.part"): the
     /// file is probed by content.
     static StemFileValidationResult validate(const QString& stemFilePath,
             audio::SampleRate expectedSampleRate,
-            SINT expectedFrameLength);
+            SINT expectedFrameLength,
+            const StemAlignmentOptions& options = StemAlignmentOptions());
 };
 
 } // namespace stems

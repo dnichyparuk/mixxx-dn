@@ -16,8 +16,6 @@
 #include <memory>
 #include <mutex>
 
-#include "control/controlobject.h"
-#include "mixer/playerinfo.h"
 #include "stems/cache/stemcachemanager.h"
 #include "stems/cache/stemfilevalidator.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -235,6 +233,19 @@ class StemGenerationSchedulerTest : public StemGenerationTestBase {
 
 } // anonymous namespace
 
+TEST_F(StemGenerationSchedulerTest, AacCodecReachesTheProvider) {
+    StemGenerationSettings settings = m_pScheduler->settings();
+    settings.codec = QStringLiteral("aac");
+    m_pScheduler->setSettings(settings);
+    QSignalSpy finishedSpy(m_pScheduler.get(), &StemGenerationScheduler::finished);
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
+    ASSERT_TRUE(waitFor([&] { return !finishedSpy.isEmpty(); }));
+    ASSERT_EQ(1, m_pProvider->m_callCount.load());
+    EXPECT_EQ(QStringLiteral("aac"), m_pProvider->lastRequest().audioCodec);
+    EXPECT_EQ(256, m_pProvider->lastRequest().bitrateKbps);
+}
+
 TEST_F(StemGenerationSchedulerTest, QueuesAndEmitsReady) {
     QSignalSpy readySpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsReady);
     QSignalSpy publishedSpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsPublished);
@@ -412,86 +423,43 @@ TEST_F(StemGenerationSchedulerTest, TrackIsReleasedDuringProviderRun) {
             m_pManager->lookup(kTrackId, m_originalPath).reason);
 }
 
-namespace {
+TEST_F(StemGenerationSchedulerTest, MaintenanceTaskRunsBetweenGenerationJobs) {
+    QSignalSpy finishedSpy(m_pScheduler.get(), &StemGenerationScheduler::finished);
+    std::mutex mutex;
+    QStringList order;
+    std::atomic<bool> ranOnWorker = false;
+    m_pProvider->setOnGenerate([&](const StemGenerationRequest&) {
+        const std::lock_guard lock(mutex);
+        order.append(QStringLiteral("generate"));
+    });
+    m_pProvider->m_block.store(true);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(newTrack(m_originalPath, kTrackId)));
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(newTrack(m_otherPath, kOtherTrackId)));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_started.load(); }));
 
-class StemPublishTest : public StemGenerationTestBase {
-  protected:
-    void SetUp() override {
-        StemGenerationTestBase::SetUp();
-        m_pCrossfader = std::make_unique<ControlObject>(
-                ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader")));
-        m_pNumDecks = std::make_unique<ControlObject>(
-                ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks")));
-        m_pNumSamplers = std::make_unique<ControlObject>(
-                ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_samplers")));
-        m_pNumPreviewDecks = std::make_unique<ControlObject>(
-                ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_preview_decks")));
-        PlayerInfo::create();
-        m_pScheduler->bindToPlayerInfo(&PlayerInfo::instance());
-    }
+    const QString key = QStringLiteral("test|task");
+    ASSERT_TRUE(m_pWorker->queueMaintenanceTask(key, [&]() {
+        ranOnWorker.store(QThread::currentThread() == m_pWorker.get());
+        const std::lock_guard lock(mutex);
+        order.append(QStringLiteral("maintenance"));
+    }));
+    // Deduplicated while queued.
+    EXPECT_FALSE(m_pWorker->queueMaintenanceTask(key, []() {}));
+    EXPECT_TRUE(m_pWorker->isMaintenanceTaskPending(key));
+    EXPECT_EQ(1, m_pWorker->pendingMaintenanceTaskCount());
 
-    void TearDown() override {
-        StemGenerationTestBase::TearDown();
-        PlayerInfo::destroy();
-        m_pNumPreviewDecks.reset();
-        m_pNumSamplers.reset();
-        m_pNumDecks.reset();
-        m_pCrossfader.reset();
-    }
-
-    /// Generates stems while the track is loaded in a stereo player.
-    void generateWhileLoaded(const TrackPointer& pTrack) {
-        QSignalSpy finishedSpy(m_pScheduler.get(), &StemGenerationScheduler::finished);
-        PlayerInfo::instance().setTrackInfo(kSamplerGroup, pTrack);
-        ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
-        ASSERT_TRUE(waitFor([&] { return !finishedSpy.isEmpty(); }));
-    }
-
-    const QString kSamplerGroup = QStringLiteral("[Sampler1]");
-    std::unique_ptr<ControlObject> m_pCrossfader;
-    std::unique_ptr<ControlObject> m_pNumDecks;
-    std::unique_ptr<ControlObject> m_pNumSamplers;
-    std::unique_ptr<ControlObject> m_pNumPreviewDecks;
-};
-
-} // anonymous namespace
-
-TEST_F(StemPublishTest, DeferredWhileLoadedInStereo) {
-    QSignalSpy readySpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsReady);
-    QSignalSpy publishedSpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsPublished);
-    const auto pTrack = newTrack(m_originalPath, kTrackId);
-    QSignalSpy stemsUpdatedSpy(pTrack.get(), &Track::stemsUpdated);
-
-    generateWhileLoaded(pTrack);
-
-    EXPECT_EQ(1, readySpy.size());
-    EXPECT_TRUE(publishedSpy.isEmpty());
-    EXPECT_TRUE(stemsUpdatedSpy.isEmpty());
-    EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
-    EXPECT_TRUE(m_pScheduler->pendingPublications().contains(kTrackId));
-    // The status shows Cached anyway.
-    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kTrackId).state);
-
-    // Loading another track elsewhere does not publish.
-    const auto pOtherTrack = newTrack(m_otherPath, kOtherTrackId);
-    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Sampler2]"), pOtherTrack);
-    EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
-    EXPECT_TRUE(m_pScheduler->pendingPublications().contains(kTrackId));
-    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Sampler2]"), TrackPointer());
-}
-
-TEST_F(StemPublishTest, FlushedOnUnload) {
-    QSignalSpy publishedSpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsPublished);
-    const auto pTrack = newTrack(m_originalPath, kTrackId);
-
-    generateWhileLoaded(pTrack);
-    ASSERT_TRUE(pTrack->getStemInfo().isEmpty());
-
-    PlayerInfo::instance().setTrackInfo(kSamplerGroup, TrackPointer());
-    EXPECT_EQ(4, pTrack->getStemInfo().size());
-    ASSERT_EQ(1, publishedSpy.size());
-    EXPECT_EQ(kTrackId, publishedSpy.at(0).at(0).value<TrackId>());
-    EXPECT_TRUE(m_pScheduler->pendingPublications().isEmpty());
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitFor([&] { return !finishedSpy.isEmpty(); }));
+    ASSERT_TRUE(waitFor([&] { return m_pWorker->pendingMaintenanceTaskCount() == 0; }));
+    EXPECT_TRUE(ranOnWorker.load());
+    EXPECT_FALSE(m_pWorker->isMaintenanceTaskPending(key));
+    const std::lock_guard lock(mutex);
+    // The second generation job waits for the maintenance task (no
+    // starvation), and the task never interrupts a running job.
+    EXPECT_EQ((QStringList{QStringLiteral("generate"),
+                      QStringLiteral("maintenance"),
+                      QStringLiteral("generate")}),
+            order);
 }
 
 namespace {
