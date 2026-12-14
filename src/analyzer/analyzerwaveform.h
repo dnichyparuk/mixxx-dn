@@ -154,7 +154,11 @@ class AnalyzerWaveform : public Analyzer {
     void cleanup() override;
 
   private:
+#ifdef __STEM_CACHE__
+    bool shouldAnalyze(TrackPointer tio, mixxx::audio::ChannelCount channelCount) const;
+#else
     bool shouldAnalyze(TrackPointer tio) const;
+#endif
 
     void storeCurrentStridePower();
     void resetCurrentStride();
