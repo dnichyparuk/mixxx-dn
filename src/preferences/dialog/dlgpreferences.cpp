@@ -48,6 +48,10 @@
 #include "preferences/dialog/dlgprefmodplug.h"
 #endif // __MODPLUG__
 
+#ifdef __STEM_CACHE__
+#include "stems/ui/dlgprefstems.h"
+#endif // __STEM_CACHE__
+
 #ifdef Q_OS_MACOS
 #include "util/darkappearance.h"
 #endif
@@ -250,6 +254,14 @@ DlgPreferences::DlgPreferences(
             tr("Modplug Decoder"),
             "ic_preferences_modplug.svg");
 #endif // __MODPLUG__
+
+#ifdef __STEM_CACHE__
+    addPageWidget(PreferencesPage(
+                          new DlgPrefStems(this, m_pConfig),
+                          new QTreeWidgetItem(contentsTreeWidget, QTreeWidgetItem::Type)),
+            tr("Stems"),
+            "ic_preferences_decks.svg");
+#endif // __STEM_CACHE__
 
     // Find accept and apply buttons
     const auto buttons = buttonBox->buttons();

@@ -1001,6 +1001,12 @@ void WTrackMenu::generateTrackLoadMenu(const QString& group,
         pParentMenu->addAction(pAction);
         connect(pAction, &QAction::triggered, this, [this, group] { loadSelectionToGroup(group); });
     }
+#ifdef __STEM_CACHE__
+    if (enabled && primaryDeck) {
+        mixxx::stems::StemTrackMenuAdapter::addLoadBypassAction(
+                pParentMenu, pTrack, label, [this, group] { loadSelectionToGroup(group); });
+    }
+#endif
 }
 
 void WTrackMenu::updateMenus() {

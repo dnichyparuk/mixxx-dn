@@ -93,6 +93,9 @@ void AnalyzerThread::doRun() {
     // before returning from this function.
     mixxx::DbConnectionPooler dbConnectionPooler;
 
+#ifdef __STEM_CACHE__
+    std::optional<std::size_t> waveformAnalyzerIndex;
+#endif
     if (m_modeFlags & AnalyzerModeFlags::WithWaveform) {
         dbConnectionPooler = mixxx::DbConnectionPooler(m_dbConnectionPool); // move assignment
         if (!dbConnectionPooler.isPooling()) {
@@ -101,6 +104,9 @@ void AnalyzerThread::doRun() {
             return;
         }
         QSqlDatabase dbConnection = mixxx::DbConnectionPooled(m_dbConnectionPool);
+#ifdef __STEM_CACHE__
+        waveformAnalyzerIndex = m_analyzers.size();
+#endif
         m_analyzers.push_back(AnalyzerWithState(std::make_unique<AnalyzerWaveform>(m_pConfig, dbConnection)));
     }
     if (AnalyzerGain::isEnabled(ReplayGainSettings(m_pConfig))) {
@@ -126,6 +132,15 @@ void AnalyzerThread::doRun() {
     while (awaitWorkItemsFetched()) {
         DEBUG_ASSERT(m_currentTrack.has_value());
         kLogger.debug() << "Analyzing" << m_currentTrack->getTrack()->getLocation();
+#ifdef __STEM_CACHE__
+        const bool stemWaveformOnly = m_currentTrack->getOptions().stemWaveformOnly;
+        if (stemWaveformOnly && !waveformAnalyzerIndex) {
+            kLogger.debug() << "Skipping stem waveform job without waveform analyzer";
+            emitDoneProgress(kAnalyzerProgressDone);
+            continue;
+        }
+        openParams.setStemCacheSubstitution(stemWaveformOnly);
+#endif
 
         // Get the audio
         mixxx::AudioSourcePointer audioSource =
@@ -147,6 +162,11 @@ void AnalyzerThread::doRun() {
 
         bool processTrack = false;
         for (auto&& analyzer : m_analyzers) {
+#ifdef __STEM_CACHE__
+            if (stemWaveformOnly && &analyzer != &m_analyzers[*waveformAnalyzerIndex]) {
+                continue;
+            }
+#endif
             // Make sure not to short-circuit initialize(...)
             if (analyzer.initialize(
                         *m_currentTrack,

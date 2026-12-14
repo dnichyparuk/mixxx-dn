@@ -27,6 +27,9 @@
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "moc_basetracktablemodel.cpp"
+#ifdef __STEM_CACHE__
+#include "stems/ui/stemlibrarystatusadapter.h"
+#endif
 #include "track/keyutils.h"
 #include "track/track.h"
 #include "util/assert.h"
@@ -190,6 +193,9 @@ BaseTrackTableModel::BaseTrackTableModel(
             &DateFormatChangedBroadcaster::dateFormatChanged,
             this,
             &BaseTrackTableModel::slotEmitDataChangedForDateColumns);
+#ifdef __STEM_CACHE__
+    mixxx::stems::StemLibraryStatusAdapter::connectModel(this);
+#endif
 }
 
 void BaseTrackTableModel::initTableColumnsAndHeaderProperties(
@@ -963,6 +969,13 @@ QVariant BaseTrackTableModel::roleValue(
     }
     case Qt::DecorationRole: {
         switch (field) {
+#ifdef __STEM_CACHE__
+        case ColumnCache::COLUMN_LIBRARYTABLE_TITLE: {
+            const QIcon icon =
+                    mixxx::stems::StemLibraryStatusAdapter::statusIcon(getTrackId(index));
+            return icon.isNull() ? QVariant() : QVariant::fromValue(icon);
+        }
+#endif
         case ColumnCache::COLUMN_LIBRARYTABLE_KEY: {
             // return color of key
             if (!s_keyColorsEnabled) {
@@ -1027,6 +1040,12 @@ QVariant BaseTrackTableModel::roleValue(
         DEBUG_ASSERT(!"unexpected role");
         break;
     }
+#ifdef __STEM_CACHE__
+    if (role == Qt::ToolTipRole && field == ColumnCache::COLUMN_LIBRARYTABLE_TITLE) {
+        return mixxx::stems::StemLibraryStatusAdapter::appendStatusToolTip(
+                std::move(rawValue), getTrackId(index));
+    }
+#endif
     return rawValue;
 }
 
