@@ -47,8 +47,8 @@ class StemBypassTest : public MixxxTest, public ::SoundSourceProviderRegistratio
             }
             return trackId == kOtherTrackId ? m_pOtherTrack : TrackPointer();
         });
-        m_pService->scheduler()->setTrackLoadedPredicate([](const TrackPointer&) {
-            return false;
+        m_pService->scheduler()->setTrackLoadedPredicate([this](const TrackPointer&) {
+            return m_trackLoaded;
         });
         ASSERT_TRUE(m_pService->initialize(StemService::WorkerMode::ManualForTests));
         ASSERT_TRUE(m_pService->importExistingStem(kTrackId, m_originalPath, alacFixture()));
@@ -92,12 +92,14 @@ class StemBypassTest : public MixxxTest, public ::SoundSourceProviderRegistratio
     QTemporaryDir m_tempDir;
     QString m_originalPath;
     QString m_otherPath;
+    // Reported by the scheduler's loaded predicate (PlayerInfo stand-in).
+    bool m_trackLoaded = false;
     TrackPointer m_pTrack;
     TrackPointer m_pOtherTrack;
     std::shared_ptr<StemService> m_pService;
 };
 
-TEST_F(StemBypassTest, BypassedTrackOpensOriginalAndClearsStemInfo) {
+TEST_F(StemBypassTest, BypassedTrackOpensOriginalAndClearsStemInfoOnNextLoad) {
     {
         const auto pSource = openOnDeck(m_pTrack);
         ASSERT_TRUE(isStem(pSource));
@@ -109,15 +111,13 @@ TEST_F(StemBypassTest, BypassedTrackOpensOriginalAndClearsStemInfo) {
     m_pService->setTrackBypassed(kTrackId, true);
     EXPECT_TRUE(m_pService->isTrackBypassed(kTrackId));
     EXPECT_FALSE(statusSpy.isEmpty());
-    // The live track loses its resolved stem info at once (load menu).
-    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+    // D28: the stem info is untouched until the next load.
+    EXPECT_EQ(4, m_pTrack->getStemInfo().size());
     EXPECT_TRUE(m_pService->primableStemInfos(kTrackId, m_originalPath).isEmpty());
     EXPECT_EQ(StemLibraryStatusAdapter::State::Bypassed, libraryState(kTrackId));
     EXPECT_FALSE(m_pService->statusAdapter()->statusToolTip(kTrackId).isEmpty());
 
-    // Stem info resolved by someone else meanwhile is cleared by the miss (R5).
-    m_pTrack->setResolvedStemInfo(m_pService->cacheStatus(kTrackId).stemInfos);
-    ASSERT_EQ(4, m_pTrack->getStemInfo().size());
+    // The next load opens the original and clears the stem info (R5).
     const auto pSource = openOnDeck(m_pTrack);
     ASSERT_NE(nullptr, pSource);
     EXPECT_FALSE(isStem(pSource));
@@ -125,6 +125,53 @@ TEST_F(StemBypassTest, BypassedTrackOpensOriginalAndClearsStemInfo) {
     EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
     // The cache itself is untouched.
     EXPECT_TRUE(m_pService->hasCachedStems(kTrackId));
+}
+
+// D28: bypassing a loaded track changes nothing on the deck; the status shows
+// "Bypassed" at once and the next load opens the original.
+TEST_F(StemBypassTest, BypassWhileLoadedKeepsStemInfoUntilNextLoad) {
+    auto pSource = openOnDeck(m_pTrack);
+    ASSERT_TRUE(isStem(pSource));
+    m_trackLoaded = true;
+    const QList<StemInfo> stemInfo = m_pTrack->getStemInfo();
+    ASSERT_EQ(4, stemInfo.size());
+
+    m_pService->setTrackBypassed(kTrackId, true);
+    EXPECT_EQ(StemLibraryStatusAdapter::State::Bypassed, libraryState(kTrackId));
+    EXPECT_EQ(4, m_pTrack->getStemInfo().size());
+    EXPECT_TRUE(isStem(pSource));
+    EXPECT_TRUE(m_pService->scheduler()->pendingPublications().isEmpty());
+
+    // Unloaded, then loaded again: the original.
+    pSource.reset();
+    m_trackLoaded = false;
+    const auto pNextSource = openOnDeck(m_pTrack);
+    EXPECT_FALSE(isStem(pNextSource));
+    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+}
+
+// D28 / R18e: reverting while the track is loaded in stereo publishes nothing
+// to it; the next load uses the stems.
+TEST_F(StemBypassTest, UnbypassWhileLoadedPublishesNothingUntilNextLoad) {
+    m_pService->setTrackBypassed(kTrackId, true);
+    auto pSource = openOnDeck(m_pTrack);
+    ASSERT_FALSE(isStem(pSource));
+    ASSERT_TRUE(m_pTrack->getStemInfo().isEmpty());
+    m_trackLoaded = true;
+
+    QSignalSpy publishedSpy(m_pService->scheduler(), &StemGenerationScheduler::trackStemsPublished);
+    m_pService->setTrackBypassed(kTrackId, false);
+    EXPECT_FALSE(m_pService->isTrackBypassed(kTrackId));
+    EXPECT_EQ(StemLibraryStatusAdapter::State::Cached, libraryState(kTrackId));
+    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+    EXPECT_TRUE(publishedSpy.isEmpty());
+
+    // Next load (after unloading) uses the stems.
+    pSource.reset();
+    m_trackLoaded = false;
+    const auto pNextSource = openOnDeck(m_pTrack);
+    EXPECT_TRUE(isStem(pNextSource));
+    EXPECT_EQ(4, m_pTrack->getStemInfo().size());
 }
 
 TEST_F(StemBypassTest, UnbypassRestoresSubstitution) {
@@ -170,8 +217,8 @@ TEST_F(StemBypassTest, BypassIsPerTrackNotPerDeck) {
     EXPECT_FALSE(m_pService->isTrackBypassed(TrackId()));
 }
 
-// OQ-11: bypassing a track that plays its cached stems on a deck does not
-// touch that deck's source; only the shared stem info changes.
+// D28: bypassing a track that plays its cached stems on a deck does not
+// touch that deck's source or its stem info.
 TEST_F(StemBypassTest, BypassDoesNotDisturbLeasedSource) {
     auto pSource = openOnDeck(m_pTrack);
     ASSERT_TRUE(isStem(pSource));
@@ -184,9 +231,7 @@ TEST_F(StemBypassTest, BypassDoesNotDisturbLeasedSource) {
     const QString stemFilePath = m_pService->cacheManager().absolutePath(entry->relativePath);
 
     m_pService->setTrackBypassed(kTrackId, true);
-    // The accepted cosmetic mismatch: the stem info is gone...
-    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
-    // ...but the deck keeps reading its 8-channel source under its lease.
+    // The stem info stays, and the deck keeps reading its 8-channel source under its lease.
     EXPECT_EQ(1, pIndex->leaseCount(cacheKey));
     EXPECT_TRUE(QFile::exists(stemFilePath));
     EXPECT_TRUE(isStem(pSource));
