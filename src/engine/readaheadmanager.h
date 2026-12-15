@@ -68,6 +68,12 @@ class ReadAheadManager {
             mixxx::audio::FrameDiff_t numConsumedFrames,
             mixxx::audio::ChannelCount channelCount);
 
+#ifdef __STEM_CACHE__
+    void setReader(CachingReader* pReader) {
+        m_pReader = pReader;
+    }
+#endif
+
   private:
     /// An entry in the read log indicates the virtual playposition the read
     /// began at and the virtual playposition it ended at.

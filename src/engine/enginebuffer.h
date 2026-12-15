@@ -51,6 +51,9 @@ class EngineSync;
 class EngineWorkerScheduler;
 class VisualPlayPosition;
 class EngineMixer;
+#ifdef __STEM_CACHE__
+class EngineBufferStemSwap;
+#endif
 
 class EngineBuffer : public EngineObject {
      Q_OBJECT
@@ -252,6 +255,12 @@ class EngineBuffer : public EngineObject {
     void verifyPlay();
 
     void slipQuitAndAdopt();
+
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap* stemSwap() const {
+        return m_pStemSwap.get();
+    }
+#endif
 
   public slots:
     void slotControlPlayRequest(double);
@@ -517,6 +526,10 @@ class EngineBuffer : public EngineObject {
 
 #ifdef __STEM__
     mixxx::StemChannelSelection m_stemMask;
+#endif
+#ifdef __STEM_CACHE__
+    friend class EngineBufferStemSwap;
+    std::unique_ptr<EngineBufferStemSwap> m_pStemSwap;
 #endif
 };
 

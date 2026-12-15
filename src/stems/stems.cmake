@@ -20,6 +20,11 @@ if(STEM_CACHE)
   )
   set(STEM_CACHE_HOOK_SOURCES src/stems/stemsubstitution.cpp)
   set(
+    STEM_CACHE_ENGINE_SOURCES
+    src/stems/engine/enginebufferstemswap.cpp
+    src/stems/engine/originalupmix.cpp
+  )
+  set(
     STEM_CACHE_PROVIDER_SOURCES
     src/stems/providers/cliprofile.cpp
     src/stems/providers/cliprogressparser.cpp
@@ -79,6 +84,8 @@ if(STEM_CACHE)
     src/test/stems/stempublish_test.cpp
     src/test/stems/dlgprefstems_test.cpp
     src/test/stems/stemproviderselftest_test.cpp
+    src/test/stems/stemhotswap_rtprobe.cpp
+    src/test/stems/stemhotswap_spike_test.cpp
   )
 
   target_sources(
@@ -86,6 +93,7 @@ if(STEM_CACHE)
     PRIVATE
       ${STEM_CACHE_CORE_SOURCES}
       ${STEM_CACHE_HOOK_SOURCES}
+      ${STEM_CACHE_ENGINE_SOURCES}
       ${STEM_CACHE_SERVICE_SOURCES}
       ${STEM_CACHE_PROVIDER_SOURCES}
       ${STEM_CACHE_PROCESS_SOURCES}

@@ -94,6 +94,9 @@ class EngineDeck : public EngineChannel, public AudioDestination {
 #endif
 
   private:
+#ifdef __STEM_CACHE__
+    friend class EngineBufferStemSwap;
+#endif
 #ifdef __STEM__
     // Process multiple channels and mix them together into the passed buffer
     void processStem(CSAMPLE* pOutput, const std::size_t bufferSize);

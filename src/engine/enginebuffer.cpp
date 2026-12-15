@@ -40,6 +40,9 @@
 #ifdef __VINYLCONTROL__
 #include "engine/controls/vinylcontrolcontrol.h"
 #endif
+#ifdef __STEM_CACHE__
+#include "stems/engine/enginebufferstemswap.h"
+#endif
 
 namespace {
 const mixxx::Logger kLogger("EngineBuffer");
@@ -307,6 +310,9 @@ EngineBuffer::EngineBuffer(const QString& group,
 }
 
 EngineBuffer::~EngineBuffer() {
+#ifdef __STEM_CACHE__
+    m_pStemSwap.reset();
+#endif
 #ifdef __SCALER_DEBUG__
     //close the writer
     df.close();
@@ -348,6 +354,9 @@ EngineBuffer::~EngineBuffer() {
 
 void EngineBuffer::bindWorkers(EngineWorkerScheduler* pWorkerScheduler) {
     m_pReader->setScheduler(pWorkerScheduler);
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::bindWorkers(this, pWorkerScheduler);
+#endif
 }
 
 void EngineBuffer::enableIndependentPitchTempoScaling(bool bEnable,
@@ -530,6 +539,9 @@ void EngineBuffer::slotTrackLoading() {
     // Setting m_iTrackLoading inside a m_pause.lock ensures that
     // track buffer is not processed when starting to load a new one
     m_iTrackLoading = 1;
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::trackLoading(this);
+#endif
     m_pause.unlock();
 
     // Set play here, to signal the user that the play command is adopted
@@ -578,6 +590,9 @@ void EngineBuffer::slotTrackLoaded(TrackPointer pTrack,
         // CachingReaderChunk::bufferSampleFrames
         m_channelCount = mixxx::audio::ChannelCount::stereo();
     }
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::trackLoaded(this);
+#endif
 
     m_pTrackSamples->set(trackNumFrame.toEngineSamplePos());
     m_pTrackSampleRate->set(trackSampleRate.toDouble());
@@ -659,6 +674,9 @@ void EngineBuffer::ejectTrack() {
     m_pReplayGain->set(0.0);
 
     m_queuedSeek.setValue(kNoQueuedSeek);
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::trackChanging(this);
+#endif
 
     m_pause.unlock();
 
@@ -893,6 +911,9 @@ void EngineBuffer::slotKeylockEngineChanged(double dIndex) {
         slotKeylockEngineChanged(static_cast<double>(defaultKeylockEngine()));
         break;
     }
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::keylockEngineChanged(this);
+#endif
 }
 
 void EngineBuffer::slipQuitAndAdopt() {
@@ -1588,6 +1609,9 @@ void EngineBuffer::hintReader(const double dRate) {
         pControl->hintReader(&m_hintList);
     }
     m_pReader->hintAndMaybeWake(m_hintList);
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::hint(this, m_hintList);
+#endif
 }
 
 // WARNING: This method runs in the GUI thread

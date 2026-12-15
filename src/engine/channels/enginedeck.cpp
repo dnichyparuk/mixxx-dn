@@ -13,6 +13,9 @@
 #include "track/track.h"
 #include "util/assert.h"
 #include "util/sample.h"
+#ifdef __STEM_CACHE__
+#include "stems/engine/enginebufferstemswap.h"
+#endif
 
 EngineDeck::EngineDeck(
         const ChannelHandleAndGroup& handleGroup,
@@ -86,6 +89,9 @@ EngineDeck::EngineDeck(
         m_stemVuMeter.emplace_back(std::make_unique<EngineVuMeter>(
                 getGroupForStem(getGroup(), stemIdx), QString(), false));
     }
+#ifdef __STEM_CACHE__
+    EngineBufferStemSwap::install(m_pBuffer, this);
+#endif
 #endif
 }
 
@@ -129,6 +135,11 @@ void EngineDeck::addStemHandle(const ChannelHandleAndGroup& stemHandleGroup) {
 }
 
 void EngineDeck::processStem(CSAMPLE* pOut, const std::size_t bufferSize) {
+#ifdef __STEM_CACHE__
+    if (EngineBufferStemSwap::processUpmixed(this, pOut, bufferSize)) {
+        return;
+    }
+#endif
     mixxx::audio::ChannelCount chCount = m_pBuffer->getChannelCount();
     unsigned int stemCount = chCount / mixxx::kEngineChannelOutputCount;
     VERIFY_OR_DEBUG_ASSERT(stemCount <= m_stems.size() &&
@@ -225,6 +236,11 @@ void EngineDeck::cloneStemState(const EngineDeck* deckToClone) {
 }
 
 ChannelHandle EngineDeck::subChannelHandle(int index) const {
+#ifdef __STEM_CACHE__
+    if (EngineBufferStemSwap::isDrySubChannel(m_pBuffer, index)) {
+        return ChannelHandle();
+    }
+#endif
     VERIFY_OR_DEBUG_ASSERT(index >= 0 && index < static_cast<int>(m_stems.size())) {
         return m_group.handle();
     }
@@ -232,6 +248,11 @@ ChannelHandle EngineDeck::subChannelHandle(int index) const {
 }
 
 void EngineDeck::copySubChannel(CSAMPLE* pDest, int index, std::size_t numSamples) const {
+#ifdef __STEM_CACHE__
+    if (EngineBufferStemSwap::copySubChannel(*this, pDest, index, numSamples)) {
+        return;
+    }
+#endif
     VERIFY_OR_DEBUG_ASSERT(index >= 0 && index < m_activeStemCount) {
         return;
     }
@@ -245,6 +266,9 @@ void EngineDeck::copySubChannel(CSAMPLE* pDest, int index, std::size_t numSample
 #endif
 
 void EngineDeck::process(CSAMPLE* pOut, const std::size_t bufferSize) {
+#ifdef __STEM_CACHE__
+    const EngineBufferStemSwap::ScopedProcess stemSwapScope(m_pBuffer, bufferSize);
+#endif
 #ifdef __STEM__
     // processStem() sets this to the number of stems it has prepared for
     // ChannelMixer. Reset it here so that ChannelMixer does not pick up stale
@@ -278,6 +302,9 @@ void EngineDeck::process(CSAMPLE* pOut, const std::size_t bufferSize) {
                     m_pBuffer->getSpeed(), m_pBuffer->getScratching());
             // Apply pregain
             m_pPregain->process(pOut, bufferSize);
+#ifdef __STEM_CACHE__
+            EngineBufferStemSwap::originalRendered(this, pOut, bufferSize);
+#endif
         } else {
             // Process multiple stereo channels (stems), mix them together and
             // apply the pregain. The per-stem effects are applied later by

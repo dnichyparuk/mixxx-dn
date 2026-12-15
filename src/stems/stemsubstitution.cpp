@@ -7,6 +7,7 @@
 #include "sources/audiosourcetrackproxy.h"
 #include "sources/soundsourcestem.h"
 #include "stems/cache/stemleaseaudiosource.h"
+#include "stems/engine/originalupmix.h"
 #include "stems/istemresolver.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
@@ -110,6 +111,12 @@ AudioSourcePointer tryOpenCachedStem(
     if (!isSubstitutionRequested(params)) {
         return nullptr;
     }
+    // Variant B, mode Upmix8: on a cache miss the loader of a primary deck
+    // gets the original as 8 channels.
+    const bool upmixOriginal = upmix::consumeArmed();
+    const auto openOriginalAfterMiss = [&]() -> AudioSourcePointer {
+        return upmixOriginal ? upmix::openOriginal(pTrack, params) : nullptr;
+    };
     if (StemInfoImporter::hasStemFileExtension(pTrack->getLocation())) {
         // Native stem file
         return nullptr;
@@ -122,7 +129,7 @@ AudioSourcePointer tryOpenCachedStem(
         // binding or of a track bound under another path (R18a): only it
         // knows the reason of the miss.
         pTrack->setResolvedStemInfo({});
-        return nullptr;
+        return openOriginalAfterMiss();
     }
     if (!originalStreamInfoMatchesTrack(*pTrack, resolved->originalStreamInfo)) {
         kLogger.info() << "Stored stream info of the original"
@@ -137,14 +144,14 @@ AudioSourcePointer tryOpenCachedStem(
         if (!canonicalPath.isEmpty()) {
             resolver.requestReverification(pTrack->getId(), canonicalPath);
         }
-        return nullptr;
+        return openOriginalAfterMiss();
     }
 
     AudioSourcePointer pStem = openStemSource(*resolved, params);
     if (!pStem) {
         resolver.reportCorrupted(resolved->stemFileUrl);
         pTrack->setResolvedStemInfo({});
-        return nullptr;
+        return openOriginalAfterMiss();
     }
 
     // Never pass the stem's stream info to the track. Update the stream
