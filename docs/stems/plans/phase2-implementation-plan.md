@@ -17,7 +17,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 0 | Fix the seven findings of the code review | none | done, see the variant B report, section 12 |
 | 1a | **H1: first session with a person and the hardware** | 0 | 0.5 for the user |
 | 1b | P2-1 deck jobs, controls, auto-generate | 0 | **built 2026-12-15**, test in the app open, see E18 in the [experiment log](../reports/experiments.md) |
-| 2 | P2-2a quality preset (specialists) | P2-1, same files | 1, then listening |
+| 2 | P2-2a quality preset (specialists) | P2-1, same files | **built 2026-12-15**, listening open, see E19 in the [experiment log](../reports/experiments.md) |
 | 3 | P2-3 production hot-swap | 0 and a "go" from H1 | 4 (2.5 to 6), 1 to 2 more if the stem filter needs a gradual start with keylock |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
@@ -67,7 +67,7 @@ The design is in [hot-swap.md](../architecture/hot-swap.md). §6.1 to §6.3 desc
 ### Other slices
 
 - **P2-4:** timeout, `stem_count` and the unload of the first reader already exist. To do: triggers; preconditions, including "this original was loaded with the preference on", otherwise state 1 stays until the next load; stem information after an abort; stem colours (E5); waveform job; bypass rules of §7.3; states 4 and 5; one track on two decks.
-- **P2-2a:** the specialists must report their own model id, for example `htdemucs_ft_specialists`. Otherwise old `htdemucs_ft` entries pass as the new preset. Progress must not go back between the three model runs. Reference script: `ft_specialists.py` in the raw data of the [experiment log](../reports/experiments.md). The residual (§8.3) is done.
+- **P2-2a:** built, with the model id `htdemucs_ft_specialists`. The requirements were: the specialists must report their own model id, for example `htdemucs_ft_specialists`. Otherwise old `htdemucs_ft` entries pass as the new preset. Progress must not go back between the three model runs. Reference script: `ft_specialists.py` in the raw data of the [experiment log](../reports/experiments.md). The residual (§8.3) is done.
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
 - **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.

@@ -199,7 +199,11 @@ TEST(CliProfileTest, PresetsMapToModelAndOverlap) {
         EXPECT_DOUBLE_EQ(0.1, profile.preset(QStringLiteral("fast")).overlap);
         EXPECT_EQ(QStringLiteral("htdemucs"), profile.preset(QStringLiteral("default")).model);
         EXPECT_DOUBLE_EQ(0.25, profile.preset(QStringLiteral("default")).overlap);
-        EXPECT_EQ(QStringLiteral("htdemucs_ft"), profile.preset(QStringLiteral("quality")).model);
+        // stemgen does not have the specialists pipeline of our wrapper.
+        EXPECT_EQ(profile.id == CliProfile::mixxxDemucs().id
+                        ? QStringLiteral("htdemucs_ft_specialists")
+                        : QStringLiteral("htdemucs_ft"),
+                profile.preset(QStringLiteral("quality")).model);
         EXPECT_DOUBLE_EQ(0.25, profile.preset(QStringLiteral("quality")).overlap);
         // Unknown names fall back to default.
         EXPECT_EQ(QStringLiteral("htdemucs"), profile.preset(QStringLiteral("bogus")).model);

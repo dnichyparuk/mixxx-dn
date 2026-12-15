@@ -164,7 +164,7 @@ TEST_F(StemDeckControlsTest, DeckSettingsIgnorePresetAndModel) {
     EXPECT_EQ(QStringLiteral("auto"), light.device);
     EXPECT_EQ(QStringLiteral("aac"), light.codec);
     EXPECT_EQ(5, light.segment);
-    EXPECT_EQ(QStringLiteral("htdemucs_ft"),
+    EXPECT_EQ(QStringLiteral("htdemucs_ft_specialists"),
             StemService::generationSettingsFromConfig(config()).modelId);
 
     config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("other"));

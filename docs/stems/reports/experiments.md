@@ -118,7 +118,30 @@ On the whole track overlap 0.1 took 604 s against 572 s before, so there was **n
 | **Specialists** | 12.43 | 16.47 | 2.33 | -0.19 | **7.76** | **149 s** (51 + 98) | 770 MiB |
 | Voc FT hybrid (E4) | 12.43 | 16.46 | 2.37 | -0.46 | 7.70 | about 670 s | 770 MiB, Demucs part only |
 
-**Decision:** the specialists pipeline is the "quality" preset; the ONNX and RoFormer hybrids are dropped (P2-D25). The preset is not implemented yet. Listening files of all vocal versions exist; no listening verdict was recorded, the user accepted the preset on the recommendation above.
+**Decision:** the specialists pipeline is the "quality" preset; the ONNX and RoFormer hybrids are dropped (P2-D25). Implemented in E19. Listening files of all vocal versions exist; no listening verdict was recorded, the user accepted the preset on the recommendation above.
+
+### E19. The specialists pipeline in the wrapper (12-15, about 22:33 to 22:41)
+
+- **Question:** does the wrapper give the same result as the script of E6, and is the preset still better than `htdemucs_ft` now that "other" gets the residual?
+- **Setup:** `mixxx_stem_cli.py --preset quality`, ALAC, segment 7, overlap 0.25, mains power. Scores from the decoded stem files, all with the residual in "other".
+
+| Clip with reference stems | Drums | Bass | Other | Vocals | Mean |
+|---|---|---|---|---|---|
+| `htdemucs` (default) | 12.23 | 15.60 | 2.27 | 0.14 | 7.56 |
+| `htdemucs_ft` | 12.39 | 16.45 | 2.32 | -0.19 | 7.74 |
+| **Specialists (quality)** | 12.43 | 16.47 | 2.33 | -0.19 | **7.76** |
+
+| Real track, 5:01, 48 kHz | Separation | Whole job | Peak memory, allocated |
+|---|---|---|---|
+| Default | 49 s | 58 s | 543 MiB |
+| Quality | 144 s | 154 s | 547 MiB |
+
+- **Same result as E6:** drums, bass and vocals to rounding level. "Other" differs by up to 0.17 at single samples, because the wrapper limits the drums to full scale and the excess goes to "other".
+- **Checks:** stem sum within 5e-7 of the mix, exact length, progress never goes back. The output of `default` and `htdemucs_ft` is identical to that of the wrapper before the change.
+- **Out of memory (simulated in the second step):** repeated once with segment 5, and only that step. A second failure ends with exit code 3 and leaves no file.
+- **Finding:** in E6 the specialists led `htdemucs_ft` by 0.43 dB. That lead came from "other" being the remainder. All presets have that now, and 0.02 dB is left, which means nothing. What remains is the time: 144 s against 194 s (E2, another session).
+- **Decision:** keep the preset (P2-D25).
+- **What it does not show:** how it sounds. Nobody has listened, and one electronic clip decides the scores. Real lack of memory was not provoked. Files for listening: `quality-preset/listen` in the raw data.
 
 ## Stem files and stem sum
 

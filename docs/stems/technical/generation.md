@@ -58,10 +58,12 @@ Measured on a GeForce MX450 (2 GB) with a track of 5:01:
 |---|---|---|
 | `htdemucs`, overlap 0.1 | 40 s | Fast preset |
 | `htdemucs`, overlap 0.25 | 49 s | Default and jobs started from a deck |
-| `htdemucs_ft`, overlap 0.25 | 194 s | Current quality preset |
-| `htdemucs_ft` specialists | about 150 s | Planned quality preset (P2-D25); best score in our test |
+| `htdemucs_ft_specialists`, overlap 0.25 | 144 s | Quality preset (P2-D25) |
+| `htdemucs_ft`, overlap 0.25 | 194 s | Not used by a preset of our wrapper; can be set as model |
 
-- A shorter segment is slower and did not save memory in our runs: 7 is the default. After an out-of-memory error the wrapper retries once on the GPU with 5.
+- **`htdemucs_ft_specialists` is not a model of Demucs.** Our wrapper runs the vocals model of `htdemucs_ft` on the mix, then its drums and bass models on the rest. "Other" is what remains. The name is its own because the cache tells stems apart by it. The `stemgen` profile does not have it and keeps `htdemucs_ft`.
+- Since the stems sum to the mix, the scores of `htdemucs_ft` and the specialists are nearly equal (E19). **The gain of the specialists is time.**
+- A shorter segment is slower and did not save memory in our runs: 7 is the default. After an out-of-memory error the wrapper retries once on the GPU with 5. The specialists repeat only the step that failed.
 - **The task manager may show 0 % GPU load** during a job, because it does not show the CUDA graph by default. Check with `nvidia-smi`.
 - Test the voice by ear. A better score did not always mean a better vocal.
 

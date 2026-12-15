@@ -49,11 +49,17 @@ EXIT_ARGS = 2
 EXIT_OOM = 3
 EXIT_UNAVAILABLE = 4
 
+# The "specialists" pipeline: only three of the four models of htdemucs_ft, in
+# two steps, see _separate_with_specialists(). It has its own name, because the
+# cache tells stems apart by the model.
+SPECIALISTS_MODEL = "htdemucs_ft_specialists"
+# --model names that demucs knows under another name
+DEMUCS_MODEL_NAMES = {SPECIALISTS_MODEL: "htdemucs_ft"}
 # Model presets: (model, overlap)
 PRESETS = {
     "fast": ("htdemucs", 0.1),
     "default": ("htdemucs", 0.25),
-    "quality": ("htdemucs_ft", 0.25),
+    "quality": (SPECIALISTS_MODEL, 0.25),
 }
 # Fixed versions of the model files, so that the same track gives the same stems
 # on every computer. Changing one changes the sound of new stems.
@@ -187,7 +193,13 @@ def parse_args(argv):
         default=DEFAULT_AAC_BITRATE_KBPS,
         help="AAC bitrate per track in kbit/s (ignored for alac)",
     )
-    p.add_argument("--model", choices=("htdemucs", "htdemucs_ft"))
+    p.add_argument(
+        "--model",
+        choices=("htdemucs", "htdemucs_ft", SPECIALISTS_MODEL),
+        help="%s = vocals model of htdemucs_ft on the mix, then its drums "
+        "and bass models on the rest; other is what remains"
+        % SPECIALISTS_MODEL,
+    )
     p.add_argument(
         "--device",
         choices=("auto", "cuda", "cpu"),
@@ -206,8 +218,8 @@ def parse_args(argv):
         choices=tuple(PRESETS),
         default="default",
         help="fast = htdemucs overlap 0.1, default = htdemucs overlap "
-        "0.25, quality = htdemucs_ft overlap 0.25; --model/--overlap "
-        "override the preset",
+        "0.25, quality = htdemucs_ft_specialists overlap 0.25; "
+        "--model/--overlap override the preset",
     )
     p.add_argument(
         "--residual",
@@ -503,6 +515,48 @@ def _run_ffmpeg(cmd, children):
 # --- Main work -------------------------------------------------------------
 
 
+def _find_specialists(bag):
+    """Returns {source: model} for a bag with one model for each source."""
+    specialists = {}
+    for model, weights in zip(getattr(bag, "models", ()), bag.weights or ()):
+        used = [s for s, weight in zip(bag.sources, weights) if weight]
+        if len(used) == 1:
+            specialists[used[0]] = model
+    if sorted(specialists) != sorted(bag.sources):
+        raise StemError(
+            "Failed", "the model does not have one specialist for each stem"
+        )
+    return specialists
+
+
+def _separate_with_specialists(torch, bag, separate, wav):
+    """Vocals from the mix, drums and bass from the rest, other = remainder.
+
+    `separate(wav, first_model, model_count)` runs the models that are in the
+    bag at that moment. Scored better than the whole bag and needs three model
+    runs instead of four (docs/stems/reports/experiments.md, E6).
+    """
+    specialists = _find_specialists(bag)
+
+    def run(names, source, first_model):
+        bag.models = torch.nn.ModuleList([specialists[n] for n in names])
+        bag.weights = [[float(s == n) for s in bag.sources] for n in names]
+        # demucs divides by the sum of the weights of each source, also of
+        # those that are not used here.
+        bag.weights[0] = [
+            1.0 if s not in names else weight
+            for s, weight in zip(bag.sources, bag.weights[0])
+        ]
+        result = separate(source, first_model, 3)
+        return {n: result[n] for n in names}
+
+    stems = run(("vocals",), wav, 0)
+    instrumental = wav - stems["vocals"]
+    stems.update(run(("drums", "bass"), instrumental, 1))
+    stems["other"] = instrumental - stems["drums"] - stems["bass"]
+    return stems
+
+
 def generate(args, children):
     started = time.monotonic()
     progress = Progress()
@@ -530,7 +584,13 @@ def generate(args, children):
     _remove_stale_tmp(out_dir)
 
     segment = args.segment
-    state = {"segment": segment, "model_sr": 44100}
+    state = {
+        "segment": segment,
+        "model_sr": 44100,
+        "first_model": 0,
+        "model_count": 1,
+        "retried": False,
+    }
 
     def on_chunk(info):
         if info.get("state") != "end":
@@ -540,8 +600,8 @@ def generate(args, children):
             return
         seg_frames = state["segment"] * state["model_sr"]
         done = min(1.0, (info.get("segment_offset", 0) + seg_frames) / length)
-        models = max(1, info.get("models", 1))
-        frac = (info.get("model_idx_in_bag", 0) + done) / models
+        model_idx = state["first_model"] + info.get("model_idx_in_bag", 0)
+        frac = (model_idx + done) / state["model_count"]
         progress.update(
             _P_LOAD + frac * (_P_SEPARATE_END - _P_LOAD), "separating"
         )
@@ -550,7 +610,7 @@ def generate(args, children):
         torch.cuda.reset_peak_memory_stats()
     try:
         separator = Separator(
-            model=args.model,
+            model=DEMUCS_MODEL_NAMES.get(args.model, args.model),
             device=device,
             shifts=0,
             overlap=args.overlap,
@@ -624,35 +684,40 @@ def generate(args, children):
         model_input = soxr.resample(data, in_rate, model_sr, quality="VHQ")
     wav = torch.from_numpy(np.ascontiguousarray(model_input.T))
 
-    # Separate, with a single GPU retry on out-of-memory
-    t_sep = time.monotonic()
-    result = None
-    retry_segment = None
-    for attempt in range(2):
-        try:
-            _wav, result = separator.separate_tensor(wav, model_sr)
-            break
-        except Exception as e:
-            if not _is_oom(e, torch):
-                raise
-            oom_error = str(e)
-        _free_memory(torch)
-        if attempt == 0 and device == "cuda":
+    def separate(source, first_model, model_count):
+        """Runs the models, with a single GPU retry on out-of-memory."""
+        state["first_model"] = first_model
+        state["model_count"] = model_count
+        while True:
+            try:
+                return separator.separate_tensor(source, model_sr)[1]
+            except Exception as e:
+                if not _is_oom(e, torch):
+                    raise
+                oom_error = str(e)
+            _free_memory(torch)
+            failed_segment = state["segment"]
             retry_segment = (
                 OOM_RETRY_SEGMENT
-                if segment > OOM_RETRY_SEGMENT
-                else segment - 1
+                if failed_segment > OOM_RETRY_SEGMENT
+                else failed_segment - 1
             )
-            if retry_segment >= 1:
-                _log(
-                    "CUDA out of memory with segment %d, retrying once "
-                    "with segment %d" % (segment, retry_segment)
-                )
-                segment = retry_segment
-                state["segment"] = segment
-                separator.update_parameter(segment=segment)
-                continue
-        raise StemError("OutOfMemory", oom_error, EXIT_OOM)
+            if device != "cuda" or state["retried"] or retry_segment < 1:
+                raise StemError("OutOfMemory", oom_error, EXIT_OOM)
+            _log(
+                "CUDA out of memory with segment %d, retrying once "
+                "with segment %d" % (failed_segment, retry_segment)
+            )
+            state["retried"] = True
+            state["segment"] = retry_segment
+            separator.update_parameter(segment=retry_segment)
+
+    t_sep = time.monotonic()
+    if args.model == SPECIALISTS_MODEL:
+        result = _separate_with_specialists(torch, model, separate, wav)
+    else:
+        result = separate(wav, 0, len(getattr(model, "models", (model,))))
+    segment = state["segment"]
     seconds = time.monotonic() - t_sep
     peak_vram = None
     if device == "cuda":

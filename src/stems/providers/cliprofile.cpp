@@ -229,7 +229,10 @@ CliProfile CliProfile::mixxxDemucs() {
     // D9 presets.
     p.presets.insert(QString(kPresetFast), {QStringLiteral("htdemucs"), 0.1});
     p.presets.insert(QString(kPresetDefault), {QStringLiteral("htdemucs"), 0.25});
-    p.presets.insert(QString(kPresetQuality), {QStringLiteral("htdemucs_ft"), 0.25});
+    // Has its own model name, so that stems of the whole htdemucs_ft bag do not
+    // pass for this preset (P2-D25).
+    p.presets.insert(QString(kPresetQuality),
+            {QStringLiteral("htdemucs_ft_specialists"), 0.25});
     p.defaultSegment = 7;
     p.defaultOverlap = 0.25;
     return p;
