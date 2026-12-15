@@ -13,7 +13,8 @@ memory, 4 unavailable (CUDA, torch, demucs, ffmpeg, ...).
 
 Pipeline: read the decoded float WAV, run Demucs (htdemucs family, shifts 0,
 fp32), resample the four stems back to the requested rate, pad/trim them to
-the exact input frame count, encode five tracks (mixdown + drums, bass,
+the exact input frame count, add what the stems miss of the mix to "other"
+(`--residual other`, the default), encode five tracks (mixdown + drums, bass,
 other, vocals) with ffmpeg into one MP4 and add the Native Instruments
 `stem` atom (moov/udta/stem) holding the JSON manifest.
 
@@ -201,6 +202,14 @@ def parse_args(argv):
         help="fast = htdemucs overlap 0.1, default = htdemucs overlap "
         "0.25, quality = htdemucs_ft overlap 0.25; --model/--overlap "
         "override the preset",
+    )
+    p.add_argument(
+        "--residual",
+        choices=("other", "none"),
+        default="other",
+        help="other = add the difference between the mix and the sum of the "
+        "stems to the 'other' stem, so that the stems sum to the mix; none "
+        "= keep the output of the model (default %(default)s)",
     )
     p.add_argument(
         "--ffmpeg", default="ffmpeg", help="ffmpeg executable (default: PATH)"
@@ -429,6 +438,21 @@ def _fit_frames(np, data, frames):
     return data
 
 
+def _add_residual_to_other(np, mix, stems):
+    """Adds mix - sum(stems) to the "other" stem, in place.
+
+    The stems (in the order of DEMUCS_SOURCES) must already be limited to
+    [-1, 1]. Returns the peak of the remaining error. It is above rounding
+    level only where "other" itself had to be limited.
+    """
+    # The encoder limits the mix to this range as well.
+    target = np.clip(mix, -1.0, 1.0)
+    other = stems[DEMUCS_SOURCES.index("other")]
+    other += target - sum(stems)
+    np.clip(other, -1.0, 1.0, out=other)
+    return float(np.max(np.abs(target - sum(stems))))
+
+
 def _run_ffmpeg(cmd, children):
     proc = subprocess.Popen(
         cmd,
@@ -620,6 +644,9 @@ def generate(args, children):
             np, np.ascontiguousarray(arr, dtype="float32"), frames
         )
         stems.append(np.clip(arr, -1.0, 1.0))
+    if args.residual == "other":
+        error = _add_residual_to_other(np, data, stems)
+        _log("peak difference between mix and stem sum: %.2g" % error)
     del result, wav, model_input
     _free_memory(torch)
     progress.update(_P_RESAMPLE_END, "resampling")
