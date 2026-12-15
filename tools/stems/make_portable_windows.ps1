@@ -4,13 +4,22 @@
 Packs a finished Mixxx build and the stem setup into one ZIP file for another
 Windows computer. The build itself is not changed.
 
+.PARAMETER Offline
+Also pack uv, ffmpeg, Python, all packages and the models, so that the setup
+needs no internet. The ZIP file is then about 3 GB.
+
+.PARAMETER Cpu
+With -Offline: pack PyTorch for computers without an NVIDIA card.
+
 .EXAMPLE
 tools\stems\make_portable_windows.ps1 -BuildDir build -OutputDir D:\projects\mixxx-portable
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$BuildDir,
-    [Parameter(Mandatory = $true)][string]$OutputDir
+    [Parameter(Mandatory = $true)][string]$OutputDir,
+    [switch]$Offline,
+    [switch]$Cpu
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,7 +53,84 @@ $docs = Join-Path $app "doc\stems"
 New-Item -ItemType Directory -Force $docs | Out-Null
 Copy-Item (Join-Path $root "docs\stems\manuals\*.md") $docs
 
-$zip = Join-Path $OutputDir "mixxx-stems.zip"
+$name = "mixxx-stems"
+if ($Offline) {
+    $name = "mixxx-stems-offline"
+    # The versions are defined in one place, the setup script.
+    $setup = Get-Content -Raw (Join-Path $here "setup_windows.ps1")
+    function Get-SetupVersion([string]$Variable) {
+        return [regex]::Match($setup, "\`$$Variable = `"([^`"]+)`"").Groups[1].Value
+    }
+    function Invoke-Native([string]$What, [string]$Exe, [string[]]$Arguments) {
+        $old = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        & $Exe @Arguments | Out-Host
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $old
+        if ($code -ne 0) {
+            throw "$What failed (exit code $code)."
+        }
+    }
+    $pythonVersion = Get-SetupVersion "PythonVersion"
+    if ($Cpu) { $tag = "cpu" } else { $tag = Get-SetupVersion "CudaTag" }
+    $torch = "torch==$(Get-SetupVersion "TorchVersion")+$tag"
+    $offlineDir = Join-Path $app "offline"
+    $wheels = Join-Path $offlineDir "wheels"
+    New-Item -ItemType Directory -Force $wheels | Out-Null
+    $offlineDir = (Resolve-Path $offlineDir).Path
+
+    $uv = (Get-Command uv.exe).Source
+    $stems = Join-Path $env:LOCALAPPDATA "mixxx-stems"
+    $ffmpeg = Join-Path $stems "ffmpeg\ffmpeg.exe"
+    if (-not (Test-Path $ffmpeg)) {
+        $ffmpeg = (Get-Command ffmpeg.exe).Source
+    }
+    foreach ($tool in @($uv, "--version", (Get-SetupVersion "UvVersion")), @($ffmpeg, "-version", (Get-SetupVersion "FfmpegVersion"))) {
+        $banner = [string](& $tool[0] $tool[1] | Select-Object -First 1)
+        if ($banner -notmatch "(uv|version) $([regex]::Escape($tool[2]))(-|\s|$)") {
+            throw "$($tool[0]) is not the tested version $($tool[2]): $banner"
+        }
+        Copy-Item $tool[0] $offlineDir
+    }
+
+    $env:UV_PYTHON_INSTALL_DIR = Join-Path $offlineDir "python"
+    Invoke-Native "Getting Python" $uv @("python", "install", "--no-bin", "--no-registry", $pythonVersion)
+    # uv adds a link with a short name. Links do not survive a ZIP file.
+    Get-ChildItem $env:UV_PYTHON_INSTALL_DIR -Force |
+        Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
+        ForEach-Object { $_.Delete() }
+
+    $pip = @("tool", "run", "--python", $pythonVersion, "pip", "download", "--no-deps", "--only-binary", ":all:", "--dest", $wheels)
+    Invoke-Native "Getting PyTorch" $uv ($pip + @("--index-url", "https://download.pytorch.org/whl/$tag", $torch))
+    Invoke-Native "Getting the packages" $uv ($pip + @("-r", (Join-Path $here "requirements-windows.txt")))
+
+    # Only the snapshot folders: the generator asks for fixed versions, so it
+    # needs nothing else. They are copied as real files, never as links.
+    $python = Join-Path $stems "venv\Scripts\python.exe"
+    $script = @'
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import mixxx_stem_cli as cli
+import huggingface_hub as hub
+import yaml
+for repo, revision in cli.MODEL_REVISIONS.items():
+    name = {"HTDemucs": "htdemucs", "HTDemucs-ft": "htdemucs_ft"}[repo.split("/")[1]]
+    target = os.path.join(sys.argv[2], "models--" + repo.replace("/", "--"), "snapshots", revision)
+    os.makedirs(target)
+    def get(file):
+        shutil.copyfile(hub.hf_hub_download(repo, file, revision=revision), os.path.join(target, file))
+    get(name + ".yaml")
+    with open(os.path.join(target, name + ".yaml")) as f:
+        for signature in yaml.safe_load(f)["models"]:
+            get(signature + ".safetensors")
+'@
+    $scriptFile = Join-Path $offlineDir "get_models.py"
+    $script | Set-Content -Encoding ASCII $scriptFile
+    Invoke-Native "Getting the models" $python @("-B", $scriptFile, $here, (Join-Path $offlineDir "models"))
+    Remove-Item -Force $scriptFile
+}
+
+$zip = Join-Path $OutputDir "$name.zip"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path $app).Path, $zip,
     [IO.Compression.CompressionLevel]::Optimal, $true)

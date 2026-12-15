@@ -55,6 +55,12 @@ PRESETS = {
     "default": ("htdemucs", 0.25),
     "quality": ("htdemucs_ft", 0.25),
 }
+# Fixed versions of the model files, so that the same track gives the same stems
+# on every computer. Changing one changes the sound of new stems.
+MODEL_REVISIONS = {
+    "adefossez/HTDemucs": "cbc8a9b1a87023b7fd74e7b3412e6321c0eab003",
+    "adefossez/HTDemucs-ft": "d74ac89c3a1e874fc78f152555cf4d8533f06cd4",
+}
 DEFAULT_SEGMENT = 7
 OOM_RETRY_SEGMENT = 5
 DEFAULT_AAC_BITRATE_KBPS = 256
@@ -360,6 +366,7 @@ def _import_modules():
         import demucs.api
 
         mods["demucs"] = demucs
+        pin_model_revisions()
     except ImportError as e:
         raise StemError(
             "Unavailable",
@@ -367,6 +374,25 @@ def _import_modules():
             EXIT_UNAVAILABLE,
         )
     return mods
+
+
+def pin_model_revisions():
+    """Makes demucs load the files of MODEL_REVISIONS.
+
+    demucs asks for the newest version and has no option for this. It looks up
+    hf_hub_download when it loads a model, so replacing the function is enough.
+    With a fixed version, files in the local cache are used without a request.
+    """
+    import huggingface_hub
+
+    download = huggingface_hub.hf_hub_download
+
+    def download_pinned(repo_id, filename, **kwargs):
+        if repo_id in MODEL_REVISIONS:
+            kwargs.setdefault("revision", MODEL_REVISIONS[repo_id])
+        return download(repo_id, filename, **kwargs)
+
+    huggingface_hub.hf_hub_download = download_pinned
 
 
 def _resolve_device(requested, torch):

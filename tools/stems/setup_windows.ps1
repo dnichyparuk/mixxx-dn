@@ -8,6 +8,10 @@ Installs uv and ffmpeg with winget, Python 3.14, PyTorch and Demucs in their
 own folder, downloads the models and generates one short test file.
 No administrator rights are needed. It can be started again after a failure.
 
+If the package has a folder "offline" (make_portable_windows.ps1 -Offline),
+everything comes from there and no internet is needed. Only the NVIDIA driver
+has to be installed already.
+
 .PARAMETER Cpu
 Install without NVIDIA support. Generation is then very slow, and the device
 "CPU (slow)" must be chosen in the Mixxx preferences.
@@ -19,8 +23,13 @@ Folder of the stem environment. start-mixxx-stems.cmd expects the default.
 param(
     [switch]$Cpu,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "mixxx-stems"),
+    # All versions are fixed to the tested ones. The Demucs packages are in
+    # requirements-windows.txt and the models in mixxx_stem_cli.py.
     [string]$TorchVersion = "2.15.0",
-    [string]$CudaTag = "cu134"
+    [string]$CudaTag = "cu134",
+    [string]$PythonVersion = "3.14.11",
+    [string]$UvVersion = "0.13.15",
+    [string]$FfmpegVersion = "9.1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +37,10 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $venv = Join-Path $InstallDir "venv"
 $python = Join-Path $venv "Scripts\python.exe"
 $ffmpegDir = Join-Path $InstallDir "ffmpeg"
+$pythonDir = Join-Path $InstallDir "python"
+$app = Split-Path -Parent (Split-Path -Parent $here)
+$offlineDir = Join-Path $app "offline"
+$offline = Test-Path $offlineDir
 
 function Write-Step([string]$Text) {
     Write-Host ""
@@ -68,7 +81,7 @@ function Find-Program([string]$Name, [string]$PackagePattern) {
     return $null
 }
 
-function Install-Program([string]$Name, [string]$Id) {
+function Install-Program([string]$Name, [string]$Id, [string]$Version) {
     $found = Find-Program $Name "$Id*"
     if ($found) {
         return $found
@@ -76,7 +89,7 @@ function Install-Program([string]$Name, [string]$Id) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         throw "winget is missing. Install 'App Installer' from the Microsoft Store and start this script again."
     }
-    Invoke-Checked "Installing $Id" "winget" @("install", "--id", $Id, "--exact", "--source", "winget",
+    Invoke-Checked "Installing $Id $Version" "winget" @("install", "--id", $Id, "--version", $Version, "--exact", "--source", "winget",
         "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
     Update-SessionPath
     $found = Find-Program $Name "$Id*"
@@ -106,8 +119,16 @@ if (-not $Cpu) {
 }
 
 Write-Step "2/6 uv and ffmpeg"
-$uv = Install-Program "uv.exe" "astral-sh.uv"
-$ffmpeg = Install-Program "ffmpeg.exe" "Gyan.FFmpeg"
+if ($offline) {
+    Write-Host "Using the offline packages in $offlineDir"
+    $uv = Join-Path $offlineDir "uv.exe"
+    $ffmpeg = Join-Path $offlineDir "ffmpeg.exe"
+    $env:UV_OFFLINE = "1"
+    $env:HF_HUB_OFFLINE = "1"
+} else {
+    $uv = Install-Program "uv.exe" "astral-sh.uv" $UvVersion
+    $ffmpeg = Install-Program "ffmpeg.exe" "Gyan.FFmpeg" $FfmpegVersion
+}
 # A fixed place, so that the Mixxx launcher does not depend on the version.
 New-Item -ItemType Directory -Force $ffmpegDir | Out-Null
 $ffmpegCopy = Join-Path $ffmpegDir "ffmpeg.exe"
@@ -115,22 +136,60 @@ if ((Resolve-Path $ffmpeg).Path -ne $ffmpegCopy) {
     Copy-Item -Force $ffmpeg $ffmpegCopy
 }
 Invoke-Checked "ffmpeg" $ffmpegCopy @("-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc", "-t", "0.1", "-c:a", "alac", "-f", "null", "-")
+$ffmpegBanner = [string](& $ffmpegCopy -hide_banner -version | Select-Object -First 1)
+if ($ffmpegBanner -notmatch "version $([regex]::Escape($FfmpegVersion))(-|\s|$)") {
+    Write-Warning "This computer already has another ffmpeg ($ffmpegBanner). Tested is $FfmpegVersion. The test at the end shows whether it works."
+}
 Write-Host "uv:     $uv"
 Write-Host "ffmpeg: $ffmpegCopy"
 
-Write-Step "3/6 Python 3.14"
+Write-Step "3/6 Python $PythonVersion"
+# A private copy, so that nothing depends on other Python installations.
+$env:UV_PYTHON_INSTALL_DIR = $pythonDir
 if (-not (Test-Path $python)) {
-    Invoke-Checked "Creating the Python environment" $uv @("venv", "--python", "3.14", "--python-preference", "only-managed", $venv)
+    if ($offline) {
+        New-Item -ItemType Directory -Force $pythonDir | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $offlineDir "python\*") $pythonDir
+    }
+    Invoke-Checked "Creating the Python environment (an old uv may not know this version: winget upgrade astral-sh.uv)" $uv @("venv", "--python", $PythonVersion, "--python-preference", "only-managed", $venv)
+}
+# PyTorch needs the Visual C++ runtime, which a new Windows may not have. The
+# Mixxx package contains it. DLLs next to python.exe are found first.
+$basePython = [string](& $python -c "import sys; print(sys.base_prefix)")
+foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "vcruntime140_1.dll", "vcomp140.dll", "concrt140.dll") {
+    $source = Join-Path $app $dll
+    $target = Join-Path $basePython $dll
+    if ((Test-Path $source) -and -not (Test-Path $target)) {
+        Copy-Item $source $target
+    }
 }
 
-Write-Step "4/6 PyTorch and Demucs (a download of 2 to 3 GB)"
+Write-Step "4/6 PyTorch and Demucs (online: a download of 2 to 3 GB)"
 if ($Cpu) { $tag = "cpu" } else { $tag = $CudaTag }
-Invoke-Checked "Installing PyTorch" $uv @("pip", "install", "--python", $python, "--no-deps",
-    "--index-url", "https://download.pytorch.org/whl/$tag", "torch==$TorchVersion+$tag")
-Invoke-Checked "Installing Demucs" $uv @("pip", "install", "--python", $python,
-    "-r", (Join-Path $here "requirements-windows.txt"))
+if ($offline) {
+    $torchSource = @("--no-index", "--find-links", (Join-Path $offlineDir "wheels"))
+    $packageSource = $torchSource
+    if (-not (Get-ChildItem (Join-Path $offlineDir "wheels") -Filter "torch-$TorchVersion+$tag-*.whl")) {
+        throw "The offline package was made for another kind of computer (wanted: PyTorch for $tag)."
+    }
+} else {
+    $torchSource = @("--index-url", "https://download.pytorch.org/whl/$tag")
+    $packageSource = @()
+}
+Invoke-Checked "Installing PyTorch" $uv (@("pip", "install", "--python", $python, "--no-deps") + $torchSource +
+    @("torch==$TorchVersion+$tag"))
+# --no-deps: nothing that is missing in the list is added in its newest version.
+Invoke-Checked "Installing Demucs" $uv (@("pip", "install", "--python", $python, "--no-deps") + $packageSource +
+    @("-r", (Join-Path $here "requirements-windows.txt")))
+Invoke-Checked "The check of the packages" $uv @("pip", "check", "--python", $python)
 
-Write-Step "5/6 Checking the device and downloading the models"
+Write-Step "5/6 Checking the device and getting the models"
+if ($offline) {
+    # The folder in which the generator looks for the models.
+    $hub = [string](& $python -c "from huggingface_hub import constants; print(constants.HF_HUB_CACHE)")
+    New-Item -ItemType Directory -Force $hub | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $offlineDir "models\*") $hub
+}
 $work = Join-Path $InstallDir "setup-test"
 New-Item -ItemType Directory -Force $work | Out-Null
 $check = Join-Path $work "check.py"
@@ -142,6 +201,10 @@ import soundfile as sf
 import torch
 from demucs.api import Separator
 
+sys.path.insert(0, sys.argv[3])
+import mixxx_stem_cli
+
+mixxx_stem_cli.pin_model_revisions()
 if sys.argv[1] == "cuda":
     if not torch.cuda.is_available():
         sys.exit("CUDA does not work. Update the NVIDIA driver and try again.")
@@ -160,7 +223,7 @@ sf.write(sys.argv[2], np.stack([tone + beat] * 2, axis=1).astype("float32"), rat
 if ($Cpu) { $device = "cpu" } else { $device = "cuda" }
 $wav = Join-Path $work "test.wav"
 $stem = Join-Path $work "test.stem.mp4"
-Invoke-Checked "The check of PyTorch and Demucs" $python @($check, $device, $wav)
+Invoke-Checked "The check of PyTorch and Demucs" $python @("-B", $check, $device, $wav, $here)
 
 Write-Step "6/6 Generating test stems"
 if (Test-Path $stem) {

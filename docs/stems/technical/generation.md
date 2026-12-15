@@ -8,6 +8,8 @@
 
 - Call the Demucs API directly. stemgen always resamples to 44.1 kHz and deletes `*.m4a` files next to its input.
 - `shifts 0` gives repeatable output.
+- **Versions are fixed, and have to stay so.** An unfixed package (beartype) already broke one of our installations. demucs itself always loads the newest model files, so `MODEL_REVISIONS` in the wrapper fixes them. Otherwise two computers could make different stems from the same track without any notice. It also saves a request to Hugging Face in every job.
+- To update: change the versions in `setup_windows.ps1`, `requirements-windows.txt` or `MODEL_REVISIONS`, run the setup into an empty folder, compare the stems of a track, and record it in the [experiment log](../reports/experiments.md). Existing stems do not change.
 - Demucs works at 44.1 kHz. The wrapper resamples back and fits the result to the exact frame count of the input.
 - Mixxx starts the wrapper with `python` from `PATH`, so the Demucs environment and ffmpeg must be on `PATH`.
 
