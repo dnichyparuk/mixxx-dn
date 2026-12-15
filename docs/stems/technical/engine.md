@@ -17,11 +17,16 @@ What we learned about the real-time path. Line numbers are in section 1 of the [
 - `setSignal()` runs on all scalers in every callback. A changed channel count rebuilds RubberBand's instances on the engine thread, so keep a second set ready instead.
 - After `clear()` RubberBand feeds silence and drops its start delay. Every seek with keylock already pays this, so a seek is the fair comparison for a swap.
 - RubberBand runs one stereo instance per stem in a shared pool. CPU time grows about four times with four stems, wall time much less. Measure both.
+- **Two time stretchers do not mix.** Even when fed the same position, their outputs have unrelated phases and partly cancel. A 50 ms crossfade between them dipped up to 8.9 dB. Only mix signals from the same stretcher, or keep the overlap to one buffer.
+- `EngineBufferScaleLinear` returns samples instead of frames at rate 1.0. Limit the position as the read log does.
+- **Upstream problem, not fixed:** `EngineBuffer::slotKeylockEngineChanged()` rebuilds the active scaler on the GUI thread while the engine uses it. Changing the RubberBand engine during playback can crash.
 - SoundTouch and linear need so little time that their ratios are mostly noise.
 
 ## Readers and position
 
 - A `CachingReader` is self-contained: own thread, 80 chunks, about 21 MB with 8 channels. A second one per deck is affordable.
+- Fill and empty a second reader on the GUI thread, and let the engine use it only where the chunks are known to be cached. This removed the missed trial reads and the release burst without a change to `CachingReader`.
+- Loading a track empties the first reader at once. Anything still fading out from it goes silent early.
 - Chunks do not know their channel count. A wrong count in `read()` gives wrong audio, not an error.
 - `ReadAheadManager` keeps its position in **samples**, so it depends on the channel count. Hints and seeks are in **frames**.
 - `EngineDeck::process()` picks the stereo or stem path before it calls `EngineBuffer::process()`. The channel count must not change in between.
@@ -29,6 +34,8 @@ What we learned about the real-time path. Line numbers are in section 1 of the [
 ## Mixing
 
 - EQ position differs between stereo and stem decks: see [hot-swap.md](../architecture/hot-swap.md).
+- An EQ has a memory, so EQ and crossfade cannot be exchanged. Compare with an ideal crossfade only without an EQ.
+- Without a change to `ChannelMixer`, stems can only be faded at the **input** of their effects. For filters this is nearly the same as the output; for distortion or compression it is not.
 - Headphones have their own EQ state. Test main **and** headphone output.
 - The deck VU meter shows the signal before the EQ on a stem deck.
 - `[ChannelN],stem_count` comes from the track's stem info, the audio path from the buffer's channel count. Both must change together.

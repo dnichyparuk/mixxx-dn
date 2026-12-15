@@ -1,0 +1,553 @@
+diff --git a/src/engine/channels/enginedeck.cpp b/src/engine/channels/enginedeck.cpp
+index 267102d..5103f0b 100644
+--- a/src/engine/channels/enginedeck.cpp
++++ b/src/engine/channels/enginedeck.cpp
+@@ -175,6 +175,9 @@ void EngineDeck::processStem(CSAMPLE* pOut, const std::size_t bufferSize) {
+         float stemGain = m_stemMute[stemIdx]->toBool()
+                 ? 0.0f
+                 : static_cast<float>(m_stemGain[stemIdx]->get());
++#ifdef __STEM_CACHE__
++        stemGain = EngineBufferStemSwap::stemGain(m_pBuffer, stemGain);
++#endif
+         // Extract the stem frames into the output buffer (LR......LR...... -> LRLR)
+         SampleUtil::copyOneStereoFromMulti(
+                 pOut,
+diff --git a/src/stems/engine/enginebufferstemswap.cpp b/src/stems/engine/enginebufferstemswap.cpp
+index b6ca14e..93c555b 100644
+--- a/src/stems/engine/enginebufferstemswap.cpp
++++ b/src/stems/engine/enginebufferstemswap.cpp
+@@ -29,6 +29,12 @@
+ #endif
+ 
+ namespace {
++/// 0 at position 0, 1 from length on.
++double raisedCosine(SINT position, SINT length) {
++    return position >= length
++            ? 1.0
++            : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(position) / length);
++}
+ 
+ const mixxx::Logger kLogger("EngineBufferStemSwap");
+ 
+@@ -249,6 +255,16 @@ bool EngineBufferStemSwap::copySubChannel(const EngineDeck& deck,
+     return true;
+ }
+ 
++// static
++float EngineBufferStemSwap::stemGain(const EngineBuffer* pBuffer, float target) {
++    const EngineBufferStemSwap* pSwap = pBuffer->m_pStemSwap.get();
++    if (!pSwap || !pSwap->m_effectRamp.active || !pSwap->m_effectRamp.gains) {
++        return target;
++    }
++    const auto& ramp = pSwap->m_effectRamp;
++    return 1.0f + (target - 1.0f) * static_cast<float>(raisedCosine(ramp.to, ramp.frames));
++}
++
+ // static
+ void EngineBufferStemSwap::trackChanging(EngineBuffer* pBuffer) {
+     EngineBufferStemSwap* pSwap = pBuffer->m_pStemSwap.get();
+@@ -375,6 +391,7 @@ EngineBufferStemSwap::ScopedProcess::~ScopedProcess() {
+         m_pSwap->m_originalInCallback = false;
+     }
+     m_pSwap->renderFade(m_bufferSize);
++    m_pSwap->renderEffectRamp(m_bufferSize);
+     if (s_probe) {
+         s_probe(false);
+     }
+@@ -395,7 +412,8 @@ EngineBufferStemSwap::EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pD
+         : m_pBuffer(pBuffer),
+           m_pDeck(pDeck),
+           m_fadeBuffer(kMaxEngineSamples),
+-          m_fadeGain(kMaxEngineFrames, CSAMPLE_GAIN_ONE) {
++          m_fadeGain(kMaxEngineFrames, CSAMPLE_GAIN_ONE),
++          m_fadeLevel(kMaxEngineFrames, CSAMPLE_GAIN_ONE) {
+     m_pollTimer.setInterval(kPollIntervalMs);
+     connect(&m_pollTimer, &QTimer::timeout, this, &EngineBufferStemSwap::poll);
+ 
+@@ -946,6 +964,12 @@ void EngineBufferStemSwap::beginFade(
+     m_fade.frames = std::max<SINT>(
+             1, static_cast<SINT>(eb.m_sampleRate.toDouble() * fadeMs / 1000));
+     m_fade.position = 0;
++    m_fade.compensate = m_fade.scalerKind != 0 &&
++            m_compensateFade.load(std::memory_order_relaxed);
++    m_fade.level = 1.0;
++    m_fade.original = 0.0;
++    m_fade.stems = 0.0;
++    m_fade.cross = 0.0;
+     pReadAhead->beginStraight(eb.m_pReader, &m_stats.fadeReadMisses);
+     m_fadeRunning.store(true, std::memory_order_release);
+ }
+@@ -1008,18 +1032,20 @@ void EngineBufferStemSwap::renderFade(std::size_t bufferSize) {
+             static_cast<SINT>(bufferSize));
+ 
+     const SINT numFrames = static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
+-    const auto raisedCosine = [](SINT position, SINT length) {
+-        return position >= length
+-                ? 1.0
+-                : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(position) / length);
+-    };
+     const double startGain = raisedCosine(m_fade.position, m_fade.frames);
+     for (SINT i = 0; i < numFrames; ++i) {
+         const double gain = finish
+                 ? startGain + (1.0 - startGain) * raisedCosine(i + 1, numFrames)
+                 : raisedCosine(m_fade.position + i, m_fade.frames);
+-        const auto originalGain = static_cast<CSAMPLE_GAIN>(1.0 - gain);
+         m_fadeGain[i] = static_cast<CSAMPLE_GAIN>(gain);
++    }
++    if (m_fade.compensate) {
++        compensateFade(pBuffer, numFrames);
++    }
++    for (SINT i = 0; i < numFrames; ++i) {
++        const CSAMPLE_GAIN level = m_fade.compensate ? m_fadeLevel[i] : CSAMPLE_GAIN_ONE;
++        const CSAMPLE_GAIN originalGain = (CSAMPLE_GAIN_ONE - m_fadeGain[i]) * level;
++        m_fadeGain[i] *= level;
+         pBuffer[2 * i] *= originalGain;
+         pBuffer[2 * i + 1] *= originalGain;
+     }
+@@ -1037,6 +1063,89 @@ void EngineBufferStemSwap::renderFade(std::size_t bufferSize) {
+     }
+ }
+ 
++void EngineBufferStemSwap::compensateFade(const CSAMPLE* pOriginal, SINT numFrames) {
++    // Two keylock scalers have unrelated phases, so a fade with gains that add
++    // up to one loses power. Measure both signals in short blocks and raise the
++    // mix to the power between both. The stems are measured before their effects.
++    constexpr SINT kBlockFrames = 256;
++    constexpr double kMaxLevel = 2.0;
++    const CSAMPLE* const pStems = m_pDeck->m_stemBuffer.data();
++    for (SINT start = 0; start < numFrames; start += kBlockFrames) {
++        const SINT end = std::min(start + kBlockFrames, numFrames);
++        double original = 0.0;
++        double stems = 0.0;
++        double cross = 0.0;
++        for (SINT i = start; i < end; ++i) {
++            for (int side = 0; side < 2; ++side) {
++                const double o = pOriginal[2 * i + side];
++                double s = 0.0;
++                for (int slot = 0; slot < kStemSlots; ++slot) {
++                    s += pStems[(i * kStemSlots + slot) * 2 + side];
++                }
++                original += o * o;
++                stems += s * s;
++                cross += o * s;
++            }
++        }
++        const double po = original + m_fade.original;
++        const double ps = stems + m_fade.stems;
++        const double c = cross + m_fade.cross;
++        m_fade.original = original;
++        m_fade.stems = stems;
++        m_fade.cross = cross;
++        const double b = m_fadeGain[end - 1];
++        const double a = 1.0 - b;
++        const double wanted = a * po + b * ps;
++        const double actual = a * a * po + b * b * ps + 2.0 * a * b * c;
++        // Never below one, because wanted is never below actual.
++        double level = 1.0;
++        if (wanted > 1e-9) {
++            level = std::clamp(std::sqrt(wanted / std::max(actual, 1e-12)), 1.0, kMaxLevel);
++        }
++        for (SINT i = start; i < end; ++i) {
++            m_fadeLevel[i] = static_cast<CSAMPLE_GAIN>(m_fade.level +
++                    (level - m_fade.level) * static_cast<double>(i + 1 - start) / (end - start));
++        }
++        m_fade.level = level;
++    }
++}
++
++void EngineBufferStemSwap::advanceEffectRamp(std::size_t bufferSize) {
++    if (!m_effectRamp.active) {
++        return;
++    }
++    if (state() != State::Swapped || m_effectRamp.to >= m_effectRamp.frames) {
++        m_effectRamp.active = false;
++        return;
++    }
++    m_effectRamp.from = m_effectRamp.to;
++    m_effectRamp.to += static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
++}
++
++void EngineBufferStemSwap::renderEffectRamp(std::size_t bufferSize) {
++    if (!m_effectRamp.active || m_pDeck->m_activeStemCount != kStemSlots) {
++        return;
++    }
++    const SINT numFrames = static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
++    CSAMPLE* const pBuffer = m_fadeBuffer.data();
++    SampleUtil::mixMultichannelToStereo(pBuffer,
++            m_pDeck->m_stemBuffer.data(),
++            numFrames,
++            mixxx::audio::ChannelCount::stem());
++    // The whole swap buffer is unfiltered, the original still fades out in it.
++    const SINT step = m_effectRamp.to > m_effectRamp.from ? 1 : 0;
++    for (SINT i = 0; i < numFrames; ++i) {
++        const auto gain = static_cast<CSAMPLE_GAIN>(
++                raisedCosine(m_effectRamp.from + i * step, m_effectRamp.frames));
++        m_fadeGain[i] = gain;
++        pBuffer[2 * i] *= CSAMPLE_GAIN_ONE - gain;
++        pBuffer[2 * i + 1] *= CSAMPLE_GAIN_ONE - gain;
++    }
++    // The unfiltered stems are the fifth sub-channel for ChannelMixer.
++    m_pDeck->m_activeStemCount = kStemSlots + 1;
++    m_fadeInMix = true;
++}
++
+ void EngineBufferStemSwap::latchOriginal() {
+     const bool original = m_originalOnStemPath.load(std::memory_order_acquire);
+     if (original && !m_originalInCallback) {
+@@ -1053,6 +1162,7 @@ void EngineBufferStemSwap::processEngine(std::size_t bufferSize) {
+     // A commit below changes the source for this callback already.
+     const auto latch = qScopeGuard([this] { latchOriginal(); });
+     m_fadeInMix = false;
++    advanceEffectRamp(bufferSize);
+     m_pregainBefore = m_pDeck->m_pPregain->m_fPrevGain;
+     m_engineParameters.baseRate.store(m_pBuffer->m_baserate_old, std::memory_order_relaxed);
+     m_engineParameters.tempo.store(m_pBuffer->m_speed_old, std::memory_order_relaxed);
+@@ -1171,6 +1281,13 @@ void EngineBufferStemSwap::commit(std::size_t bufferSize) {
+     }
+     // Apply setScaleParameters() to the new scaler in this callback.
+     eb.m_bScalerChanged = true;
++    const int rampMs = m_effectRampMs.load(std::memory_order_relaxed);
++    m_effectRamp = {};
++    if (playing && !fade && rampMs > 0) {
++        m_effectRamp.active = true;
++        m_effectRamp.gains = m_rampStemGains.load(std::memory_order_relaxed);
++        m_effectRamp.frames = static_cast<SINT>(eb.m_sampleRate.toDouble() * rampMs / 1000);
++    }
+     syncDeckGains(playing && !fade);
+ }
+ 
+diff --git a/src/stems/engine/enginebufferstemswap.h b/src/stems/engine/enginebufferstemswap.h
+index 51118d4..0db2bdc 100644
+--- a/src/stems/engine/enginebufferstemswap.h
++++ b/src/stems/engine/enginebufferstemswap.h
+@@ -151,6 +151,9 @@ class EngineBufferStemSwap : public QObject {
+             CSAMPLE* pDest,
+             int index,
+             std::size_t numSamples);
++    /// EngineDeck::processStem(), engine thread. The volume or mute of a stem,
++    /// approached from unity while the effects start.
++    static float stemGain(const EngineBuffer* pBuffer, float target);
+     /// The running callback renders an original through the stem path.
+     static bool isOriginalOnStemPath(const EngineBuffer* pBuffer);
+ 
+@@ -177,6 +180,7 @@ class EngineBufferStemSwap : public QObject {
+     /// Off: two keylock scalers next to each other have unrelated phases, so
+     /// their crossfade dips more than a swap within one buffer (P2-D34).
+     static constexpr int kDefaultKeylockFadeMs = 0;
++    static constexpr int kDefaultEffectRampMs = 50;
+ 
+     /// The preference `[Stems],upmix_originals`, default off: originals take
+     /// the stem path (variant B). The key keeps its name from the spike. It is
+@@ -219,6 +223,19 @@ class EngineBufferStemSwap : public QObject {
+         m_fadeMs.store(linearMs);
+         m_keylockFadeMs.store(keylockMs);
+     }
++    /// With a swap within one buffer: time in which the unfiltered stems fade
++    /// over to the stem effects, and the stem gains from unity to their values.
++    /// 0 lets both act at once.
++    void setEffectRampMs(int rampMs) {
++        m_effectRampMs.store(rampMs);
++    }
++    /// Keep the power of the crossfade between two keylock scalers.
++    void setCompensateFade(bool compensate) {
++        m_compensateFade.store(compensate);
++    }
++    void setRampStemGains(bool ramp) {
++        m_rampStemGains.store(ramp);
++    }
+     /// The original is still playing next to the stems.
+     bool isFading() const {
+         return m_fadeRunning.load();
+@@ -264,6 +281,9 @@ class EngineBufferStemSwap : public QObject {
+     void beginFade(EngineBufferScale* pScale, SwapReadAheadManager* pReadAhead, int fadeMs);
+     void renderFade(std::size_t bufferSize);
+     void endFade();
++    void compensateFade(const CSAMPLE* pOriginal, SINT numFrames);
++    void advanceEffectRamp(std::size_t bufferSize);
++    void renderEffectRamp(std::size_t bufferSize);
+     int activeScalerKind() const;
+     void publishHints(const HintVector& hintList);
+ 
+@@ -310,6 +330,7 @@ class EngineBufferStemSwap : public QObject {
+     std::atomic<int> m_fadeMs{kDefaultFadeMs};
+     std::atomic<int> m_keylockFadeMs{kDefaultKeylockFadeMs};
+     std::atomic<bool> m_fadeRunning{false};
++    std::atomic<bool> m_compensateFade{false};
+     struct Fade {
+         EngineBufferScale* pScale = nullptr;
+         SwapReadAheadManager* pReadAhead = nullptr;
+@@ -321,14 +342,33 @@ class EngineBufferStemSwap : public QObject {
+         double maxOffset = 0.0;
+         SINT frames = 0;
+         SINT position = 0;
++        // Level compensation: the gain reached, and the powers and the cross
++        // product of the block before.
++        bool compensate = false;
++        double level = 1.0;
++        double original = 0.0;
++        double stems = 0.0;
++        double cross = 0.0;
+     } m_fade;
+-    // The fade is part of this callback's mix.
++    // Gradual start of the stem effects, engine thread only.
++    std::atomic<int> m_effectRampMs{kDefaultEffectRampMs};
++    std::atomic<bool> m_rampStemGains{true};
++    struct EffectRamp {
++        bool active = false;
++        bool gains = false;
++        SINT frames = 0;
++        // Part of the ramp in the running callback. Empty in the swap buffer.
++        SINT from = 0;
++        SINT to = 0;
++    } m_effectRamp;
++    // One of both fades is part of this callback's mix.
+     bool m_fadeInMix = false;
+     CSAMPLE_GAIN m_pregainBefore = CSAMPLE_GAIN_ONE;
+     // The original with pregain and fade applied, stereo.
+     mixxx::SampleBuffer m_fadeBuffer;
+     // Gain of the stems for each frame.
+     std::vector<CSAMPLE_GAIN> m_fadeGain;
++    std::vector<CSAMPLE_GAIN> m_fadeLevel;
+ 
+     // Scaler parameters of the last callback, published by the engine, and
+     // those that the standby set was cleared with.
+diff --git a/src/test/stems/stemhotswap_spike_test.cpp b/src/test/stems/stemhotswap_spike_test.cpp
+index 8a6ec69..0607fa2 100644
+--- a/src/test/stems/stemhotswap_spike_test.cpp
++++ b/src/test/stems/stemhotswap_spike_test.cpp
+@@ -14,6 +14,7 @@
+ //   STEM_SPIKE_FADE_MS         crossfade from the original to the stems with the
+ //                              linear scaler (50)
+ //   STEM_SPIKE_KEYLOCK_FADE_MS the same with keylock (0)
++//   STEM_SPIKE_EFFECT_RAMP_MS  gradual start of the stem effects (50)
+ //   STEM_SPIKE_STEM_FILE       other stem file for the trance mainmix
+ //   STEM_SPIKE_QE_SCALER       "r2", "r3", "soundtouch": QuickEffect test with
+ //                              keylock instead of the linear scaler
+@@ -313,6 +314,10 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
+         double startFrame = -1; // fixture default
+         // Crossfade to the stems, < 0: the default of the suite.
+         int fadeMs = -1;
++        // Gradual start of the stem effects after a one-buffer swap, < 0: as above.
++        int effectRampMs = -1;
++        bool rampStemGains = true;
++        bool compensateFade = false;
+         // "Today": play originals like upstream although variant B is tested.
+         bool today = false;
+         // Called before each callback of the recorded part.
+@@ -367,6 +372,9 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
+         m_keylockFadeMs = static_cast<int>(envDouble("STEM_SPIKE_KEYLOCK_FADE_MS",
+                 EngineBufferStemSwap::kDefaultKeylockFadeMs));
+         swap1()->setFadeMs(m_fadeMs, m_keylockFadeMs);
++        m_effectRampMs = static_cast<int>(envDouble("STEM_SPIKE_EFFECT_RAMP_MS",
++                EngineBufferStemSwap::kDefaultEffectRampMs));
++        swap1()->setEffectRampMs(m_effectRampMs);
+         std::cout << "SPIKE variant=" << variantName() << std::endl;
+     }
+ 
+@@ -659,6 +667,9 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
+         EngineBuffer* pBuffer = buffer1();
+         EngineBufferStemSwap* pSwap = swap1();
+         pSwap->setFadeMs(fadeMsOf(cfg), fadeMsOf(cfg));
++        pSwap->setEffectRampMs(cfg.effectRampMs >= 0 ? cfg.effectRampMs : m_effectRampMs);
++        pSwap->setRampStemGains(cfg.rampStemGains);
++        pSwap->setCompensateFade(cfg.compensateFade);
+         g_hookCounts = {};
+ 
+         EngineBufferStemSwap::setOriginalsOnStemPath(variantB() && !cfg.today);
+@@ -794,6 +805,7 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
+     bool m_eqAdded = false;
+     int m_fadeMs = EngineBufferStemSwap::kDefaultFadeMs;
+     int m_keylockFadeMs = EngineBufferStemSwap::kDefaultKeylockFadeMs;
++    int m_effectRampMs = EngineBufferStemSwap::kDefaultEffectRampMs;
+     std::chrono::steady_clock::time_point m_nextDeadline{};
+ };
+ 
+@@ -1044,6 +1056,8 @@ TEST_P(StemHotSwapSpikeTest, G2NonDefaultStemGainsNoGainJump) {
+         base.stemMute[3] = true; // vocals muted
+         base.fadeMs = fadeMs;
+         base.noEq = fadeMs > 0;
++        // The ideal below has the stem gains act at once.
++        base.effectRampMs = 0;
+         RunConfig swapCfg = base;
+         swapCfg.prepareAt = callbacksPerSecond() / 2;
+         const RunResult swapRun = render(swapCfg);
+@@ -1205,6 +1219,7 @@ TEST_P(StemHotSwapSpikeTest, CrossfadeLevelDips) {
+                 swapCfg.prepareAt = 5;
+                 swapCfg.commitAt = kCommitAt;
+                 swapCfg.fadeMs = fadeMs;
++                swapCfg.effectRampMs = 0;
+                 const RunResult run = render(swapCfg);
+                 ASSERT_EQ(run.commitCallback, kCommitAt);
+                 const auto level = windowRms(run.main, start, end, window);
+@@ -1446,6 +1461,120 @@ TEST_P(StemHotSwapSpikeTest, CrossfadeInterruptions) {
+     }
+ }
+ 
++// The same events while the stem effects start after a one-buffer swap. The ramp
++// works on the output of the stems, so it needs no end, but it must not add a step.
++TEST_P(StemHotSwapSpikeTest, EffectRampInterruptions) {
++    const double limit = std::pow(10.0, envDouble("STEM_SPIKE_G8_DBFS", -40) / 20.0);
++    constexpr int kCommitAt = 60;
++    constexpr int kEventAt = kCommitAt + 2;
++    struct Case {
++        const char* name;
++        Scaler scaler;
++        std::function<void()> change;
++    };
++    const auto set = [this](const char* key, double value) {
++        ControlObject::set(ConfigKey(m_sGroup1, key), value);
++    };
++    const std::vector<Case> cases = {
++            {"none", Scaler::Linear, [] {}},
++            {"seek", Scaler::Linear, [this] {
++                 buffer1()->queueNewPlaypos(buffer1()->getPlayPos() + 20000, EngineBuffer::SEEK_EXACT);
++             }},
++            {"seek_back_keylock", Scaler::RubberBandFaster, [this] {
++                 buffer1()->queueNewPlaypos(buffer1()->getPlayPos() - 5000, EngineBuffer::SEEK_EXACT);
++             }},
++            {"loop", Scaler::Linear, [set] { set("beatloop_0.03125_activate", 1.0); }},
++            {"scratch", Scaler::Linear, [set] {
++                 set("scratch2_enable", 1.0);
++                 set("scratch2", -1.5);
++             }},
++            {"scratch_keylock", Scaler::SoundTouch, [set] {
++                 set("scratch2_enable", 1.0);
++                 set("scratch2", 0.5);
++             }},
++            {"pause", Scaler::Linear, [set] { set("play", 0.0); }},
++            {"pause_keylock", Scaler::RubberBandR3, [set] { set("play", 0.0); }},
++            {"reverse", Scaler::Linear, [set] { set("reverse", 1.0); }},
++            {"keylock_on", Scaler::Linear, [set] { set("keylock", 1.0); }},
++            {"keylock_engine", Scaler::RubberBandFaster, [] {
++                 ControlObject::set(ConfigKey("[App]", "keylock_engine"),
++                         static_cast<double>(EngineBuffer::KeylockEngine::SoundTouch));
++             }},
++            {"mute", Scaler::Linear, [this] {
++                 ControlObject::set(ConfigKey(EngineDeck::getGroupForStem(m_sGroup1, 3), "mute"), 1.0);
++             }},
++            {"stem_volume", Scaler::Linear, [this] {
++                 ControlObject::set(ConfigKey(EngineDeck::getGroupForStem(m_sGroup1, 0), "volume"), 0.3);
++             }},
++    };
++    for (int stem = 0; stem < 4; ++stem) {
++        loadStemQuickEffect(stem, 0.2);
++    }
++    for (const Case& c : cases) {
++        RunConfig base;
++        base.fadeMs = 0;
++        base.effectRampMs = 50;
++        base.callbacks = kCommitAt + 30;
++        base.scaler = c.scaler;
++        base.rate = c.scaler == Scaler::Linear ? 1.0 : 1.04;
++        base.onCallback = [&](int i) {
++            if (i == kEventAt) {
++                c.change();
++            }
++        };
++        const auto renderReset = [&](const RunConfig& cfg) {
++            RunResult result = render(cfg);
++            set("scratch2_enable", 0.0);
++            set("scratch2", 0.0);
++            set("reverse", 0.0);
++            set("loop_enabled", 0.0);
++            return result;
++        };
++        const RunResult original = renderReset(base);
++        RunConfig stemCfg = base;
++        stemCfg.stemsFromLoad = true;
++        const RunResult stems = renderReset(stemCfg);
++        RunConfig swapCfg = base;
++        swapCfg.prepareAt = 5;
++        swapCfg.commitAt = kCommitAt;
++        const RunResult run = renderReset(swapCfg);
++        ASSERT_EQ(run.commitCallback, kCommitAt) << c.name;
++        const std::size_t from = kEventAt * bufferSamples() - 2;
++        const std::size_t to = from + 3 * bufferSamples();
++        const double step = maxStep(run.main, from, to);
++        const double stepOriginal = maxStep(original.main, from, to);
++        const double stepStems = maxStep(stems.main, from, to);
++        const double added = step - std::max(stepOriginal, stepStems);
++        // Keylock scalers are not compared sample by sample.
++        const double settled = maxAbsDiff(run.main,
++                stems.main,
++                (kEventAt + 10) * bufferSamples(),
++                run.main.size());
++        // For comparison: the event itself, with neutral effects, on a stem deck
++        // and after a one-buffer swap without a ramp.
++        for (int stem = 0; stem < 4; ++stem) {
++            setStemQuickEffect(stem, 0.5);
++        }
++        const double stepNeutralStems = maxStep(renderReset(stemCfg).main, from, to);
++        swapCfg.effectRampMs = 0;
++        const double stepNeutralSwap = maxStep(renderReset(swapCfg).main, from, to);
++        for (int stem = 0; stem < 4; ++stem) {
++            setStemQuickEffect(stem, 0.2);
++        }
++        std::cout << "SPIKE ramp-interrupt neutral_stem_deck=" << stepNeutralStems
++                  << " neutral_one_buffer_swap=" << stepNeutralSwap << " event=" << c.name << " scaler=" << scalerName(c.scaler)
++                  << " step=" << step << " step_original=" << stepOriginal
++                  << " step_stems=" << stepStems << " added_db=" << toDb(added)
++                  << " settled_diff_vs_stem_deck_db=" << toDb(settled) << std::endl;
++        EXPECT_FALSE(swap1()->isFading()) << c.name;
++        EXPECT_TRUE(swap1()->isFinalized()) << c.name;
++        if (c.scaler == Scaler::Linear && c.name != std::string("keylock_on")) {
++            EXPECT_LE(settled, 1e-4) << c.name;
++        }
++        EXPECT_LE(added, limit) << c.name;
++    }
++}
++
+ // Eject, a new track and a second swap during the crossfade.
+ TEST_P(StemHotSwapSpikeTest, CrossfadeThenEjectLoadAndSwapAgain) {
+     constexpr int kCommitAt = 40;
+@@ -2432,9 +2561,20 @@ TEST_P(StemHotSwapSpikeTest, SwapWithStemQuickEffects) {
+     struct Mode {
+         const char* name;
+         int fadeMs;
++        int effectRampMs;
++        bool rampStemGains;
++        bool compensate;
+     };
+     // The first one is the reference for the dips.
+-    const std::vector<Mode> modes = {{"one_buffer", 0}, {"crossfade", 50}};
++    std::vector<Mode> modes = {{"one_buffer", 0, 0, true, false},
++            {"effect_ramp", 0, m_effectRampMs, true, false}};
++    modes.push_back({"crossfade", 50, 0, true, false});
++    if (keylock) {
++        modes.push_back({"crossfade_compensated", 50, 0, true, true});
++    }
++    if (envDouble("STEM_SPIKE_QE_GAIN_JUMP", 0) != 0) {
++        modes.push_back({"effect_ramp_gain_jump", 0, m_effectRampMs, false, false});
++    }
+     bool loaded = false;
+     const int momentsWanted = static_cast<int>(envDouble("STEM_SPIKE_QE_MOMENTS", 8));
+     for (const Setup& setup : {Setup{-1, false},
+@@ -2498,6 +2638,7 @@ TEST_P(StemHotSwapSpikeTest, SwapWithStemQuickEffects) {
+             unfilteredCfg.prepareAt = 5;
+             unfilteredCfg.commitAt = kCommitAt;
+             unfilteredCfg.fadeMs = 0;
++            unfilteredCfg.effectRampMs = 0;
+             unfilteredCfg.stemMute[3] = false;
+             unfilteredCfg.stemGain[0] = 1.0;
+             for (int stem = 0; loaded && stem < 4; ++stem) {
+@@ -2532,6 +2673,9 @@ TEST_P(StemHotSwapSpikeTest, SwapWithStemQuickEffects) {
+                 swapCfg.prepareAt = 5;
+                 swapCfg.commitAt = kCommitAt;
+                 swapCfg.fadeMs = modes[m].fadeMs;
++                swapCfg.effectRampMs = modes[m].effectRampMs;
++                swapCfg.rampStemGains = modes[m].rampStemGains;
++                swapCfg.compensateFade = modes[m].compensate;
+                 const RunResult run = render(swapCfg);
+                 ASSERT_EQ(run.commitCallback, kCommitAt);
+                 for (const bool head : {false, true}) {
+@@ -2628,7 +2772,9 @@ TEST_P(StemHotSwapSpikeTest, SwapWithStemQuickEffects) {
+                 // The mode that the prototype uses with this scaler.
+                 RunConfig cfg;
+                 cfg.scaler = scaler;
+-                const bool used = (fadeMsOf(cfg) > 0) == (modes[m].fadeMs > 0);
++                const bool used = fadeMsOf(cfg) > 0
++                        ? modes[m].fadeMs > 0 && !modes[m].compensate
++                        : modes[m].effectRampMs > 0 && modes[m].rampStemGains;
+                 if (gateEnabled() && used) {
+                     EXPECT_LE(w.window, limit) << "knob " << setup.knob << " head " << head;
+                     EXPECT_LE(w.dip, dipLimit) << "knob " << setup.knob << " head " << head;

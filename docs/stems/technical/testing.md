@@ -10,7 +10,7 @@ Two build directories: `build` (`STEM_CACHE=ON`) and `build-nocache` (`OFF`). On
 cmake --build build --target mixxx-test mixxx -- -j 4
 ```
 
-Build one directory at a time. `git worktree` gives a clean build for a DJ test without touching the working tree; use `--settings-path` to give it its own profile.
+Build one directory at a time, and run one suite at a time: both use the same test data folder, and `CoverArtCacheTest` failed once when they ran together. `git worktree` gives a clean build for a DJ test without touching the working tree; use `--settings-path` to give it its own profile.
 
 Debug assertions are compiled out of our builds. "No assertion failed" needs a build that has them.
 
@@ -45,6 +45,8 @@ These fail with and without the stem cache, and predate the hot-swap work (check
 - A "step" test compares neighbouring samples. Material that is simply louder or brighter also fails it, so look at which signal was playing.
 - Use both the fixture and an original that is the exact sum of its stems. If the two disagree, the mismatch is the cause.
 - Test several moments, main and headphones, with EQ cut and flat, and with non-default stem settings.
+- Run the test on the current behaviour first. With keylock, the -40 dBFS step limit also fails for a plain one-buffer swap, so it cannot rank alternatives.
+- Check that an injected event really happens. The eject button is ignored while a deck plays, so our first abort runs tested nothing there.
 - Give every test a positive control: change something that must be detected.
 
 ## What needs a person

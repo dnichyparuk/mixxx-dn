@@ -2,7 +2,7 @@
 
 # Hot-swap: stems on a playing deck
 
-Status on 2026-12-15: variant B was chosen, on condition that a listening test finds no clicks. It is a prototype behind `[Stems],upmix_originals`, off by default. A clean-up and a new transition are in progress. Numbers: [variant B report](../../stems-phase2-variant-b-report.md).
+Status on 2026-12-15: variant B was chosen, on condition that a listening test finds no clicks. It is a prototype behind `[Stems],upmix_originals`, off by default. The independent code review and the listening test are still open. Numbers: [variant B report](../../stems-phase2-variant-b-report.md).
 
 ## The problem
 
@@ -13,21 +13,23 @@ Upstream plays a stereo deck and a stem deck on different paths. The channel EQ 
 | Variant | Idea | Result |
 |---|---|---|
 | A | Change the deck from 2 to 8 channels at the swap | **No-go:** loud transient with EQ cut or on headphones |
-| B, 8 channels | Present the original as 8 channels with audio in slot 1 | No transient, but up to 4.7 times the CPU for ordinary playback. To be removed |
+| B, 8 channels | Present the original as 8 channels with audio in slot 1 | No transient, but up to 4.7 times the CPU for ordinary playback. Removed |
 | **B, stereo** | Keep the original stereo up to the scalers, and send it through `ChannelMixer` as one sub-channel | **Chosen:** no measured transient, CPU as today |
 
 ## How B works
 
 1. With the preference on, every original on a primary deck takes the stem path of `ChannelMixer` as a single sub-channel. The EQ is then in the same place before and after.
 2. `prepare()` opens the stem file in a second reader and warms up a second, 8-channel scaler set outside the engine thread.
-3. The engine fills the reader around the play position. The swap waits until the data is there; playback never waits for it.
-4. At the swap the engine exchanges reader and scaler pointers and crossfades one buffer, as a seek does.
+3. The GUI thread fills the second reader around the play position. The engine swaps only when the position lies in a part that is known to be cached; playback never waits for it.
+4. At the swap the engine exchanges reader and scaler pointers. With keylock off, the original fades to the filtered stems over 50 ms. With keylock on, one buffer is crossfaded, as a seek does.
 5. Controls such as `stem_count` change only after the swap.
 
 ## Known limits
 
 - **`prepare()` still runs on the GUI thread** and can take about 0.1 s. It has to move to a worker.
-- **Stem QuickEffects begin at the swap.** The first fade went from the original to the unfiltered stem sum and then to the filtered stems. It made steps worse when the stems do not sum to the mix. The accepted replacement goes directly from the original to the filtered stems in about 50 ms; results are pending. See [generation.md](../technical/generation.md#stem-sum).
+- **With keylock, stem QuickEffects begin at once.** Three gradual starts failed their limits (P2-D35, P2-D36). A 50 ms crossfade mixes two separately stretched signals with unrelated phases, so it dips. Fading the effect in on the stems alone does not dip but adds steps. A level compensation removes most dips and adds steps of its own.
+- **With keylock off** the 50 ms crossfade works, also when the stems do not sum to the mix. See [generation.md](../technical/generation.md#stem-sum).
+- **Audio of the original can end early** if another track is loaded during the 50 ms.
 - **With keylock, stems never match the original exactly.** Four separately stretched stems differ from the stretched mix, with or without a swap.
 - It has not been tested in the app with a sound device.
 

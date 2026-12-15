@@ -2,188 +2,232 @@
 
 # Stems Phase 2: variant B report
 
-Plan: `docs/stems-phase2-implementation-plan.md`, §4.4. Variant A: `docs/stems-phase2-spike-report.md`. The prototype is uncommitted on `feat/stems-integration`.
+Plan: `docs/stems-phase2-implementation-plan.md`, decisions P2-D28 to P2-D36. Variant A: `docs/stems-phase2-spike-report.md`. The prototype is on `feat/stems-integration`. Sections 1 to 8 describe the state after the clean-up of 2026-12-15. Section 9 keeps the results from before it.
 
 ## 1. Result
 
-**Recommendation: go for variant B in its stereo form (§2), on condition that the listening test for G8 passes and the user accepts a changed wording for G1, G2 and G4.** As written, G1 and keylock G2 fail, and G4 is marginal at 48 kHz.
+**Variant B in its stereo form works. Two of the new criteria still fail in places, and the sound of stem QuickEffects at a swap with keylock is left to the listening test (§4, §11).** The go from the user depends on the listening test, which is still open.
 
-Variant B removes the EQ transient that made variant A a no-go. After fix 1, ordinary playback costs the same CPU as today. Fix 2, the fade for stem QuickEffects, did not work and is switched off.
+At a swap there are now two behaviours:
 
-| # | Verdict as written | Evidence |
-|---|---|---|
-| G1 real-time safety | **FAIL** | 0 is required. The swap callback allocates 1 to 6 times and, with RubberBand, waits 5 to 7 times. Against "no worse than an unswapped deck" it also **fails**, because of one burst of 56 to 57 small allocations and one string per missed trial read. See §5. |
-| G2 linear | **PASS, weak limit** | Difference 0.6115, limit 0.6125. With an original that is the exact stem sum, the difference is 1.2e-7. |
-| G2 keylock | **FAIL** | RMS deviation R2 6.2, R3 5.5, SoundTouch 8.4 dB; limit 1 dB. A stem deck and a stereo deck already differ by 4.0 to 6.2 dB with no swap. See §6. |
-| G3 position | **PASS** | 0 frames difference with all scalers. Linear: deck 2 beat distance equal. |
-| G4 callback cost | **FAIL (marginal) at 48 kHz**, pass at 44.1 kHz; overload count **needs manual test** | R2, 48 kHz: 0 and 1 of 50 swaps over half a period. The median swap costs 0.56 to 0.68 of a seek. R3 at 48 kHz: 15 of 50. See §7. |
-| G5 latency | **PASS offline; needs manual test** | 132 swaps per run: median 55 / 57 ms, maximum 107 / 106 ms, limit 2000 ms. |
-| G6 generation during playback | **NOT MEASURED, needs manual test** | Needs the GPU and the sound device. |
-| G7 seam budget | **PASS** | 73 of 120 lines; zero in the forbidden files. See §9. |
-| G8 EQ transient | **PASS for the measured part; listening part needs manual test** | No step added at 8 swap moments in 4 EQ/fader settings. Worst deviation from an ideal crossfade -59.7 dBFS, headphones included. See §4. |
-| G9 abort safety | **PASS for what was measured; "no assert" NOT MEASURED** | 700 runs on the final code (580 swaps, 120 aborts, 230 events during prepare or pre-warm): no crash, leaked lease, stuck state, invalid audio or critical message. See §8. |
+- **Keylock off (linear scaler):** the original fades to the filtered stems over 50 ms. This passes everything measured.
+- **Keylock on:** the swap happens within one buffer, and the stem QuickEffects act at once. All three gradual alternatives failed their limits and are off or removed.
 
-## 2. What was built
-
-Originals take the stem path of `ChannelMixer` as a single sub-channel, so the EQ sits in the same place before and after the swap. There are two modes:
-
-- **Stereo (default, after fix 1).** The original stays 2-channel up to and including the scalers. At the swap, the deck changes to a second scaler set with 8 channels, which was prepared beforehand.
-- **Upmix to 8 channels.** This is the plan's wording, kept for comparison only. The source is presented as 8 channels with audio in slot 1.
-
-The preference is `[Stems],upmix_originals`, default off, read when a deck is created. It has no entry in the Preferences dialog.
-
-| Question | Answer |
-|---|---|
-| `stem_count` and stem VU meters on an original | Stay 0. UI and mappings see a track without stems. |
-| Leftover stem volume, mute and QuickEffect | No influence on an original (difference exactly 0). On a stem deck the same settings change the output by 0.98, so the test can see them. |
-| Preference off | `EngineDeck` takes today's path. No separate identity run against a build without the prototype was made. |
-| Other players | Only primary decks are affected. Samplers, preview decks and analyzers are not. |
-| Cue toggle and fader jumps | With the EQ now in `ChannelMixer`, the difference to today is at most -55 dBFS, with no larger step. Once settled, the headphone output is identical. |
-| Deck VU meter | Shows the signal before the EQ, as on stem decks today. This is visible with the EQ cut. Read from the code, not measured. |
-
-## 3. Fix 1: CPU cost
-
-**Design.** The task suggested letting the three silent pairs sleep and waking them before the swap. That was not needed: the swap resets the scaler anyway, exactly like a seek. Keeping the original in stereo does the same with less code and nothing to keep aligned. `prepare()` creates the 8-channel set, renders 4096 frames of silence through it and clears it, outside the engine thread.
-
-**CPU time, variant B relative to today.** Two decks, 1024 frames, both programs measured in the same session on mains power.
-
-| Scaler | Before, 44.1 / 48 kHz | After, 44.1 / 48 kHz |
-|---|---|---|
-| RubberBand R2 | x2.42 / x4.48 | **x1.01 / x0.98** |
-| RubberBand R3 | x3.65 / x4.08 | **x1.00 / x1.00** |
-| SoundTouch | x4.38 / x4.65 | **x1.03 / x0.83** |
-| Linear | x1.24 / x1.20 | **x0.98 / x0.82** |
-
-- In CPU per callback at 48 kHz, variant B went from 5.57 to 1.17 ms (R2) and from 6.03 to 1.41 ms (R3). One callback period is 21.3 ms. Today's deck needs 1.1 to 1.5 ms.
-- The plan's "four times" was about right for CPU time (2.4 to 4.5 in this run). Callback wall time rose only 1.4 to 1.8 times with RubberBand, because its worker threads share the load.
-- These runs keep the CPU clock up by spinning. In a second run with normal sleeping, the ratios after the fix were 0.99 to 1.04, except R2 at 44.1 kHz with 1.37. That row's repeats vary from 0.94 to 2.66 ms for today's deck alone, so I read it as clock noise.
-- SoundTouch and linear need about 0.1 ms, so their ratios scatter.
-
-**Is the audio the same?** Test `StereoOriginalMatchesUpmix8`: R2, R3, SoundTouch and linear at 44.1 and 48 kHz, with three rate changes, one of them during pre-warm, and a seek between load and swap.
-
-| Comparison | Result |
-|---|---|
-| Original before the swap, against today's deck | Identical in every sample; position identical |
-| Swap buffer, against the always-8-channel mode | Identical for R2, R3 and linear; SoundTouch within 1.5e-7 |
-| After the swap, against the always-8-channel mode | Identical, or within 4e-9 (SoundTouch, one case) |
-| Offset after the swap | 0 frames |
-
-With a seek to a part of the track that is not cached yet, outputs differ for a while. Two runs of the same mode then differ as well, so this is reader timing.
-
-**New cost.** `prepare()` now takes 50 to 76 ms (median, R2) or 13 to 26 ms (R3) on the GUI thread, with a maximum of 110 ms. The audio is not affected, but the waveforms may hesitate. Production code should move this to a worker thread.
-
-**Does the warm-up delay the engine?** `StandbyWarmUpDoesNotDelayEngine` runs the engine on its own thread next to a playing stem deck. Callbacks during `prepare()` had medians of 2.7 to 6.7 ms, against 4.0 to 6.3 ms otherwise. One of 260 was over half a period (R3, 48 kHz, 11.4 ms); outside `prepare()` it was 5 of 1493.
-
-## 4. G8 and fix 2: stem QuickEffects at the swap
-
-G8, worst of 8 swap moments. The limit for an added step is -40 dBFS. No step was added in any setting.
-
-| Low EQ / fader | Deviation from ideal, main | Headphones | Variant A, main / headphones |
+| # | Criterion now | Verdict | Evidence |
 |---|---|---|---|
-| Cut / half (**the criterion**) | -73.5 dBFS | -67.4 dBFS | -18.8 / -0.2 dBFS |
-| Flat / half | -65.8 dBFS | -59.7 dBFS | -9.6 / -3.6 dBFS |
-| Cut / full | -69.0 dBFS | -69.0 dBFS | -68.1 / -6.0 dBFS |
-| Flat / full | -60.7 dBFS | -60.7 dBFS | -60.0 / -3.6 dBFS |
+| G1 | No worse than an unswapped stem deck (P2-D29) | **FAIL, small** | The fork's code is clean: 0 allocations, waits and locks outside the swap. The whole window is over the limit with SoundTouch (3 allocations against 2) and in the waits with R2 and R3. See §5. |
+| G2 linear | Limit of the plan | **PASS, weak limit** | 0.6115 against 0.6125. With the exact stem sum as the original the old run gave 1.2e-7. |
+| G2 keylock | Compared with a seek on a stem deck (P2-D30) | **FAIL, small** | Gaps and levels pass. The largest step is over the seek's for one scaler in each of two runs (R3, SoundTouch). See §6. |
+| G3 position | Unchanged | **PASS** | 0 frames with all scalers. |
+| G4 callback cost | Median no more than a seek, none over a period at 1024 frames (P2-D31) | **PASS offline; overload counter needs a manual test** | 0.66 to 0.75 of a seek, none over a period. See §7. |
+| G5 latency | 2000 ms | **PASS offline; needs manual test** | Median 85 to 88 ms, maximum 140 ms. |
+| G6 generation during playback | Unchanged | **NOT MEASURED** | Needs the GPU and the sound device. |
+| G7 seam budget | 120 lines | **PASS** | 79 lines, none in the forbidden files. |
+| G8 EQ transient | -40 dBFS | **PASS for the measured part; listening part needs a manual test** | No step added at 8 moments in 4 settings. Worst deviation from an ideal crossfade -69.1 dBFS. |
+| G9 abort safety | Unchanged | **PASS for what was measured; "no assert" NOT MEASURED** | 700 runs: 550 swaps, 150 aborts, 183 events before the swap and 319 during the crossfade. No crash, leaked lease, stuck state, invalid audio or critical message. |
 
-**Fix 2 failed and is off by default.** The stem QuickEffects start to act at the swap. The fix mixes a dry fifth sub-channel with the filtered stems and fades over 75 ms. A Filter is loaded on all stems. The table shows how many of 40 swap moments exceeded the limit, and the worst added step; main and headphones are equal.
+## 2. What changed in the clean-up
 
-| Original used | Knob | Without fade (before) | With fade |
+| Decision | Done |
+|---|---|
+| Always-8-channel mode | Removed, with its comparison tests. The test against today's deck stays. |
+| Second reader (P2-D32) | The GUI thread fills and empties it. The engine only commits when the play position lies in a part that was checked to be cached, so it has no missed trial reads. The burst of 56 to 57 allocations and the string per missed read are gone. No `cachingreader` change. |
+| Old dry fade of the stem effects | Removed. |
+| Direct crossfade (P2-D34) | Built. The original continues through its own scalers and fades out next to the stems. |
+| Preference `[Stems],upmix_originals` | Still off by default (P2-D33). The name of the key is unchanged, although nothing is upmixed any more. |
+
+Moving `prepare()` to a worker thread was out of scope. It still takes 12 to 67 ms (median) on the GUI thread, 100 ms at most.
+
+## 3. The direct crossfade
+
+Limits: an added step of at most -40 dBFS, and a dip at most 1 dB deeper than that of the one-buffer swap. A dip is how far a 10 ms window falls below the quieter of the two references.
+
+| Scaler | Dip, one buffer | Dip, 50 ms crossfade | Limit | Verdict | 25 ms, for information |
+|---|---|---|---|---|---|
+| Linear | 0.02 dB | 0.49 dB | 1.02 dB | **PASS, on** | 0.51 dB |
+| RubberBand R2 | 2.14 dB | 3.27 dB | 3.14 dB | **FAIL, off** | 2.52 dB |
+| RubberBand R3 | 4.17 dB | 5.87 dB | 5.17 dB | **FAIL, off** | 4.42 dB |
+| SoundTouch | 3.72 dB | 8.89 dB | 4.72 dB | **FAIL, off** | 4.88 dB |
+
+- **Cause of the dips:** both chains stay aligned (0 frames offset), but two time stretchers produce unrelated phases, so their mix partly cancels.
+- **I applied "if it fails, disable it" per scaler.** Turning it off for the linear scaler as well is one constant, `kDefaultFadeMs`. Confirmed by the user (§11).
+- 25 ms stays inside the limit for R2 and R3 but not for SoundTouch. I did not choose it, because that would be tuning to the result.
+
+With the linear scaler, 40 swap moments per row, Filter on all stems, main and headphones equal:
+
+| Original | Knob | One-buffer swap, over the limit | Crossfade, over the limit |
 |---|---|---|---|
-| Mainmix of the fixture | 0.2 | 3 of 40, -27.6 dBFS | **21 of 40, -13.5 dBFS** |
-| Mainmix of the fixture | 0.8 | 0 of 40, -43.2 dBFS | **30 of 40, -15.7 dBFS** |
-| Exact sum of the stems | 0.2 | 0 of 40, -144 dBFS | 0 of 40, -141 dBFS |
-| Exact sum of the stems | 0.8 | 0 of 40, -57.3 dBFS | 0 of 40, -144 dBFS |
+| Mainmix of the fixture | 0.2 | 3 of 40, worst -27.6 dBFS | **0 of 40, worst -55.7 dBFS** |
+| Mainmix of the fixture | 0.8 | 0 of 40, worst -43.2 dBFS | **0 of 40, worst -71.1 dBFS** |
+| Exact stem sum | all | 0 | **0, worst -78.7 dBFS** |
 
-- **Cause:** the stems of this fixture do not add up to its mainmix (error -4.3 dBFS). The fade plays the unfiltered stem sum for longer, and that signal has larger steps than both references.
-- With matching stems neither version exceeds the limit, so the measurements do not show that the fade is needed. Real stems lie somewhere between these two cases; that was not measured.
-- No effect, or a Filter with the knob at 0.5: no change from the fade (at most -138 dBFS).
-- Vocals muted and drums at half volume, 8 moments: no added step without the fade. With it, -29.3 dBFS (knob 0.2) and -29.7 dBFS (knob 0.8).
-- What stays: with a Filter turned on a stem, the sound changes within one buffer at the swap. Whether that is disturbing needs ears.
-- My first explanation, old filter state from an earlier stem track, was wrong. Resetting the effects changed no number, so I removed that code. Echo and Reverb were not tested; they could play old tails after a swap.
+Knob 0.5, no effect, and vocals muted with drums at half volume: no moment over the limit.
+
+Other checks of the crossfade:
+
+- **Deck controls.** Fader, crossfader, pregain and rate changed during the fade: main and headphones are -144 dB from an ideal crossfade. An EQ kill during the fade adds no step. It does differ from the ideal by -21 dB, because an EQ has a memory.
+- **Interruptions.** Seek, loop, scratch, pause, reverse, keylock on and a change of the keylock engine each end the crossfade within one buffer without an added step. Eject, loading a track and a second swap also work.
+- **Missing audio of the original.** If a new track is loaded during the fade, the first reader is emptied at once and the original goes silent early. In G9 all 47 missed reads came from such loads, and in the two-thread test all 11.
+- **The stems fade in at the input of their effects, not at the output**, because `channelmixer.cpp` must not change. For filters this is nearly the same. Distortion or compression can sound different during the 50 ms.
+- **Echo tail of an earlier stem track:** none heard by the test after a swap. The control shows that the Echo itself is audible (+5.2 dB peak difference). Reverb was not tested.
+
+## 4. Stem QuickEffects with keylock
+
+Two gradual starts were tested in place of the crossfade, and both were removed again:
+
+- **Option 1:** swap within one buffer to the unfiltered stems, then fade from dry to filtered over 50 ms, with the stem volumes on the same curve.
+- **Option 2:** the direct crossfade, with its level raised according to the measured correlation of both signals.
+
+**Both fail as written.** So does the immediate change that stays. The table counts swap moments over the -40 dBFS limit, out of 192 per cell (knobs 0.2 and 0.8 with 40 moments each, with and without muted vocals and half drums; the neutral settings with 8 each).
+
+| Original | Scaler | One buffer (stays) | Option 1 | Crossfade | Option 2 |
+|---|---|---|---|---|---|
+| **(b) Exact stem sum, gate** | Linear | 0 | 0 | 0 | not used |
+| | R2 | 75 | 134 | 50 | 70 |
+| | R3 | 57 | 99 | 45 | 101 |
+| | SoundTouch | 38 | 46 | 36 | 80 |
+| **(c) Realistic, residual in "other", gate** | Linear | 0 | 0 | 0 | not used |
+| | R2 | 63 | 134 | 45 | 67 |
+| | R3 | 29 | 49 | 17 | 85 |
+| | SoundTouch | 32 | 52 | 28 | 72 |
+| **(a) Fixture with its own mainmix** | Linear | 3 | **112** | 0 | not used |
+| | R2 | 93 | 182 | 81 | 99 |
+| | R3 | 73 | 145 | 61 | 117 |
+| | SoundTouch | 41 | 142 | 37 | 83 |
+| **(c) Realistic, raw stems** | Linear | 0 | 0 | 0 | not used |
+| | R2 | 43 | 84 | 32 | 58 |
+| | R3 | 13 | 19 | 5 | 69 |
+| | SoundTouch | 23 | 35 | 21 | 62 |
+
+**Disclosure about the gate.** The coordinating agent chose (b) and (c residual) as gating material after it had seen results for (a) and (b). The user accepted it (§11). It does not change the verdict here: the options fail on all four materials with keylock.
+
+**The step check does not separate the options with keylock.** The one-buffer swap exceeds it without any effect and with matching stems: R2 in 8 of 8 moments, up to -18.4 dBFS. Time-stretched stems simply have other peaks than the time-stretched mix and than a stem deck after a seek. I did not change the limit or the references.
+
+To see what each option adds by itself, I also compared with a one-buffer swap without filters. This was added after the first results and is **information, not a verdict**:
+
+| Moments of 192 above this wider comparison | One buffer | Option 1 | Option 2 |
+|---|---|---|---|
+| (b) R2 / R3 / SoundTouch | 25 / 19 / 19 | 15 / 16 / 16 | 31 / 64 / 68 |
+| (c residual) R2 / R3 / SoundTouch | 19 / 7 / 11 | 14 / 5 / 9 | 33 / 78 / 59 |
+
+- **Dips.** Option 1 passes the dip limit everywhere: at most 0.1 dB deeper than the one-buffer swap with keylock, 0.5 dB with linear. Mixing dry and filtered stems of the same stretch does not cancel, as expected.
+- **Option 2** removes most of the dips (at most 0.7 dB deeper on the gating material) but adds steps of its own, up to -13.6 dBFS. On (c raw) with R3 its dips are 3.2 dB deeper. It can exceed the louder reference by up to 8.8 dB, but the one-buffer swap does so by 8.0 dB on the same material.
+- **Below 150 Hz** (25 ms windows, worst case on the gating material): one buffer 6.8 dB, option 1 5.0 dB, plain crossfade 12.3 dB, option 2 6.7 dB.
+- **The old -29 dB step with muted vocals and half drums** came from the stems not matching the mainmix, not from the mute handling. At knob 0.2 it stays at -29.3 dBFS on (a) without the volume ramp, gets worse with it (-20.1 dBFS), and does not occur on the exact stem sum (linear, 8 moments).
+- **Scratching during the ramp of option 1** added a step of -32 dBFS on (b) and -18 dBFS on (c residual). I did not find out why before the option was dropped.
+- G1 and G4 were not measured for either option, because both had already failed.
+
+**Should option 1 replace the crossfade with keylock off?** No. With the linear scaler it passes on (b) and both versions of (c), but fails on (a) in 112 of 192 moments. The crossfade passes on all four.
+
+**My recommendation:** keep the immediate change for now and listen to it (§10). If the sudden filter is disturbing, option 1 is the one to revive, with a step criterion that the one-buffer swap itself can meet. Both options are saved as a patch (§9).
 
 ## 5. G1
 
-Allocations / waits on the engine thread:
+Allocations / waits on the engine thread, window from prepare to ten seconds after the swap:
 
-| Scaler | Swap callback | A seek on a stem deck | Fork code in total | Whole window, swapped | Stem deck without swap |
-|---|---|---|---|---|---|
-| Linear | 2 / 0 | 2 / 0 | 3 / 0 | 869 / 0 | 865 / 0 |
-| SoundTouch | 1 / 0 | 1 / 0 | 63 / 0 | 69 / 0 | 2 / 0 |
-| RubberBand R2 | 6 / 7 | 8 / 10 | 58 / 0 | 1397 / 1605 | 1361 / 1605 |
-| RubberBand R3 | 5 / 5 | 16 / 7 | 59 / 0 | 947 / 940 | 1908 / 964 |
+| Scaler | Fork code outside the swap | Swap buffers, worst | Seek on a stem deck, worst | Whole window | Stem deck with a seek | Verdict |
+|---|---|---|---|---|---|---|
+| Linear, 50 ms crossfade | 0 / 0 | 1 / 0 | 2 / 0 | 867 / 0 | 869 / 0 | **PASS** |
+| SoundTouch | 0 / 0 | 1 / 0 | 1 / 0 | **3** / 0 | 2 / 0 | **FAIL** |
+| RubberBand R2 | 0 / 0 | 6 / 6 | 9 / 12 | 1340 / **1644** | 1348 / 1625 | **FAIL** |
+| RubberBand R3 | 0 / 0 | 5 / 5 | 15 / 10 | 884 / **920** | 899 / 887 | **FAIL** |
 
-The last column includes the start of playback. A warm R3 stem deck has 885 / 901.
-
-- **Gone since variant A:** the burst of about 1020 allocations with R3, the buffer growth of SoundTouch, the waits in the fork's code and the 12 lock acquisitions with R3.
-- **Left:** 56 to 57 allocations in one callback before the swap. The second reader frees the chunks of the *previous* swap there. The first swap of a deck does not have it. This corrects the spike report, question 3: a fix inside the fork looks possible, by emptying that reader outside the engine thread. It is not built.
-- **Left:** one string per missed trial read, 2 to 12 per swap.
-- With RubberBand, a deck changes from no waits to the waits of any stem deck once it plays stems.
+- The fork's code also takes no locks. Before the clean-up it made 3 to 63 allocations here.
+- At the swap, the SoundTouch allocation is an entry in the read log of the existing read-ahead code, as at a seek. I did not trace the third one.
+- The waits are RubberBand waiting for its worker threads. They depend on thread timing: in a second run R2 was inside the limit (1566 against 1639) and R3 outside again (929 against 892). The limit is the highest of only three runs, which I fixed before the run.
 
 ## 6. G2 with keylock
 
-| Deviation (dB) | R2 | R3 | SoundTouch |
-|---|---|---|---|
-| **Swap against the stereo reference (the criterion, limit 1)** | **6.2** | **5.5** | **8.4** |
-| Stem deck against stereo deck, no swap | 6.2 | 4.0 | 4.7 |
-| Swap against a seek, first 100 ms | 0.3 | 0.1 | 0.05 |
-| **Exact stem sum as the original:** swap against reference | 5.3 | 5.9 | 6.7 |
-| **Exact stem sum:** stem deck against stereo deck, no swap | 5.3 | 4.8 | 7.9 |
+Two runs of the final engine code, one swap per scaler and run:
 
-- The spike report expected a better fixture to solve this. **It does not.** Stretching four stems one by one gives a different result from stretching their mix. No swap can meet the 1 dB limit.
-- The step in the swap buffer stayed below the seek's in the final run. In the stem-sum run it exceeded it once (SoundTouch, 0.294 against 0.250).
+| Scaler | (a) Largest step, swap against seek | (b) Silent windows | (c) First 100 ms | (d) 100 ms windows, 2 s | 10 ms windows, 2 s (not gating) |
+|---|---|---|---|---|---|
+| R2, run 1 | 0.248 / 0.263 | 0 | 0.08 dB | 0.01 dB | 0.12 dB |
+| R2, run 2 | 0.274 / 0.300 | 0 | 0.09 dB | 0.04 dB | 0.17 dB |
+| R3, run 1 | **0.262 / 0.234, FAIL** | 0 | 0.09 dB | 0.05 dB | 0.71 dB |
+| R3, run 2 | 0.321 / 0.349 | 0 | 0.17 dB | 0.04 dB | 0.46 dB |
+| SoundTouch, run 1 | 0.408 / 0.434 | 0 | 0.04 dB | 0.01 dB | 0.23 dB |
+| SoundTouch, run 2 | **0.445 / 0.440, FAIL** | 0 | 0.02 dB | 0.003 dB | 0.02 dB |
+
+- Limits, set before the run: (a) the largest step is no larger than the seek's; (b) no silent 10 ms window; (c) 10 ms windows within 1 dB in the first 100 ms; (d) 100 ms windows within 1 dB over 2 s.
+- **Known before I set them:** the 10 ms value over 2 s had been up to 6.2 dB with R3. I replaced it by 100 ms windows for the reasons in P2-D30. The 10 ms value stays in the table.
+- With the 50 ms crossfade, which is off here, SoundTouch failed (d) by a little (1.06 dB), with 10.1 dB in the 10 ms value.
+- The position of the swap varies by a few callbacks between runs, so the result of (a) varies as well.
 
 ## 7. G4
 
-Limits: half a period (11.61 ms at 44.1 kHz, 10.67 ms at 48 kHz) and 1.5 times a seek. Second deck with keylock, 50 swaps per row, mains power.
+1024 frames, second deck with keylock, 50 swaps per row, mains power, no other load.
 
-| Run | Rate | Swap median / max | Seek median / max | Ratio | Over half period |
-|---|---|---|---|---|---|
-| R2, run 1 | 44.1 kHz | 6.21 / 8.54 ms | 10.65 / 16.03 ms | 0.58 | 0 |
-| R2, run 1 | 48 kHz | 4.71 / 8.32 ms | 8.35 / 11.21 ms | 0.56 | 0 |
-| R2, run 2 | 44.1 kHz | 3.96 / 7.37 ms | 6.75 / 10.80 ms | 0.59 | 0 |
-| R2, run 2 | 48 kHz | 5.45 / **11.46 ms** | 8.02 / 11.73 ms | 0.68 | **1** |
-| R2, before fix 1, same session | 44.1 kHz | 3.75 / 9.54 ms | 7.23 / 11.42 ms | 0.52 | 0 |
-| R2, before fix 1, same session | 48 kHz | 5.66 / **10.67 ms** | 7.74 / 12.05 ms | 0.73 | **1** |
-| R3 (informational) | 44.1 kHz | 5.29 / 9.27 ms | 8.37 / 11.57 ms | 0.63 | 0 |
-| R3 (informational) | 48 kHz | 7.45 / **15.09 ms** | 12.78 / 18.21 ms | 0.58 | **15** |
+| Scaler | Rate | Swap median / max | Seek median / max | Ratio | Over a period | Over half a period |
+|---|---|---|---|---|---|---|
+| Linear, 50 ms crossfade | 44.1 kHz | 1.58 / 1.94 ms | 2.12 / 2.71 ms | 0.75 | 0 | 0 |
+| Linear, 50 ms crossfade | 48 kHz | 1.87 / 3.38 ms | 2.82 / 3.76 ms | 0.66 | 0 | 0 |
+| RubberBand R2 | 44.1 kHz | 7.26 / 8.51 ms | 10.38 / 11.75 ms | 0.70 | 0 | 0 |
+| RubberBand R2 | 48 kHz | 9.91 / 13.24 ms | 15.12 / 20.12 ms | 0.66 | 0 | 19 |
+| RubberBand R3 | 44.1 kHz | 10.54 / 13.47 ms | 14.18 / 15.52 ms | 0.74 | 0 | 10 |
+| RubberBand R3 | 48 kHz | 11.78 / 16.08 ms | 16.12 / 18.16 ms | 0.73 | 0 | 30 |
 
-At 1024 frames, no swap took longer than a full period. With smaller buffers some did (informational, 8 swaps per row, 48 kHz, maximum against period): R2 at 256 frames 7.44 against 5.33 ms; R3 at 512 frames 11.42 against 10.67 ms; R3 at 256 frames 9.41 against 5.33 ms, where even the median, 6.45 ms, is over. Seeks exceed the period in these settings too. A plain seek on a stem deck exceeds half a period too, and its median is always higher than the swap's. Fix 1 made no clear difference here. Three earlier runs before the fix gave 10, 0 and 0 swaps over the limit at 48 kHz; the one with 10 was disturbed by other work on the machine.
+- One period is 23.2 ms at 44.1 kHz and 21.3 ms at 48 kHz.
+- **All crossfade buffers count.** With linear the later ones reach 4.68 ms. With the crossfade forced on for R2 and R3 they reach 11.8 and 11.9 ms, and no buffer is over a period either.
+- The old limit of half a period would fail. P2-D31 replaced it.
+- All times are higher than this morning, for seeks as well (§9). I do not know why; compare only within one session.
+- **"None over a period" holds only at 1024 frames.** In this run, R3 at 256 frames and 48 kHz was over in 3 of 4 swaps (7.15 against 5.33 ms). Before the clean-up R2 at 256 and R3 at 512 frames were over too.
 
-**Callback peak during wake-up.** There is no wake-up on the engine thread. Between prepare and swap, callbacks reached at most 4.5 ms with R2 and 7.7 ms with R3.
+**Ordinary playback** costs the same as today: CPU time x0.97 to x1.04 for all scalers at both rates.
 
-## 8. Setup, limits and disclosures
-
-- Offline harness without a sound device, i7-11390H, Windows "Balanced" plan, RelWithDebInfo. One fixture, `stem02/trance`, 13 s long. G1, G2, G3 and G8 ran at 512 frames, 44.1 kHz.
-- **Power.** The notebook was on battery for part of the morning. Every timing value in §3 and §7 comes from 11:05 to 11:43, on mains power, checked before and after each run, with no power event in the log.
-- Earlier runs `vb_cost1`, `vb_g4_1` and the start of `vb_g4_2` overlapped with other work. They are not used in the tables.
-- G9 runs on one test thread. Debug assertions are compiled out, so "no assert" needs a Debug build.
-- **Changes to my own checks (no plan criterion, limit or reference was changed):**
-  - The load-sequence test first demanded at most 1e-3 difference to today in the first callbacks. The 8-channel mode missed that at -56.8 dBFS. I replaced it by "exactly 0 from callback 20". The stereo mode is exactly 0 from the start.
-  - In the identity test I moved the seek to a cached place, added a same-mode control run, and compare positions with today's deck. The R2 position of the always-8-channel mode differs by 0.1 frame.
-  - The exact-stem-sum original is an additional fixture (`STEM_SPIKE_STEMSUM=1`). Verdicts use the original one.
-
-## 9. Seams, builds and tests
-
-| File | Added lines |
-|---|---|
-| `src/engine/channels/enginedeck.cpp` | 27 |
-| `src/engine/enginebuffer.cpp` | 24 |
-| `src/engine/enginebuffer.h` | 13 |
-| `src/engine/readaheadmanager.h` | 6 |
-| `src/engine/channels/enginedeck.h` | 3 |
-| **Total** | **73 of 120** (variant A: 52) |
-| `cachingreader/*`, `bufferscalers/*`, `channelmixer.cpp`, `enginemixer.cpp` | 0 |
-
-All are under `__STEM_CACHE__`; no upstream line was removed. Without the comparison mode and fix 2, the total would be smaller.
+## 8. Builds, tests and disclosures
 
 | | `build` (STEM_CACHE=ON) | `build-nocache` (OFF) |
 |---|---|---|
 | `mixxx` and `mixxx-test` | both build | both build |
-| Tests without the hot-swap suite | 1563 passed, 3 failed | 1371 passed, 3 failed |
+| Tests without the hot-swap suite | 1567 passed, 3 failed | 1371 passed, 3 failed |
 
-- The three failures are the known ones: `TrackMetadataExportTest.keepWithespaceKey` and `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`. The totals are slightly higher than in the spike report; only one of the new tests is from this work, and I did not trace the others.
-- Failing in the hot-swap suite for variant B: G1, G2 keylock, and the QuickEffect test (its 75 ms fade rows). G4 passed in one run and failed in the other. `STEM_SPIKE_NO_GATE=1` prints most numbers without failing.
-- Logs (temporary): `C:\Users\Dzmitry\AppData\Local\Temp\claude\s\333694595841\scratchpad\after\`. State before the fixes: `spikeB_before` next to it.
+- The three failures are the known ones: `TrackMetadataExportTest.keepWithespaceKey` and `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`.
+- One earlier `build-nocache` run also failed `CoverArtCacheTest.loadCoverFromMetadata`. Both suites ran at the same time then and share the test data folder, which is my likely explanation. The test passed 5 of 5 times alone and in a run of the whole suite without the other one.
+- Hot-swap suite, variant B: G1 and G2 keylock fail; everything else passes with default settings. The QuickEffect test fails if it is run with keylock (§4). Variant A still fails G2 keylock and G8. I did not rerun G1, G4 and the QuickEffect test for A.
+- **Two-thread test** (new): the engine runs on its own thread against loads, swaps, aborts and scaler changes on the GUI thread. In 20 s: 56 swaps, no lost load, no invalid audio.
+
+- **An upstream problem, not from this work:** changing the RubberBand engine while a deck plays can crash. `EngineBuffer::slotKeylockEngineChanged()` rebuilds the active scaler on the GUI thread while the engine thread uses it. My threaded test hit it. I did not fix it; the test now avoids that change.
+- **Corrections to my earlier work:**
+  - The eject events of my earlier G9 runs did nothing, because the eject button is ignored while a deck plays. The runs above call the eject function directly.
+  - `EngineBufferScaleLinear` returns samples instead of frames at rate 1.0. The crossfade limits its position the same way the read log does.
+- **Changes to my own checks:**
+  - The ideal-crossfade comparison runs without an EQ, because an EQ and a crossfade do not commute.
+  - The test of the stem volumes without an EQ is limited to the 50 ms case. The one-buffer swap then jumps by 1.07e-4, just over the limit of 1e-4 that it meets with the EQ.
+  - The dip test reports FAIL for the keylock scalers but does not fail the suite, because the crossfade is off there.
+- The QuickEffect runs of §4 used half-speed pacing. A check with 2 moments gave the same numbers as normal pacing in all rows that both runs finished.
+- "No assert" in G9 is still not measured. It needs a Debug build.
+
+**Added seam lines: 79 of 120.**
+
+| File | Lines |
+|---|---|
+| `src/engine/enginebuffer.cpp` | 32 |
+| `src/engine/channels/enginedeck.cpp` | 22 |
+| `src/engine/enginebuffer.h` | 13 |
+| `src/engine/readaheadmanager.h` | 6 |
+| `src/engine/channels/enginedeck.h` | 3 |
+| `src/engine/enginepregain.h` | 3 |
+| `cachingreader/*`, `bufferscalers/*`, `channelmixer.cpp`, `enginemixer.cpp` | 0 |
+
+## 9. Before the clean-up
+
+Kept for comparison. These runs are from 11:05 to 11:43 on mains power.
+
+| | Before | After |
+|---|---|---|
+| G1, allocations of the fork's code (linear / SoundTouch / R2 / R3) | 3 / 63 / 58 / 59 | 0 outside the swap |
+| G1, whole window, SoundTouch | 69 | 3 |
+| Missed trial reads per swap on the engine thread | 2 to 12 | none |
+| G8, worst deviation from an ideal crossfade | -59.7 dBFS | -69.1 dBFS |
+| Filter on the fixture, knob 0.2, linear | 3 of 40 without a fade, 21 of 40 with the old fade | 0 of 40 |
+| G4, R2 at 48 kHz, swap median | 4.71 and 5.45 ms, 0.56 to 0.68 of a seek | 9.91 ms, 0.66 of a seek |
+| Seam lines | 73 | 79 |
+
+- **CPU cost of fix 1** (the original stays in stereo): variant B went from 2.4 to 4.5 times today's CPU time to the same as today.
+- **G2 keylock against a stereo deck:** 5.5 to 8.4 dB, limit 1 dB. No swap can meet it: a stem deck and a stereo deck already differ by 4.0 to 7.9 dB without a swap. P2-D30 replaced this criterion.
+
+Temporary files, in `C:\Users\Dzmitry\AppData\Local\Temp\claude\s\333694595841\scratchpad`: logs in `cl\`, earlier logs in `after\`. A clean-up of the Temp folder deletes them. The code of both options from §4 is kept as a patch next to this report, `stems-phase2-quickeffect-options.patch`. It applies to the commit that adds the patch, and was not built again after it was rebased.
 
 ## 10. Manual tests
 
@@ -196,20 +240,35 @@ upmix_originals 1
 
 If a `[Stems]` section exists, add only the second line there.
 
-1. **G8, listening.** Ten swaps with the low EQ cut and the fader at half, then ten with a flat EQ. Repeat on headphones, at low volume first. Pass: no click.
-2. **Stem QuickEffect.** Turn the Filter of one stem away from the centre while an original plays, then swap. Judge whether the sudden change is acceptable. Repeat with Echo or Reverb after another stem track has played.
-3. **Ordinary playback.** Play two originals with keylock for ten minutes with the preference on. Pass: no difference in sound or CPU meter to the preference off.
+1. **G8, listening. The go for variant B depends on it.** Ten swaps with the low EQ cut and the fader at half, then ten with a flat EQ. Repeat with keylock on, and on headphones at low volume first. Pass: no click.
+2. **Stem QuickEffect with keylock on.** Turn the Filter of one stem away from the centre while an original plays, then swap. The filter sets in at once. Judge whether that is acceptable. Compare with keylock off, where it fades in over 50 ms.
+3. **Ordinary playback.** Play two originals with keylock for ten minutes with the preference on. Pass: no difference in sound or CPU meter to the preference off. The preference stays off until this has passed.
 4. **Prepare.** Watch the waveforms at the moment `stem_swap_debug` is pressed. Note any hesitation.
-5. **G4 with R3.** Repeat the overload test with RubberBand R3 at 48000 Hz. This is the most demanding case measured.
+5. **G4 with R3.** Repeat the overload test with RubberBand R3 at 48000 Hz and 1024 frames. The overload counter decides.
 
-## 11. Questions to decide
+## 11. Decisions
 
-1. **Go for variant B?** *Recommended: yes, in the stereo form*, after manual test 1.
-2. **G1 wording.** Keep zero, which an unswapped deck fails too, or require "no worse than an unswapped deck"? *Recommended: the second*, plus the fork-only fix for the burst and the trial-read string.
-3. **G2 keylock.** The criterion cannot be met by any swap, even with a perfect fixture. *Recommended:* compare with a seek on a stem deck instead.
-4. **G4 wording.** A seek on a stem deck breaks the half-period limit as well. Keep it, or require "no more than a seek" and no callback over a full period? *Recommended: the second*, with the overload counter in the app deciding.
-5. **Stem QuickEffects.** Accept the immediate change, keep the fade as an option, or remove its code? *Recommended:* accept and remove, unless manual test 2 is disturbing.
-6. **Always-8-channel mode.** Remove it? *Recommended: yes.* It costs up to 4.5 times the CPU and has no advantage left.
-7. **Preference.** Should variant B become the default when the stem cache is on, or stay an option? *Recommended:* an option until manual test 3 has passed.
+The user accepted all four recommendations on 2026-12-15 (P2-D37):
+
+1. **Crossfade per scaler:** on with keylock off, off with keylock.
+2. **Stem QuickEffects with keylock:** immediate for now. Manual test 2 decides whether option 1 is revived with a new step criterion.
+3. **Gating material in §4:** the exact stem sum and the residual stems.
+4. **G1:** the remaining overruns are accepted. The source of the third SoundTouch allocation is not known.
+
+## 12. Independent code review
+
+A second agent read the code on 2026-12-15 without building or running it. It found no crash, use-after-free or blocking call in ordinary playback. These findings are open at the commit that adds this section. All can occur with the preference off, but 1 to 6 only once a swap is started.
+
+| # | Severity | Finding |
+|---|---|---|
+| 1 | Medium | A seek that is queued in the same callback as the swap is lost (keylock) or fades out old audio (linear). Examples: releasing a loop roll or slip, switching on sync |
+| 2 | Medium-low | After an aborted swap the track can keep its stem information although the deck plays stereo, or lose it although the deck plays stems |
+| 3 | Medium-low | The deck keeps the track in memory after a swap, so changes to cues and metadata are saved late |
+| 4 | Low | With keylock, a saved jump that the read-ahead has already passed can be skipped |
+| 5 | Low | Changing the keylock engine at the moment of the swap can leave the wrong scaler active |
+| 6 | Low | The first reader is unloaded while the engine still asks it for data. Assertion in Debug builds only |
+| 7 | Low | Order of destruction when the program ends |
+
+Missing tests: slip and loop roll, sync at the swap, saved jumps, a sample rate change during the swap, stem information after an abort, and release of the track. The zero-allocation check of G1 covers less than its name says: some hooks are only part of the whole-window comparison. `VariantBOriginalSoundsLikeToday` only prints; `OriginalMatchesTodaysDeck` is the test that checks.
 
 > AI-generated: this text was autonomously generated by an AI agent.
