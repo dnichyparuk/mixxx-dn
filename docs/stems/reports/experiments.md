@@ -182,6 +182,24 @@ Context that matters when the numbers are used again:
 - **Decision:** keep all fixes. The remaining cases with the same track on two decks go to a later coordinator.
 - **What it does not show:** nothing was tested in the app, with a sound device or by ear. Findings 6 and 7 rest on reading the code. The test of finding 5 sets the wrong state directly and does not reproduce the race.
 
+## Setup on a new computer
+
+### E17. Online and offline setup into empty folders (12-15, 19:18 to 19:32)
+
+- **Question:** do the setup scripts with fixed versions work from the ZIP file, and does the offline package need no download?
+- **Setup:** the scripts of `5cd3bad4d7` with the test build of `98e091c697`, on the development computer (MX450). Each setup got its own empty folder, uv cache and model cache. For the offline setup the proxy variables pointed to a closed port, so that downloads by uv or the model library would fail. The network itself stayed on.
+- **Result:** all three steps ended without an error. Both setups generated a 10 s test file on the GPU (543 MiB, peak difference of the stem sum 6e-08).
+
+| Step | Time |
+|---|---|
+| Online setup, with the download of PyTorch | 344 s |
+| Build of the offline package (2.8 GB) | 381 s |
+| Offline setup | 49 s |
+
+- **Failed attempts:** the first run never reached the setup. The test script used `$T` and `$t`, which are the same variable in PowerShell. The second run was stopped by the user during the PyTorch download.
+- **Decision:** the scripts stay as they are.
+- **What it does not show:** another computer, a clean Windows, the winget install of uv and ffmpeg, `-Cpu`, or Mixxx started from the unpacked package.
+
 ## Controller mappings
 
 ### E15. Simulated Mixtrack Pro II and MixTrack Go (12-14 to 12-15)
