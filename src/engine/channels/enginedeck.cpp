@@ -135,11 +135,6 @@ void EngineDeck::addStemHandle(const ChannelHandleAndGroup& stemHandleGroup) {
 }
 
 void EngineDeck::processStem(CSAMPLE* pOut, const std::size_t bufferSize) {
-#ifdef __STEM_CACHE__
-    if (EngineBufferStemSwap::processUpmixed(this, pOut, bufferSize)) {
-        return;
-    }
-#endif
     mixxx::audio::ChannelCount chCount = m_pBuffer->getChannelCount();
     unsigned int stemCount = chCount / mixxx::kEngineChannelOutputCount;
     VERIFY_OR_DEBUG_ASSERT(stemCount <= m_stems.size() &&

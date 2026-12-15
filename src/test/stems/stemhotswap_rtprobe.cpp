@@ -449,6 +449,47 @@ void RtProbe::clearCaptures() {
     s_recordCount = 0;
 }
 
+namespace {
+
+LONG CALLBACK crashHandler(EXCEPTION_POINTERS* pInfo) {
+    if (pInfo->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    static LONG s_entered = 0;
+    if (InterlockedExchange(&s_entered, 1) != 0) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    HANDLE process = GetCurrentProcess();
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+    SymInitialize(process, nullptr, TRUE);
+    void* frames[40];
+    const int count = CaptureStackBackTrace(0, 40, frames, nullptr);
+    std::printf("CRASH thread=%lu address=%p\n", GetCurrentThreadId(), pInfo->ExceptionRecord->ExceptionAddress);
+    alignas(SYMBOL_INFO) char symBuffer[sizeof(SYMBOL_INFO) + 256];
+    for (int i = 0; i < count; ++i) {
+        auto* pSym = reinterpret_cast<SYMBOL_INFO*>(symBuffer);
+        pSym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        pSym->MaxNameLen = 255;
+        DWORD64 displacement = 0;
+        DWORD lineDisplacement = 0;
+        IMAGEHLP_LINE64 line{};
+        line.SizeOfStruct = sizeof(line);
+        const auto address = reinterpret_cast<DWORD64>(frames[i]);
+        const bool named = SymFromAddr(process, address, &displacement, pSym) != FALSE;
+        const bool hasLine = SymGetLineFromAddr64(process, address, &lineDisplacement, &line) != FALSE;
+        std::printf("CRASH   %s %s:%lu\n", named ? pSym->Name : "?", hasLine ? line.FileName : "?", hasLine ? line.LineNumber : 0UL);
+    }
+    std::fflush(stdout);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+} // anonymous namespace
+
+void RtProbe::printCrashStacks() {
+    static void* s_pHandler = AddVectoredExceptionHandler(1, crashHandler);
+    static_cast<void>(s_pHandler);
+}
+
 void RtProbe::dumpCaptures(const char* prefix, int tag, int inHookFilter, int maxStacks) {
     // Called with the probe disarmed on the calling thread.
     static bool symInit = false;
@@ -518,6 +559,8 @@ void RtProbe::setCaptureInHook(bool) {
 void RtProbe::clearCaptures() {
 }
 void RtProbe::dumpCaptures(const char*, int, int, int) {
+}
+void RtProbe::printCrashStacks() {
 }
 
 } // namespace mixxx::stems::test

@@ -8,76 +8,72 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 #include "audio/types.h"
 #include "engine/cachingreader/cachingreader.h"
 #include "track/track_decl.h"
+#include "util/samplebuffer.h"
 
 class ControlProxy;
 class ControlPushButton;
+class CueControl;
 class EngineBuffer;
 class EngineBufferScale;
 class EngineDeck;
 class EngineWorkerScheduler;
+class LoopingControl;
+class ReadAheadManager;
 
 /// Spike P2-0 of the Phase 2 plan (docs/stems-phase2-implementation-plan.md,
-/// sections 4 and 6.1): a second read chain (reader B plus a standby set of
-/// scalers) for a primary deck, swapped by pointer on the engine thread.
+/// sections 4 and 6.1): a second read chain for a primary deck, swapped by
+/// pointer on the engine thread. A chain is a set of scalers with their own
+/// read-ahead manager.
 ///
 /// Threads:
-/// - GUI: install(), prepare(), cancel(), poll(), keylockEngineChanged().
+/// - GUI: install(), prepare(), cancel(), poll(), loadRequested(),
+///   keylockEngineChanged().
 /// - reader A worker or GUI, while EngineBuffer::m_pause is held:
 ///   trackChanging().
 /// - reader B worker: the two private slots.
-/// - engine: ScopedProcess, hint().
+/// - engine: ScopedProcess, hint(), and the calls from EngineDeck.
 ///
 /// The engine thread never allocates, never takes a blocking lock and never
 /// waits here: it uses QMutex::tryLock() on EngineBuffer::m_pause and
 /// compare-and-swap transitions of one atomic state.
 ///
 /// Reader A (EngineBuffer::m_pReader) is always the loader. The member
-/// pointer is never swapped; only the ReadAheadManager reads from reader B
-/// after the swap. The scaler members of EngineBuffer are exchanged with the
-/// standby set, so that the unchanged setSignal() calls in
+/// pointer is never swapped; only the active read-ahead manager reads from
+/// reader B after the swap. The scaler members of EngineBuffer are exchanged
+/// with the standby set, so that the unchanged setSignal() calls in
 /// EngineBuffer::process() always see a set with a matching channel count.
 ///
-/// Variant B (plan section 4.4): the deck plays originals through the stem path
-/// of ChannelMixer, so that the equalizer does not move at the swap. See
-/// originalupmix.h for the two ways to do that: the original stays stereo up
-/// to the scalers (the default), or it is upmixed to 8 channels.
+/// Reader B has one user at a time (P2-D32). Until a swap is committed and
+/// after it has been reverted, only the GUI thread empties it, hints it and
+/// reads from it. The engine uses it in State::Swapped, always under m_pause,
+/// and the state leaves Swapped only under m_pause.
+///
+/// Variant B (plan section 4.4, P2-D28): originals take the stem path of
+/// ChannelMixer as a single sub-channel, so that the equalizer does not move at
+/// the swap. They stay stereo up to the scalers.
+///
+/// At the swap the original keeps playing through its own chain for a short
+/// time and fades out while the stems fade in (P2-D34).
 class EngineBufferStemSwap : public QObject {
     Q_OBJECT
   public:
     enum class State : int {
         Idle = 0,
         Preparing = 1,
+        /// The GUI thread fills reader B around the play position.
         Prewarming = 2,
-        EngineBusy = 3,
-        Swapped = 4,
-        RevertRequested = 5,
-        Failed = 6,
-    };
-
-    /// How the stereo audio that fades out in the swap buffer is laid out
-    /// in the 8 channel crossfade buffer, and where the per-stem gain ramps
-    /// of EngineDeck start (P2-D21: the stem gains are honoured).
-    enum class GainSync {
-        /// The stereo audio is spread to all four stem slots at a quarter
-        /// level and the stem gain ramps start at unity. The fade-out part
-        /// is then exactly the stereo signal, whatever the stem gains are.
-        UnityQuarterSpread = 0,
-        /// Plan section 6.1 as written: stereo audio in stem slot 1 only,
-        /// gain cache set to the current stem gains.
-        CurrentSlot1 = 1,
-    };
-
-    /// Which scalers play the stems after a swap of an upmixed original.
-    enum class UpmixScalers {
-        /// Keep the active set and clear it, exactly like a seek.
-        ReuseActive = 0,
-        /// Exchange it with a standby set that was cleared at prepare, as
-        /// variant A does. Kept for the comparison in the spike.
-        ExchangeStandby = 1,
+        /// The chunks around the play position are cached. The engine may
+        /// commit while the position is inside the verified window.
+        Ready = 3,
+        EngineBusy = 4,
+        Swapped = 5,
+        RevertRequested = 6,
+        Failed = 7,
     };
 
     /// Measurements for the spike, written by the engine thread.
@@ -94,15 +90,25 @@ class EngineBufferStemSwap : public QObject {
         std::atomic<int> trialReads{0};
         std::atomic<int> trialMisses{0};
         std::atomic<int> deferred{0};
+        std::atomic<int> outsideWindow{0};
         std::atomic<int> aborts{0};
         std::atomic<int> reverts{0};
         std::atomic<int> failures{0};
         std::atomic<int> scalerReselects{0};
         std::atomic<bool> commitThisCallback{false};
+        /// Callbacks that rendered the fading original.
+        std::atomic<int> fadeCallbacks{0};
+        /// Crossfades that a seek, scratch, pause etc. ended early.
+        std::atomic<int> fadesCutShort{0};
+        std::atomic<int> fadeReadMisses{0};
+        /// Largest distance of both chains in a crossfade that ran its
+        /// full length, in frames.
+        std::atomic<double> fadeMaxOffsetFrames{0.0};
     };
 
-    /// Test-only probe, called on the engine thread when the hook is
-    /// entered (true) and left (false). Null outside tests.
+    /// Test-only probe, called on the engine thread when the code of this
+    /// class around EngineDeck::process() is entered (true) and left (false).
+    /// Null outside tests.
     static inline void (*s_probe)(bool enter) = nullptr;
 
     // ---- Seams called from upstream files (all null-safe) ----
@@ -111,9 +117,14 @@ class EngineBufferStemSwap : public QObject {
     static void install(EngineBuffer* pBuffer, EngineDeck* pDeck);
     /// EngineBuffer::bindWorkers(), GUI thread.
     static void bindWorkers(EngineBuffer* pBuffer, EngineWorkerScheduler* pScheduler);
-    /// EngineBuffer::slotTrackLoading(), reader A worker, with m_pause held.
-    /// The source is opened on the same thread right after it.
-    static void trackLoading(EngineBuffer* pBuffer);
+    /// EngineBuffer constructor. A read-ahead manager that can also serve as
+    /// the one of a fading original.
+    static ReadAheadManager* newReadAheadManager(CachingReader* pReader,
+            LoopingControl* pLoopingControl,
+            CueControl* pCueControl);
+    /// EngineBuffer::loadTrack(), GUI thread, before reader A gets the track.
+    static void loadRequested(EngineBuffer* pBuffer);
+    /// EngineBuffer::slotTrackLoading() on the worker of reader A, and
     /// EngineBuffer::ejectTrack(), with m_pause held.
     static void trackChanging(EngineBuffer* pBuffer);
     /// EngineBuffer::slotTrackLoaded(), with m_pause held, next to the
@@ -129,13 +140,10 @@ class EngineBufferStemSwap : public QObject {
     /// a single sub-channel at unity stem gain, if variant B is on.
     static void originalRendered(
             EngineDeck* pDeck, const CSAMPLE* pOut, std::size_t bufferSize);
-    /// EngineDeck::processStem(), engine thread. The same for an original that
-    /// was upmixed to 8 channels. Returns false for real stems.
-    static bool processUpmixed(EngineDeck* pDeck, CSAMPLE* pOut, std::size_t bufferSize);
     /// EngineDeck::subChannelHandle(), engine thread. A dry sub-channel has an
     /// invalid handle, so that ChannelMixer finds no per-stem effect chain for
-    /// it: the only one of an original, and the fifth one after a swap (see
-    /// setStemEffectRampMs()).
+    /// it: the only one of an original, and the fifth one that carries the
+    /// original during the crossfade.
     static bool isDrySubChannel(const EngineBuffer* pBuffer, int index);
     /// EngineDeck::copySubChannel(), engine thread. Returns false if the
     /// unchanged code applies.
@@ -149,6 +157,8 @@ class EngineBufferStemSwap : public QObject {
     /// First statement of EngineDeck::process(), engine thread. Runs the
     /// swap hook before the deck reads the channel count, and measures the
     /// duration of the whole deck callback when it goes out of scope.
+    /// On leaving it renders the fading original, when the play position,
+    /// speed and scaler of the callback are known.
     class ScopedProcess {
       public:
         ScopedProcess(EngineBuffer* pBuffer, std::size_t bufferSize);
@@ -158,10 +168,25 @@ class EngineBufferStemSwap : public QObject {
 
       private:
         EngineBufferStemSwap* m_pSwap;
+        const std::size_t m_bufferSize;
         std::chrono::steady_clock::time_point m_start;
     };
 
     static constexpr int kStemSlots = 4;
+    static constexpr int kDefaultFadeMs = 50;
+    /// Off: two keylock scalers next to each other have unrelated phases, so
+    /// their crossfade dips more than a swap within one buffer (P2-D34).
+    static constexpr int kDefaultKeylockFadeMs = 0;
+
+    /// The preference `[Stems],upmix_originals`, default off: originals take
+    /// the stem path (variant B). The key keeps its name from the spike. It is
+    /// read when a deck is constructed and applies to the next load.
+    static void setOriginalsOnStemPath(bool enabled) {
+        s_originalsOnStemPath.store(enabled);
+    }
+    static bool originalsOnStemPath() {
+        return s_originalsOnStemPath.load();
+    }
 
     EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pDeck);
     ~EngineBufferStemSwap() override;
@@ -175,9 +200,10 @@ class EngineBufferStemSwap : public QObject {
     bool prepare(const TrackPointer& pStemTrack);
     /// Aborts a swap that has not been committed yet.
     void cancel();
-    /// Called by a 50 ms timer while a swap is in flight; tests call it
-    /// directly. Finishes a committed swap (unloads reader A, writes
-    /// stem_count) and handles failures and the timeout.
+    /// Called by a timer while a swap is in flight; tests call it directly.
+    /// Fills reader B and hands it to the engine, finishes a committed swap
+    /// (unloads reader A, writes stem_count), handles failures and the timeout,
+    /// and unloads reader B after an abort or a revert.
     void poll();
 
     State state() const {
@@ -186,18 +212,16 @@ class EngineBufferStemSwap : public QObject {
     const Stats& stats() const {
         return m_stats;
     }
-    void setGainSync(GainSync gainSync) {
-        m_gainSync.store(gainSync);
+    /// Length of the crossfade from the original to the stems, with the linear
+    /// scaler and with the keylock scalers. 0 crossfades within the swap buffer,
+    /// like a seek, with the stem effects acting at once.
+    void setFadeMs(int linearMs, int keylockMs) {
+        m_fadeMs.store(linearMs);
+        m_keylockFadeMs.store(keylockMs);
     }
-    void setUpmixScalers(UpmixScalers upmixScalers) {
-        m_upmixScalers.store(upmixScalers);
-    }
-    /// After a swap the deck is mixed from four wet sub-channels that go
-    /// through the stem effect chains and a dry one, and fades from dry to wet
-    /// within this time. 0 (default) lets the effects act at once: in the spike
-    /// the fade exceeded the limit for added steps more often than no fade.
-    void setStemEffectRampMs(int rampMs) {
-        m_effectRampMs.store(rampMs);
+    /// The original is still playing next to the stems.
+    bool isFading() const {
+        return m_fadeRunning.load();
     }
     /// Tests only: do not commit while set, to choose the callback of the swap.
     void setHoldCommit(bool hold) {
@@ -208,7 +232,7 @@ class EngineBufferStemSwap : public QObject {
     }
     /// True once a committed swap has been finished by poll().
     bool isFinalized() const {
-        return m_finalized;
+        return m_finalized.load();
     }
 
   private slots:
@@ -226,31 +250,41 @@ class EngineBufferStemSwap : public QObject {
         EngineBufferScale* pRB = nullptr;
     };
 
+    class SwapReadAheadManager;
+
     // engine thread
     void processEngine(std::size_t bufferSize);
     void tryCommit(std::size_t bufferSize);
     void commit(std::size_t bufferSize);
     void exchangeScalers();
     void maybeReselectScalers(State state);
-    void syncDeckGains();
+    void syncDeckGains(bool unity);
     void latchOriginal();
     void useSingleSubChannel();
-    void advanceEffectRamp(std::size_t bufferSize);
+    void beginFade(EngineBufferScale* pScale, SwapReadAheadManager* pReadAhead, int fadeMs);
+    void renderFade(std::size_t bufferSize);
+    void endFade();
+    int activeScalerKind() const;
+    void publishHints(const HintVector& hintList);
 
     // GUI thread
-    void ensureChain(bool needStandby);
+    void ensureChain();
     void configureStandby(mixxx::audio::SampleRate sampleRate);
-    void primeStandby(EngineBufferScale* pScale, bool canRender);
+    void primeStandby(EngineBufferScale* pScale);
     void applyKeylockOptions(EngineBufferScale* pRB) const;
     bool lockStandbyForGui();
     void unlockStandbyForGui();
     void resetStemControlsIfConfigured();
-    void unloadReaderB();
+    /// Loads m_pSwapTrack into reader B, unless an aborted load is still
+    /// running.
+    void startLoad();
+    void prewarm();
+    /// Returns false while reader B still has to be unloaded.
+    bool retireReaderB();
+    void finalize();
 
     // any thread
     bool abortPending();
-    /// The loaded track can be swapped: stereo, or an upmixed original.
-    bool isSwappable() const;
 
     EngineBuffer* const m_pBuffer;
     EngineDeck* const m_pDeck;
@@ -259,28 +293,42 @@ class EngineBufferStemSwap : public QObject {
     QAtomicInt m_state{static_cast<int>(State::Idle)};
     std::atomic<bool> m_chainReady{false};
     std::atomic<bool> m_guiTouchingStandby{false};
-    std::atomic<GainSync> m_gainSync{GainSync::UnityQuarterSpread};
 
-    std::atomic<UpmixScalers> m_upmixScalers{UpmixScalers::ReuseActive};
-
-    // The loaded source is an upmixed original. Written together with
+    static inline std::atomic<bool> s_originalsOnStemPath{false};
+    // The loaded original takes the stem path. Written together with
     // EngineBuffer::m_channelCount under m_pause.
-    std::atomic<bool> m_upmixed{false};
-    // Copy for the running callback, engine thread only.
-    bool m_upmixedInCallback = false;
-    // The original takes the stem path, upmixed or not. The same pair again.
     std::atomic<bool> m_originalOnStemPath{false};
+    // Copy for the running callback, engine thread only.
     bool m_originalInCallback = false;
+    bool m_originalRendered = false;
     std::atomic<bool> m_holdCommit{false};
 
-    // Fade from dry to wet stems after a swap, engine thread only.
-    std::atomic<int> m_effectRampMs{0};
-    bool m_effectRampActive = false;
-    bool m_effectRampStarting = false;
-    SINT m_effectRampFrames = 0;
-    SINT m_effectRampPosition = 0;
-    CSAMPLE_GAIN m_wetOld = CSAMPLE_GAIN_ONE;
-    CSAMPLE_GAIN m_wetNew = CSAMPLE_GAIN_ONE;
+    // Crossfade from the original to the stems. While m_fadeRunning is set the
+    // engine uses the standby scalers, their read-ahead manager and reader A.
+    // It is set before the state becomes Swapped, and everything else here
+    // belongs to the engine thread.
+    std::atomic<int> m_fadeMs{kDefaultFadeMs};
+    std::atomic<int> m_keylockFadeMs{kDefaultKeylockFadeMs};
+    std::atomic<bool> m_fadeRunning{false};
+    struct Fade {
+        EngineBufferScale* pScale = nullptr;
+        SwapReadAheadManager* pReadAhead = nullptr;
+        int scalerKind = 0;
+        double baseRate = 0.0;
+        double tempo = 0.0;
+        double pitch = 0.0;
+        double playPos = 0.0;
+        double maxOffset = 0.0;
+        SINT frames = 0;
+        SINT position = 0;
+    } m_fade;
+    // The fade is part of this callback's mix.
+    bool m_fadeInMix = false;
+    CSAMPLE_GAIN m_pregainBefore = CSAMPLE_GAIN_ONE;
+    // The original with pregain and fade applied, stereo.
+    mixxx::SampleBuffer m_fadeBuffer;
+    // Gain of the stems for each frame.
+    std::vector<CSAMPLE_GAIN> m_fadeGain;
 
     // Scaler parameters of the last callback, published by the engine, and
     // those that the standby set was cleared with.
@@ -292,13 +340,8 @@ class EngineBufferStemSwap : public QObject {
     ScaleParameters m_engineParameters;
     ScaleParameters m_primedParameters;
 
-    // Feeds the scalers that this class creates. It passes on to the deck's
-    // read-ahead manager, except while prepare() warms them up with silence.
-    class StandbyReadAheadManager;
-    std::unique_ptr<StandbyReadAheadManager> m_pStandbyReadAhead;
-    // The set created by this class, while it is the standby set.
-    const EngineBufferScale* m_pOwnRB = nullptr;
-    const EngineBufferScale* m_pOwnST = nullptr;
+    // Read-ahead manager of the standby set.
+    SwapReadAheadManager* m_pStandbyReadAhead = nullptr;
 
     CachingReader* m_pReaderB = nullptr;
     ScalerSet m_standby;
@@ -308,9 +351,42 @@ class EngineBufferStemSwap : public QObject {
     std::atomic<double> m_expectedSampleRate{0.0};
     std::atomic<double> m_expectedFrames{0.0};
 
+    // Result of the load of reader B. The worker writes the result first and
+    // then clears the flag; the GUI thread starts one load at a time.
+    enum class LoadResult : int {
+        Loaded,
+        Mismatch,
+        Failed,
+    };
+    void loadFinished(LoadResult result);
+    std::atomic<LoadResult> m_loadResult{LoadResult::Failed};
+    std::atomic<bool> m_loadInFlight{false};
+
+    // Published by the engine for the GUI thread. The hints are those of
+    // reader A; a list that changes while it is read does no harm.
+    std::atomic<double> m_enginePlayPos{0.0};
+    static constexpr int kMaxPublishedHints = 32;
+    struct PublishedHint {
+        std::atomic<SINT> frame{0};
+        std::atomic<SINT> frameCount{0};
+    };
+    PublishedHint m_publishedHints[kMaxPublishedHints];
+    std::atomic<int> m_publishedHintCount{0};
+
+    // Frames that reader B has cached. Written before the state becomes Ready,
+    // read by the engine in Ready.
+    std::atomic<double> m_windowStart{0.0};
+    std::atomic<double> m_windowEnd{0.0};
+
+    // A load into reader A is on its way, so it must not be unloaded.
+    std::atomic<bool> m_loadRequested{false};
+    std::atomic<bool> m_finalized{false};
+
     // GUI thread
     TrackPointer m_pSwapTrack;
-    bool m_finalized = false;
+    bool m_loadStarted = false;
+    bool m_readerBOccupied = false;
+    qint64 m_retireSinceNs = 0;
     int m_timeoutMs = 10000;
     double m_overloadAtPrepare = 0.0;
     QTimer m_pollTimer;

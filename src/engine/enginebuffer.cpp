@@ -268,9 +268,14 @@ EngineBuffer::EngineBuffer(const QString& group,
             &LoopingControl::slotLoopRemove,
             Qt::DirectConnection);
 
+#ifdef __STEM_CACHE__
+    m_pReadAheadManager = EngineBufferStemSwap::newReadAheadManager(
+            m_pReader, m_pLoopingControl, m_pCueControl);
+#else
     m_pReadAheadManager = new ReadAheadManager(m_pReader,
             m_pLoopingControl,
             m_pCueControl);
+#endif
     m_pReadAheadManager->addRateControl(m_pRateControl);
 
     m_pKeylockEngine = new ControlProxy(kAppGroup, QStringLiteral("keylock_engine"), this);
@@ -540,7 +545,7 @@ void EngineBuffer::slotTrackLoading() {
     // track buffer is not processed when starting to load a new one
     m_iTrackLoading = 1;
 #ifdef __STEM_CACHE__
-    EngineBufferStemSwap::trackLoading(this);
+    EngineBufferStemSwap::trackChanging(this);
 #endif
     m_pause.unlock();
 
@@ -1629,6 +1634,9 @@ void EngineBuffer::loadTrack(TrackPointer pTrack,
         // Signal to the reader to load the track. The reader will respond with
         // trackLoading and then either with trackLoaded or trackLoadFailed signals.
         m_bPlayAfterLoading = play;
+#ifdef __STEM_CACHE__
+        EngineBufferStemSwap::loadRequested(this);
+#endif
 #ifdef __STEM__
         m_pReader->newTrack(pTrack, stemMask);
         m_stemMask = stemMask;

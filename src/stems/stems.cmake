@@ -19,11 +19,7 @@ if(STEM_CACHE)
     src/stems/cache/stemcachemanager.cpp
   )
   set(STEM_CACHE_HOOK_SOURCES src/stems/stemsubstitution.cpp)
-  set(
-    STEM_CACHE_ENGINE_SOURCES
-    src/stems/engine/enginebufferstemswap.cpp
-    src/stems/engine/originalupmix.cpp
-  )
+  set(STEM_CACHE_ENGINE_SOURCES src/stems/engine/enginebufferstemswap.cpp)
   set(
     STEM_CACHE_PROVIDER_SOURCES
     src/stems/providers/cliprofile.cpp

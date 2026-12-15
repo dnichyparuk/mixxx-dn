@@ -67,6 +67,9 @@ class RtProbe {
     /// Prints the captured stacks with the matching tag (or all tags if
     /// tag < 0) and the in-hook flag, symbolised, one line per stack.
     static void dumpCaptures(const char* prefix, int tag, int inHookFilter, int maxStacks);
+
+    /// Prints the stack of an access violation in any thread (Windows only).
+    static void printCrashStacks();
 };
 
 /// Arms the probe for the calling thread for the lifetime of the object.

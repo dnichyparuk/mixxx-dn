@@ -28,6 +28,9 @@ class EnginePregain : public EngineObject {
     void collectFeatures(GroupFeatureState* pGroupFeatures) const override;
 
   private:
+#ifdef __STEM_CACHE__
+    friend class EngineBufferStemSwap;
+#endif
     double m_dSpeed;
     double m_dOldSpeed;
     double m_dNonScratchSpeed;

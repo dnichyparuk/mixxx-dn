@@ -5,6 +5,8 @@
 #include <QThread>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <numbers>
 
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
@@ -16,7 +18,6 @@
 #include "engine/enginepregain.h"
 #include "engine/readaheadmanager.h"
 #include "moc_enginebufferstemswap.cpp"
-#include "stems/engine/originalupmix.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
 #include "util/defs.h"
@@ -31,7 +32,18 @@ namespace {
 
 const mixxx::Logger kLogger("EngineBufferStemSwap");
 
-constexpr int kPollIntervalMs = 50;
+constexpr int kPollIntervalMs = 20;
+// Chunks of reader B that are requested from the play position on, and how
+// many of them must be cached before the engine may commit.
+constexpr SINT kPrewarmChunks = 5;
+constexpr SINT kMinPrewarmedChunks = 3;
+// The engine commits only if this much is cached ahead of the play position.
+constexpr SINT kCommitFrames = CachingReaderChunk::kFrames;
+// More than this: a seek, loop or the like took the stems away from the fading
+// original.
+constexpr double kMaxFadeOffsetFrames = 16;
+// Reader B finishes its pending chunks in this time before it is unloaded.
+constexpr qint64 kRetireDelayNs = 100'000'000;
 // Same limit as EngineBuffer::processTrackLocked() for keylock.
 constexpr double kMaxCommitSpeed = 1.9;
 
@@ -50,29 +62,72 @@ void storeMax(std::atomic<qint64>* pMax, qint64 value) {
 
 } // anonymous namespace
 
-class EngineBufferStemSwap::StandbyReadAheadManager : public ReadAheadManager {
+/// Read-ahead manager of a primary deck. Normally the unchanged one. There is one
+/// per scaler set, so that the fading original keeps its position while the
+/// other one already reads the stems.
+class EngineBufferStemSwap::SwapReadAheadManager : public ReadAheadManager {
   public:
-    explicit StandbyReadAheadManager(ReadAheadManager* pTarget)
-            : m_pTarget(pTarget) {
-    }
+    using ReadAheadManager::ReadAheadManager;
+
     SINT getNextSamples(double dRate,
             CSAMPLE* pBuffer,
             SINT requestedSamples,
             mixxx::audio::ChannelCount channelCount) override {
+        if (m_pStraightReader) {
+            return readStraight(pBuffer, requestedSamples, channelCount);
+        }
         if (m_silence) {
             SampleUtil::clear(pBuffer, requestedSamples);
             return requestedSamples;
         }
-        return m_pTarget->getNextSamples(dRate, pBuffer, requestedSamples, channelCount);
+        return ReadAheadManager::getNextSamples(
+                dRate, pBuffer, requestedSamples, channelCount);
     }
-    // Only while the scalers are the standby set, in State::Preparing.
+
+    /// GUI thread, only while the scalers are the standby set, in
+    /// State::Preparing.
     void setSilence(bool silence) {
         m_silence = silence;
     }
 
+    /// Engine thread. Continues forward from the current position without
+    /// looking at loops and jump cues: LoopingControl and CueControl hand out
+    /// each trigger once, and the stems need it.
+    void beginStraight(CachingReader* pReader, std::atomic<int>* pMisses) {
+        m_straightPosition = getPlaypos();
+        m_pMisses = pMisses;
+        m_pStraightReader = pReader;
+    }
+    /// Everything before this has been read, in samples.
+    double straightPosition() const {
+        return m_straightPosition;
+    }
+    void endStraight() {
+        m_pStraightReader = nullptr;
+    }
+
   private:
-    ReadAheadManager* const m_pTarget;
+    SINT readStraight(CSAMPLE* pBuffer,
+            SINT requestedSamples,
+            mixxx::audio::ChannelCount channelCount) {
+        const SINT startSample =
+                SampleUtil::roundPlayPosToFrameStart(m_straightPosition, channelCount);
+        if (m_pStraightReader->read(startSample,
+                    requestedSamples,
+                    false,
+                    pBuffer,
+                    channelCount) == CachingReader::ReadResult::UNAVAILABLE) {
+            SampleUtil::clear(pBuffer, requestedSamples);
+            m_pMisses->fetch_add(1, std::memory_order_relaxed);
+        }
+        m_straightPosition += static_cast<double>(requestedSamples);
+        return requestedSamples;
+    }
+
     bool m_silence = false;
+    CachingReader* m_pStraightReader = nullptr;
+    std::atomic<int>* m_pMisses = nullptr;
+    double m_straightPosition = 0.0;
 };
 
 // ---------------------------------------------------------------------------
@@ -91,8 +146,22 @@ void EngineBufferStemSwap::install(EngineBuffer* pBuffer, EngineDeck* pDeck) {
         pDeck->m_stemBuffer.clear();
     }
     pBuffer->m_pStemSwap = std::make_unique<EngineBufferStemSwap>(pBuffer, pDeck);
-    mixxx::stems::upmix::setEnabled(pDeck->m_pConfig->getValue(
+    setOriginalsOnStemPath(pDeck->m_pConfig->getValue(
             ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("upmix_originals")), false));
+}
+
+// static
+ReadAheadManager* EngineBufferStemSwap::newReadAheadManager(CachingReader* pReader,
+        LoopingControl* pLoopingControl,
+        CueControl* pCueControl) {
+    return new SwapReadAheadManager(pReader, pLoopingControl, pCueControl);
+}
+
+// static
+void EngineBufferStemSwap::loadRequested(EngineBuffer* pBuffer) {
+    if (pBuffer->m_pStemSwap) {
+        pBuffer->m_pStemSwap->m_loadRequested.store(true);
+    }
 }
 
 // static
@@ -104,23 +173,11 @@ void EngineBufferStemSwap::bindWorkers(
 }
 
 // static
-void EngineBufferStemSwap::trackLoading(EngineBuffer* pBuffer) {
-    if (pBuffer->m_pStemSwap) {
-        mixxx::stems::upmix::armThisThread();
-    }
-    trackChanging(pBuffer);
-}
-
-// static
 void EngineBufferStemSwap::trackLoaded(EngineBuffer* pBuffer) {
     if (pBuffer->m_pStemSwap) {
-        const bool upmixed = pBuffer->m_channelCount == mixxx::audio::ChannelCount::stem() &&
-                mixxx::stems::upmix::wasLastOpenUpmixed();
-        const bool stereoOnStemPath = mixxx::stems::upmix::isEnabled() &&
-                mixxx::stems::upmix::mode() == mixxx::stems::upmix::Mode::KeepStereo &&
-                pBuffer->m_channelCount == mixxx::audio::ChannelCount::stereo();
-        pBuffer->m_pStemSwap->m_upmixed.store(upmixed);
-        pBuffer->m_pStemSwap->m_originalOnStemPath.store(upmixed || stereoOnStemPath);
+        pBuffer->m_pStemSwap->m_loadRequested.store(false);
+        pBuffer->m_pStemSwap->m_originalOnStemPath.store(originalsOnStemPath() &&
+                pBuffer->m_channelCount == mixxx::audio::ChannelCount::stereo());
     }
 }
 
@@ -136,16 +193,11 @@ void EngineBufferStemSwap::originalRendered(
     if (!pSwap || !pSwap->m_originalInCallback) {
         return;
     }
-    if (pSwap->m_upmixedInCallback) {
-        // The GUI thread has loaded another track since the latch.
-        pSwap->m_originalInCallback = false;
-        pSwap->m_upmixedInCallback = false;
-        return;
-    }
     // ChannelMixer fetches the sub-channels after this callback's
     // EngineDeck::process(). m_stemBuffer was sized in install().
     SampleUtil::copy(pDeck->m_stemBuffer.data(), pOut, bufferSize);
     pSwap->useSingleSubChannel();
+    pSwap->m_originalRendered = true;
 }
 
 void EngineBufferStemSwap::useSingleSubChannel() {
@@ -158,35 +210,11 @@ void EngineBufferStemSwap::useSingleSubChannel() {
 }
 
 // static
-bool EngineBufferStemSwap::processUpmixed(
-        EngineDeck* pDeck, CSAMPLE* pOut, std::size_t bufferSize) {
-    EngineBufferStemSwap* pSwap = pDeck->m_pBuffer->m_pStemSwap.get();
-    if (!pSwap || !pSwap->m_originalInCallback) {
-        return false;
-    }
-    if (!pSwap->m_upmixedInCallback) {
-        // The GUI thread has loaded real stems since the latch.
-        pSwap->m_originalInCallback = false;
-        return false;
-    }
-    // The same steps as EngineDeck::processStem(), without the stem controls.
-    const std::size_t renderSize = bufferSize * kStemSlots;
-    CSAMPLE* const pBuffer = pDeck->m_stemBuffer.data();
-    pDeck->m_pBuffer->process(pBuffer, renderSize);
-    pDeck->m_pPregain->setSpeedAndScratching(
-            pDeck->m_pBuffer->getSpeed(), pDeck->m_pBuffer->getScratching());
-    pDeck->m_pPregain->process(pBuffer, renderSize);
-    pSwap->useSingleSubChannel();
-    copySubChannel(*pDeck, pOut, 0, bufferSize);
-    return true;
-}
-
-// static
 bool EngineBufferStemSwap::isDrySubChannel(const EngineBuffer* pBuffer, int index) {
     const EngineBufferStemSwap* pSwap = pBuffer->m_pStemSwap.get();
     return pSwap &&
             (pSwap->m_originalInCallback ||
-                    (pSwap->m_effectRampActive && index == kStemSlots));
+                    (pSwap->m_fadeInMix && index == kStemSlots));
 }
 
 // static
@@ -195,34 +223,28 @@ bool EngineBufferStemSwap::copySubChannel(const EngineDeck& deck,
         int index,
         std::size_t numSamples) {
     const EngineBufferStemSwap* pSwap = deck.m_pBuffer->m_pStemSwap.get();
-    if (!pSwap || !(pSwap->m_originalInCallback || pSwap->m_effectRampActive)) {
+    if (!pSwap || !(pSwap->m_originalInCallback || pSwap->m_fadeInMix)) {
         return false;
     }
-    const auto stem = mixxx::audio::ChannelCount::stem();
-    const auto stereo = mixxx::audio::ChannelCount::stereo();
-    const CSAMPLE* const pSource = deck.m_stemBuffer.data();
-    const SINT numFrames = static_cast<SINT>(numSamples / mixxx::kEngineChannelOutputCount);
     if (pSwap->m_originalInCallback) {
-        if (pSwap->m_upmixedInCallback) {
-            SampleUtil::copyOneStereoFromMulti(pDest,
-                    pSource,
-                    numFrames,
-                    stem,
-                    mixxx::stems::upmix::kAudioSlot * stereo);
-        } else {
-            SampleUtil::copy(pDest, pSource, numSamples);
-        }
+        SampleUtil::copy(pDest, deck.m_stemBuffer.data(), numSamples);
         return true;
     }
-    if (index < kStemSlots) {
-        SampleUtil::copyOneStereoFromMulti(pDest, pSource, numFrames, stem, index * stereo);
-        SampleUtil::applyRampingGain(pDest, pSwap->m_wetOld, pSwap->m_wetNew, numSamples);
-    } else {
-        SampleUtil::mixMultichannelToStereo(pDest, pSource, numFrames, stem);
-        SampleUtil::applyRampingGain(pDest,
-                CSAMPLE_GAIN_ONE - pSwap->m_wetOld,
-                CSAMPLE_GAIN_ONE - pSwap->m_wetNew,
-                numSamples);
+    if (index == kStemSlots) {
+        SampleUtil::copy(pDest, pSwap->m_fadeBuffer.data(), numSamples);
+        return true;
+    }
+    // ChannelMixer runs the stem effects on this buffer, so the stems fade in
+    // at the input of the effects. The unfiltered stems are never in the mix.
+    const SINT numFrames = static_cast<SINT>(numSamples / mixxx::kEngineChannelOutputCount);
+    SampleUtil::copyOneStereoFromMulti(pDest,
+            deck.m_stemBuffer.data(),
+            numFrames,
+            mixxx::audio::ChannelCount::stem(),
+            index * mixxx::audio::ChannelCount::stereo());
+    for (SINT i = 0; i < numFrames; ++i) {
+        pDest[2 * i] *= pSwap->m_fadeGain[i];
+        pDest[2 * i + 1] *= pSwap->m_fadeGain[i];
     }
     return true;
 }
@@ -243,6 +265,7 @@ void EngineBufferStemSwap::trackChanging(EngineBuffer* pBuffer) {
         switch (state) {
         case State::Preparing:
         case State::Prewarming:
+        case State::Ready:
             if (pSwap->abortPending()) {
                 return;
             }
@@ -255,7 +278,9 @@ void EngineBufferStemSwap::trackChanging(EngineBuffer* pBuffer) {
             if (pSwap->m_state.testAndSetOrdered(static_cast<int>(State::Swapped),
                         static_cast<int>(State::RevertRequested))) {
                 pSwap->m_stats.reverts.fetch_add(1);
-                pSwap->unloadReaderB();
+                // The GUI thread unloads reader B.
+                QMetaObject::invokeMethod(
+                        pSwap, &EngineBufferStemSwap::poll, Qt::QueuedConnection);
                 return;
             }
             continue;
@@ -271,13 +296,27 @@ void EngineBufferStemSwap::trackChanging(EngineBuffer* pBuffer) {
 // static
 void EngineBufferStemSwap::hint(EngineBuffer* pBuffer, const HintVector& hintList) {
     EngineBufferStemSwap* pSwap = pBuffer->m_pStemSwap.get();
-    if (!pSwap || !pSwap->m_chainReady.load(std::memory_order_acquire)) {
+    if (!pSwap) {
         return;
     }
-    const State state = pSwap->state();
-    if (state == State::Prewarming || state == State::Swapped) {
+    // Called with m_pause held, at the end of the deck's callback.
+    if (pBuffer->m_playPos.isValid()) {
+        pSwap->m_enginePlayPos.store(pBuffer->m_playPos.value(), std::memory_order_relaxed);
+    }
+    switch (pSwap->state()) {
+    case State::Preparing:
+    case State::Prewarming:
+    case State::Ready:
+        pSwap->publishHints(hintList);
+        break;
+    case State::Swapped:
         // Hints are in frames, so the list of reader A applies to reader B.
+        // A paused deck does not read, so empty the status FIFO here.
+        pSwap->m_pReaderB->process();
         pSwap->m_pReaderB->hintAndMaybeWake(hintList);
+        break;
+    default:
+        break;
     }
 }
 
@@ -290,6 +329,11 @@ void EngineBufferStemSwap::keylockEngineChanged(EngineBuffer* pBuffer) {
     // A keylock engine change aborts a pending swap (plan 6.1); the standby
     // RubberBand then follows the new options, like the active one.
     pSwap->abortPending();
+    if (pSwap->state() == State::Swapped && !pSwap->m_finalized.load()) {
+        // The fading original may still use the standby set. poll() applies
+        // the options after the crossfade.
+        return;
+    }
     if (!pSwap->lockStandbyForGui()) {
         return;
     }
@@ -300,6 +344,7 @@ void EngineBufferStemSwap::keylockEngineChanged(EngineBuffer* pBuffer) {
 EngineBufferStemSwap::ScopedProcess::ScopedProcess(
         EngineBuffer* pBuffer, std::size_t bufferSize)
         : m_pSwap(pBuffer->m_pStemSwap.get()),
+          m_bufferSize(bufferSize),
           m_start(std::chrono::steady_clock::now()) {
     if (!m_pSwap) {
         return;
@@ -322,13 +367,16 @@ EngineBufferStemSwap::ScopedProcess::~ScopedProcess() {
     if (!m_pSwap) {
         return;
     }
-    if (m_pSwap->m_effectRampActive) {
-        if (m_pSwap->m_pDeck->m_activeStemCount == kStemSlots) {
-            // Add the dry sub-channel for ChannelMixer.
-            m_pSwap->m_pDeck->m_activeStemCount = kStemSlots + 1;
-        } else {
-            m_pSwap->m_effectRampActive = false;
-        }
+    if (s_probe) {
+        s_probe(true);
+    }
+    if (m_pSwap->m_originalInCallback && !m_pSwap->m_originalRendered) {
+        // Passthrough, or the GUI thread has loaded stems since the latch.
+        m_pSwap->m_originalInCallback = false;
+    }
+    m_pSwap->renderFade(m_bufferSize);
+    if (s_probe) {
+        s_probe(false);
     }
     const qint64 ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - m_start)
@@ -345,7 +393,9 @@ EngineBufferStemSwap::ScopedProcess::~ScopedProcess() {
 
 EngineBufferStemSwap::EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pDeck)
         : m_pBuffer(pBuffer),
-          m_pDeck(pDeck) {
+          m_pDeck(pDeck),
+          m_fadeBuffer(kMaxEngineSamples),
+          m_fadeGain(kMaxEngineFrames, CSAMPLE_GAIN_ONE) {
     m_pollTimer.setInterval(kPollIntervalMs);
     connect(&m_pollTimer, &QTimer::timeout, this, &EngineBufferStemSwap::poll);
 
@@ -374,25 +424,23 @@ EngineBufferStemSwap::~EngineBufferStemSwap() {
     delete m_standby.pLinear;
     delete m_standby.pST;
     delete m_standby.pRB;
+    delete m_pStandbyReadAhead;
 }
 
-void EngineBufferStemSwap::ensureChain(bool needStandby) {
-    if (needStandby && !m_standby.pLinear) {
-        // The engine reads the standby set only in Idle and RevertRequested.
-        m_pStandbyReadAhead = std::make_unique<StandbyReadAheadManager>(
-                m_pBuffer->m_pReadAheadManager);
-        ReadAheadManager* pRAM = m_pStandbyReadAhead.get();
-        m_standby.pLinear = new EngineBufferScaleLinear(pRAM);
-        m_standby.pST = new EngineBufferScaleST(pRAM);
-#ifdef __RUBBERBAND__
-        m_standby.pRB = new EngineBufferScaleRubberBand(pRAM);
-#endif
-        m_pOwnST = m_standby.pST;
-        m_pOwnRB = m_standby.pRB;
-    }
+void EngineBufferStemSwap::ensureChain() {
     if (m_chainReady.load()) {
         return;
     }
+    // The engine uses the standby set only in Idle and RevertRequested, and
+    // during a crossfade.
+    m_pStandbyReadAhead = new SwapReadAheadManager(
+            m_pBuffer->m_pReader, m_pBuffer->m_pLoopingControl, m_pBuffer->m_pCueControl);
+    m_pStandbyReadAhead->addRateControl(m_pBuffer->m_pRateControl);
+    m_standby.pLinear = new EngineBufferScaleLinear(m_pStandbyReadAhead);
+    m_standby.pST = new EngineBufferScaleST(m_pStandbyReadAhead);
+#ifdef __RUBBERBAND__
+    m_standby.pRB = new EngineBufferScaleRubberBand(m_pStandbyReadAhead);
+#endif
     m_pReaderB = new CachingReader(m_pBuffer->m_group,
             m_pBuffer->m_pConfig,
             mixxx::audio::ChannelCount::stem());
@@ -454,14 +502,14 @@ void EngineBufferStemSwap::configureStandby(mixxx::audio::SampleRate sampleRate)
     m_primedParameters.baseRate.store(m_engineParameters.baseRate.load());
     m_primedParameters.tempo.store(m_engineParameters.tempo.load());
     m_primedParameters.pitch.store(m_engineParameters.pitch.load());
-    primeStandby(m_standby.pST, m_standby.pST == m_pOwnST);
+    primeStandby(m_standby.pST);
     if (m_standby.pRB) {
-        primeStandby(m_standby.pRB, m_standby.pRB == m_pOwnRB);
+        primeStandby(m_standby.pRB);
     }
 }
 
-void EngineBufferStemSwap::primeStandby(EngineBufferScale* pScale, bool canRender) {
-    if (canRender) {
+void EngineBufferStemSwap::primeStandby(EngineBufferScale* pScale) {
+    {
         // Render some silence first: R3 sets up its transforms and SoundTouch
         // grows its buffers when they are used for the first time.
         constexpr SINT kWarmUpFrames = 4096;
@@ -521,27 +569,117 @@ void EngineBufferStemSwap::resetStemControlsIfConfigured() {
     }
 }
 
-void EngineBufferStemSwap::unloadReaderB() {
-    if (m_pReaderB) {
-        m_pReaderB->newTrack(TrackPointer());
+// Reader B has one load in flight at most. Every load ends in one of the two
+// slots, so a result always belongs to the last load.
+void EngineBufferStemSwap::startLoad() {
+    if (m_loadInFlight.load(std::memory_order_acquire)) {
+        // An aborted load is still running. poll() tries again.
+        return;
     }
+    // Take the status messages of the last track before the state of the
+    // reader changes.
+    m_pReaderB->process();
+    m_loadInFlight.store(true);
+    m_loadStarted = true;
+    m_readerBOccupied = true;
+    m_retireSinceNs = 0;
+    m_pReaderB->newTrack(m_pSwapTrack);
+}
+
+bool EngineBufferStemSwap::retireReaderB() {
+    if (!m_readerBOccupied) {
+        return true;
+    }
+    if (m_loadInFlight.load(std::memory_order_acquire)) {
+        return false;
+    }
+    m_pReaderB->process();
+    const qint64 now = nowNs();
+    if (m_retireSinceNs == 0) {
+        m_retireSinceNs = now;
+        return false;
+    }
+    if (now - m_retireSinceNs < kRetireDelayNs) {
+        return false;
+    }
+    m_pReaderB->newTrack(TrackPointer());
+    m_readerBOccupied = false;
+    return true;
+}
+
+// Requests the chunks around the play position and checks that they have
+// arrived. The GUI thread takes the status messages of reader B here. The first
+// one after a load frees all chunks of the last track, and a read that misses
+// creates a string. Neither may happen on the engine thread.
+void EngineBufferStemSwap::prewarm() {
+    const double playPos = m_enginePlayPos.load(std::memory_order_relaxed);
+    const SINT lastTrackChunk = std::max<SINT>(0,
+            (static_cast<SINT>(m_expectedFrames.load()) - 1) / CachingReaderChunk::kFrames);
+    const SINT firstChunk = static_cast<SINT>(
+            std::max(0.0, playPos) / CachingReaderChunk::kFrames);
+    const SINT endChunk = std::min(firstChunk + kPrewarmChunks, lastTrackChunk + 1);
+    m_pReaderB->process();
+
+    HintVector hints;
+    if (firstChunk < endChunk) {
+        Hint hint;
+        hint.frame = firstChunk * CachingReaderChunk::kFrames;
+        hint.frameCount = (endChunk - firstChunk) * CachingReaderChunk::kFrames;
+        hint.type = Hint::Type::CurrentPosition;
+        hints.append(hint);
+    }
+    // Loops and cues, as the engine requests them from reader A.
+    const int numHints = m_publishedHintCount.load(std::memory_order_acquire);
+    for (int i = 0; i < numHints; ++i) {
+        Hint hint;
+        hint.frame = m_publishedHints[i].frame.load(std::memory_order_relaxed);
+        hint.frameCount = m_publishedHints[i].frameCount.load(std::memory_order_relaxed);
+        hint.type = Hint::Type::HotCue;
+        hints.append(hint);
+    }
+    m_pReaderB->hintAndMaybeWake(hints);
+
+    const auto stem = mixxx::audio::ChannelCount::stem();
+    CSAMPLE frame[mixxx::kMaxEngineChannelInputCount];
+    SINT chunk = firstChunk;
+    for (; chunk < endChunk; ++chunk) {
+        m_stats.trialReads.fetch_add(1, std::memory_order_relaxed);
+        if (m_pReaderB->read(chunk * CachingReaderChunk::kFrames * stem,
+                    stem,
+                    false,
+                    frame,
+                    stem) != CachingReader::ReadResult::AVAILABLE) {
+            m_stats.trialMisses.fetch_add(1, std::memory_order_relaxed);
+            break;
+        }
+    }
+    const bool toTrackEnd = chunk > lastTrackChunk;
+    if (!toTrackEnd && chunk - firstChunk < kMinPrewarmedChunks) {
+        return;
+    }
+    // Before and after the track there is silence, which needs no chunk.
+    constexpr double kInfinity = std::numeric_limits<double>::infinity();
+    m_windowStart.store(firstChunk == 0
+                    ? -kInfinity
+                    : static_cast<double>(firstChunk * CachingReaderChunk::kFrames),
+            std::memory_order_relaxed);
+    m_windowEnd.store(toTrackEnd ? kInfinity
+                                 : static_cast<double>(chunk * CachingReaderChunk::kFrames),
+            std::memory_order_relaxed);
+    m_state.testAndSetOrdered(
+            static_cast<int>(State::Prewarming), static_cast<int>(State::Ready));
 }
 
 // ---------------------------------------------------------------------------
 // GUI API
 // ---------------------------------------------------------------------------
 
-bool EngineBufferStemSwap::isSwappable() const {
-    return m_pBuffer->m_channelCount == mixxx::audio::ChannelCount::stereo() ||
-            m_upmixed.load();
-}
-
 bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
     EngineBuffer& eb = *m_pBuffer;
     if (!pStemTrack || eb.m_bScalerOverride || !m_pScheduler) {
         return false;
     }
-    if (!eb.isTrackLoaded() || !isSwappable()) {
+    if (!eb.isTrackLoaded() || eb.m_channelCount != mixxx::audio::ChannelCount::stereo()) {
         return false;
     }
     // Leave Idle or Failed. The engine may hold EngineBusy for a moment
@@ -562,27 +700,24 @@ bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
         return false;
     }
     const auto sampleRate = mixxx::audio::SampleRate::fromDouble(m_pSampleRate->get());
-    const bool needStandby = !m_upmixed.load() ||
-            m_upmixScalers.load() == UpmixScalers::ExchangeStandby;
-    ensureChain(needStandby);
+    ensureChain();
     // The engine does not touch the standby set outside Idle and
     // RevertRequested, so it can be (re)configured here without the
     // handshake. Allocations are allowed on this thread.
-    if (needStandby) {
-        configureStandby(sampleRate);
-    }
+    configureStandby(sampleRate);
     resetStemControlsIfConfigured();
 
     m_expectedSampleRate.store(eb.m_pTrackSampleRate->get());
     m_expectedFrames.store(eb.getTrackEndPosition().value());
     m_pSwapTrack = pStemTrack;
-    m_finalized = false;
+    m_finalized.store(false);
     m_overloadAtPrepare = m_pOverloadCount->get();
     m_stats.prepareTimeNs.store(nowNs());
     m_stats.prewarmTimeNs.store(0);
     m_stats.swapTimeNs.store(0);
 
-    m_pReaderB->newTrack(pStemTrack);
+    m_loadStarted = false;
+    startLoad();
     m_pollTimer.start();
     kLogger.info() << eb.m_group << "stem swap prepared for" << pStemTrack->getLocation();
     return true;
@@ -591,12 +726,14 @@ bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
 bool EngineBufferStemSwap::abortPending() {
     for (;;) {
         const State state = this->state();
-        if (state != State::Preparing && state != State::Prewarming) {
+        if (state != State::Preparing && state != State::Prewarming && state != State::Ready) {
             return true;
         }
         if (m_state.testAndSetOrdered(static_cast<int>(state), static_cast<int>(State::Idle))) {
             m_stats.aborts.fetch_add(1);
-            unloadReaderB();
+            // The GUI thread unloads reader B.
+            QMetaObject::invokeMethod(
+                    this, &EngineBufferStemSwap::poll, Qt::QueuedConnection);
             return true;
         }
     }
@@ -606,10 +743,8 @@ void EngineBufferStemSwap::cancel() {
     const State before = state();
     abortPending();
     if (state() == State::Failed) {
-        if (m_state.testAndSetOrdered(
-                    static_cast<int>(State::Failed), static_cast<int>(State::Idle))) {
-            unloadReaderB();
-        }
+        m_state.testAndSetOrdered(
+                static_cast<int>(State::Failed), static_cast<int>(State::Idle));
     }
     if (before != State::Swapped && before != State::RevertRequested && m_pSwapTrack &&
             !mixxx::StemInfoImporter::hasStemFileExtension(m_pSwapTrack->getLocation())) {
@@ -618,14 +753,13 @@ void EngineBufferStemSwap::cancel() {
         m_pSwapTrack->setResolvedStemInfo({});
     }
     m_pSwapTrack.reset();
-    m_pollTimer.stop();
 }
 
 void EngineBufferStemSwap::poll() {
-    const State state = this->state();
-    switch (state) {
+    switch (state()) {
     case State::Preparing:
-    case State::Prewarming: {
+    case State::Prewarming:
+    case State::Ready: {
         const qint64 elapsedMs = (nowNs() - m_stats.prepareTimeNs.load()) / 1000000;
         if (elapsedMs > m_timeoutMs) {
             kLogger.warning() << m_pBuffer->m_group << "stem swap timed out after"
@@ -633,42 +767,101 @@ void EngineBufferStemSwap::poll() {
                               << m_stats.trialReads.load() << "misses"
                               << m_stats.trialMisses.load();
             cancel();
+            return;
         }
-        return;
+        break;
     }
     case State::Failed:
         kLogger.warning() << m_pBuffer->m_group << "stem swap failed";
         cancel();
         return;
+    case State::EngineBusy:
+        return;
     case State::Swapped:
-        if (!m_finalized) {
-            m_finalized = true;
-            // Close the original's file handle. Reader A stays the loader
-            // of the next track; its TRACK_UNLOADED status is drained by the
-            // unchanged m_pReader->process() call.
-            m_pBuffer->m_pReader->newTrack(TrackPointer());
-            if (m_pDeck->m_pStemCount) {
-                m_pDeck->m_pStemCount->forceSet(kStemSlots);
+        if (!m_fadeRunning.load(std::memory_order_acquire)) {
+            if (!m_finalized.load()) {
+                finalize();
             }
-            const qint64 latencyMs =
-                    (m_stats.swapTimeNs.load() - m_stats.prepareTimeNs.load()) / 1000000;
-            // Spike measurement line for the manual test (G4, G5).
-            kLogger.info() << m_pBuffer->m_group << "STEMSWAP committed:"
-                           << "latency_ms" << latencyMs
-                           << "commit_us" << m_stats.commitNs.load() / 1000
-                           << "swap_callback_us" << m_stats.swapCallbackNs.load() / 1000
-                           << "max_hook_us" << m_stats.maxHookNs.load() / 1000
-                           << "trial_reads" << m_stats.trialReads.load()
-                           << "trial_misses" << m_stats.trialMisses.load()
-                           << "overload_count_at_prepare" << m_overloadAtPrepare
-                           << "overload_count_now" << m_pOverloadCount->get();
+            m_pollTimer.stop();
         }
-        m_pollTimer.stop();
         return;
     default:
-        m_pollTimer.stop();
+        // Idle or RevertRequested
+        if (retireReaderB()) {
+            m_pollTimer.stop();
+        } else if (!m_pollTimer.isActive()) {
+            m_pollTimer.start();
+        }
         return;
     }
+
+    if (state() == State::Preparing) {
+        if (!m_loadStarted) {
+            startLoad();
+            return;
+        }
+        if (m_loadInFlight.load(std::memory_order_acquire)) {
+            return;
+        }
+        const bool loaded = m_loadResult.load() == LoadResult::Loaded;
+        if (!m_state.testAndSetOrdered(static_cast<int>(State::Preparing),
+                    static_cast<int>(loaded ? State::Prewarming : State::Failed))) {
+            return;
+        }
+        if (!loaded) {
+            m_stats.failures.fetch_add(1);
+            return;
+        }
+        m_stats.prewarmTimeNs.store(nowNs());
+    }
+    if (state() == State::Ready) {
+        // The engine has not committed yet, for example while scratching.
+        // Take reader B back while prewarm() still finds enough cached chunks, so
+        // that it can return the reader at once.
+        const double playPos = m_enginePlayPos.load(std::memory_order_relaxed);
+        if (playPos >= m_windowStart.load() &&
+                playPos + kMinPrewarmedChunks * CachingReaderChunk::kFrames <= m_windowEnd.load()) {
+            return;
+        }
+        m_state.testAndSetOrdered(
+                static_cast<int>(State::Ready), static_cast<int>(State::Prewarming));
+    }
+    if (state() == State::Prewarming) {
+        prewarm();
+    }
+}
+
+void EngineBufferStemSwap::finalize() {
+    m_finalized.store(true);
+    // Close the original's file handle. Reader A stays the loader of the next
+    // track; its TRACK_UNLOADED status is drained by the unchanged
+    // m_pReader->process() call. If the next track is already on its way,
+    // unloading now would cancel it.
+    if (!m_loadRequested.load()) {
+        m_pBuffer->m_pReader->newTrack(TrackPointer());
+    }
+    if (m_pDeck->m_pStemCount) {
+        m_pDeck->m_pStemCount->forceSet(kStemSlots);
+    }
+    // See keylockEngineChanged().
+    if (lockStandbyForGui()) {
+        applyKeylockOptions(m_standby.pRB);
+        unlockStandbyForGui();
+    }
+    const qint64 latencyMs =
+            (m_stats.swapTimeNs.load() - m_stats.prepareTimeNs.load()) / 1000000;
+    // Spike measurement line for the manual test (G4, G5).
+    kLogger.info() << m_pBuffer->m_group << "STEMSWAP committed:"
+                   << "latency_ms" << latencyMs
+                   << "commit_us" << m_stats.commitNs.load() / 1000
+                   << "swap_callback_us" << m_stats.swapCallbackNs.load() / 1000
+                   << "max_hook_us" << m_stats.maxHookNs.load() / 1000
+                   << "fade_callbacks" << m_stats.fadeCallbacks.load()
+                   << "fades_cut_short" << m_stats.fadesCutShort.load()
+                   << "trial_reads" << m_stats.trialReads.load()
+                   << "trial_misses" << m_stats.trialMisses.load()
+                   << "overload_count_at_prepare" << m_overloadAtPrepare
+                   << "overload_count_now" << m_pOverloadCount->get();
 }
 
 void EngineBufferStemSwap::slotDebugTrigger(double value) {
@@ -687,6 +880,13 @@ void EngineBufferStemSwap::slotDebugTrigger(double value) {
 // Reader B worker thread
 // ---------------------------------------------------------------------------
 
+void EngineBufferStemSwap::loadFinished(LoadResult result) {
+    m_loadResult.store(result);
+    m_loadInFlight.store(false, std::memory_order_release);
+    // Continue on the GUI thread without waiting for the timer.
+    QMetaObject::invokeMethod(this, &EngineBufferStemSwap::poll, Qt::QueuedConnection);
+}
+
 void EngineBufferStemSwap::slotReaderBLoaded(TrackPointer pTrack,
         mixxx::audio::SampleRate trackSampleRate,
         mixxx::audio::ChannelCount trackChannelCount,
@@ -696,10 +896,7 @@ void EngineBufferStemSwap::slotReaderBLoaded(TrackPointer pTrack,
             trackSampleRate.toDouble() == m_expectedSampleRate.load() &&
             trackNumFrame.value() == m_expectedFrames.load();
     if (matches) {
-        if (m_state.testAndSetOrdered(static_cast<int>(State::Preparing),
-                    static_cast<int>(State::Prewarming))) {
-            m_stats.prewarmTimeNs.store(nowNs());
-        }
+        loadFinished(LoadResult::Loaded);
         return;
     }
     kLogger.warning() << "Reader B source does not match: channels"
@@ -707,45 +904,137 @@ void EngineBufferStemSwap::slotReaderBLoaded(TrackPointer pTrack,
                       << trackNumFrame.value() << "expected rate"
                       << m_expectedSampleRate.load() << "frames"
                       << m_expectedFrames.load();
-    if (m_state.testAndSetOrdered(
-                static_cast<int>(State::Preparing), static_cast<int>(State::Failed))) {
-        m_stats.failures.fetch_add(1);
-    }
+    loadFinished(LoadResult::Mismatch);
 }
 
 void EngineBufferStemSwap::slotReaderBLoadFailed(TrackPointer pTrack, const QString& reason) {
     Q_UNUSED(pTrack);
     kLogger.warning() << "Reader B failed to load:" << reason;
-    if (m_state.testAndSetOrdered(
-                static_cast<int>(State::Preparing), static_cast<int>(State::Failed))) {
-        m_stats.failures.fetch_add(1);
-    }
+    loadFinished(LoadResult::Failed);
 }
 
 // ---------------------------------------------------------------------------
 // Engine thread
 // ---------------------------------------------------------------------------
 
-void EngineBufferStemSwap::advanceEffectRamp(std::size_t bufferSize) {
-    if (!m_effectRampActive) {
+void EngineBufferStemSwap::publishHints(const HintVector& hintList) {
+    const int count = std::min(static_cast<int>(hintList.size()), kMaxPublishedHints);
+    for (int i = 0; i < count; ++i) {
+        m_publishedHints[i].frame.store(hintList[i].frame, std::memory_order_relaxed);
+        m_publishedHints[i].frameCount.store(hintList[i].frameCount, std::memory_order_relaxed);
+    }
+    m_publishedHintCount.store(count, std::memory_order_release);
+}
+
+int EngineBufferStemSwap::activeScalerKind() const {
+    const EngineBufferScale* const pScale = m_pBuffer->m_pScale;
+    return pScale == m_pBuffer->m_pScaleLinear ? 0 : (pScale == m_pBuffer->m_pScaleST ? 1 : 2);
+}
+
+void EngineBufferStemSwap::beginFade(
+        EngineBufferScale* pScale, SwapReadAheadManager* pReadAhead, int fadeMs) {
+    const EngineBuffer& eb = *m_pBuffer;
+    m_fade.pScale = pScale;
+    m_fade.pReadAhead = pReadAhead;
+    // The new set is already active and its scaler is of the same kind.
+    m_fade.scalerKind = activeScalerKind();
+    m_fade.baseRate = eb.m_baserate_old;
+    m_fade.tempo = eb.m_speed_old;
+    m_fade.pitch = eb.m_pitch_old;
+    m_fade.playPos = eb.m_playPos.value();
+    m_fade.maxOffset = 0.0;
+    m_fade.frames = std::max<SINT>(
+            1, static_cast<SINT>(eb.m_sampleRate.toDouble() * fadeMs / 1000));
+    m_fade.position = 0;
+    pReadAhead->beginStraight(eb.m_pReader, &m_stats.fadeReadMisses);
+    m_fadeRunning.store(true, std::memory_order_release);
+}
+
+void EngineBufferStemSwap::endFade() {
+    m_fade.pReadAhead->endStraight();
+    m_fadeRunning.store(false, std::memory_order_release);
+}
+
+void EngineBufferStemSwap::renderFade(std::size_t bufferSize) {
+    if (!m_fadeRunning.load(std::memory_order_relaxed)) {
         return;
     }
-    if (m_effectRampStarting) {
-        // The swap buffer itself stays dry: it still fades out the original.
-        m_effectRampStarting = false;
-        m_wetOld = CSAMPLE_GAIN_ZERO;
-        m_wetNew = CSAMPLE_GAIN_ZERO;
+    EngineBuffer& eb = *m_pBuffer;
+    if (!eb.m_pause.tryLock()) {
+        // A track is being loaded or ejected. The deck goes silent as well.
+        endFade();
         return;
     }
-    if (m_effectRampPosition >= m_effectRampFrames || state() != State::Swapped) {
-        m_effectRampActive = false;
+    const auto unlock = qScopeGuard([&eb] { eb.m_pause.unlock(); });
+    if (state() != State::Swapped || m_pDeck->m_activeStemCount != kStemSlots ||
+            m_fade.pScale->getOutputSignal().getSampleRate() != eb.m_sampleRate) {
+        endFade();
         return;
     }
-    m_effectRampPosition += static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
-    m_wetOld = m_wetNew;
-    m_wetNew = std::min(CSAMPLE_GAIN_ONE,
-            static_cast<CSAMPLE_GAIN>(m_effectRampPosition) /
-                    static_cast<CSAMPLE_GAIN>(m_effectRampFrames));
+    // Where the original cannot follow the deck, it plays one more buffer with
+    // the old parameters and fades out in it, like the old position at a seek.
+    bool finish = eb.m_scratching_old || eb.m_speed_old <= 0.0 || eb.m_rate_old <= 0.0 ||
+            activeScalerKind() != m_fade.scalerKind;
+    if (!finish &&
+            (eb.m_baserate_old != m_fade.baseRate || eb.m_speed_old != m_fade.tempo ||
+                    eb.m_pitch_old != m_fade.pitch)) {
+        // The same change at the same callback as for the stems.
+        m_fade.baseRate = eb.m_baserate_old;
+        m_fade.tempo = eb.m_speed_old;
+        m_fade.pitch = eb.m_pitch_old;
+        double tempo = m_fade.tempo;
+        double pitch = m_fade.pitch;
+        m_fade.pScale->setScaleParameters(m_fade.baseRate, &tempo, &pitch);
+    }
+    CSAMPLE* const pBuffer = m_fadeBuffer.data();
+    // At rate 1 the linear scaler returns samples instead of frames. The read
+    // log of the deck limits the position to what has been read, so do the same.
+    m_fade.playPos += m_fade.pScale->scaleBuffer(pBuffer, static_cast<SINT>(bufferSize));
+    m_fade.playPos = std::min(m_fade.playPos,
+            m_fade.pReadAhead->straightPosition() / mixxx::audio::ChannelCount::stereo());
+    m_stats.fadeCallbacks.fetch_add(1, std::memory_order_relaxed);
+    if (!finish) {
+        const double offset = std::fabs(eb.m_playPos.value() - m_fade.playPos);
+        finish = !(offset <= kMaxFadeOffsetFrames);
+        if (!finish) {
+            m_fade.maxOffset = std::max(m_fade.maxOffset, offset);
+        }
+    }
+
+    // EnginePregain has just ramped the stems of this callback like this.
+    SampleUtil::applyRampingGain(pBuffer,
+            m_pregainBefore,
+            m_pDeck->m_pPregain->m_fPrevGain,
+            static_cast<SINT>(bufferSize));
+
+    const SINT numFrames = static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
+    const auto raisedCosine = [](SINT position, SINT length) {
+        return position >= length
+                ? 1.0
+                : 0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(position) / length);
+    };
+    const double startGain = raisedCosine(m_fade.position, m_fade.frames);
+    for (SINT i = 0; i < numFrames; ++i) {
+        const double gain = finish
+                ? startGain + (1.0 - startGain) * raisedCosine(i + 1, numFrames)
+                : raisedCosine(m_fade.position + i, m_fade.frames);
+        const auto originalGain = static_cast<CSAMPLE_GAIN>(1.0 - gain);
+        m_fadeGain[i] = static_cast<CSAMPLE_GAIN>(gain);
+        pBuffer[2 * i] *= originalGain;
+        pBuffer[2 * i + 1] *= originalGain;
+    }
+    m_fade.position += numFrames;
+
+    // Add the original as the fifth sub-channel for ChannelMixer.
+    m_pDeck->m_activeStemCount = kStemSlots + 1;
+    m_fadeInMix = true;
+    if (finish) {
+        m_stats.fadesCutShort.fetch_add(1, std::memory_order_relaxed);
+        endFade();
+    } else if (m_fade.position >= m_fade.frames) {
+        m_stats.fadeMaxOffsetFrames.store(m_fade.maxOffset, std::memory_order_relaxed);
+        endFade();
+    }
 }
 
 void EngineBufferStemSwap::latchOriginal() {
@@ -757,28 +1046,27 @@ void EngineBufferStemSwap::latchOriginal() {
         }
     }
     m_originalInCallback = original;
-    m_upmixedInCallback = m_upmixed.load(std::memory_order_acquire);
+    m_originalRendered = false;
 }
 
 void EngineBufferStemSwap::processEngine(std::size_t bufferSize) {
     // A commit below changes the source for this callback already.
-    const auto latch = qScopeGuard([this, bufferSize] {
-        latchOriginal();
-        advanceEffectRamp(bufferSize);
-    });
+    const auto latch = qScopeGuard([this] { latchOriginal(); });
+    m_fadeInMix = false;
+    m_pregainBefore = m_pDeck->m_pPregain->m_fPrevGain;
     m_engineParameters.baseRate.store(m_pBuffer->m_baserate_old, std::memory_order_relaxed);
     m_engineParameters.tempo.store(m_pBuffer->m_speed_old, std::memory_order_relaxed);
     m_engineParameters.pitch.store(m_pBuffer->m_pitch_old, std::memory_order_relaxed);
     if (!m_chainReady.load(std::memory_order_acquire)) {
         return;
     }
-    // Drain reader B's status FIFO in every callback. The active reader of
-    // the read-ahead manager is also drained by read(); reader A by the
-    // unchanged call in EngineBuffer::process().
-    m_pReaderB->process();
     const State state = this->state();
+    if (state != State::Swapped && m_fadeRunning.load(std::memory_order_relaxed)) {
+        // The next track is being loaded. The standby set is needed again.
+        endFade();
+    }
     switch (state) {
-    case State::Prewarming:
+    case State::Ready:
         tryCommit(bufferSize);
         break;
     case State::Idle:
@@ -796,7 +1084,7 @@ void EngineBufferStemSwap::tryCommit(std::size_t bufferSize) {
         return;
     }
     const auto unlock = qScopeGuard([&eb] { eb.m_pause.unlock(); });
-    if (!eb.isTrackLoaded() || !isSwappable()) {
+    if (!eb.isTrackLoaded() || eb.m_channelCount != mixxx::audio::ChannelCount::stereo()) {
         return;
     }
     if (eb.m_scratching_old || eb.m_reverse_old || std::fabs(eb.m_speed_old) > kMaxCommitSpeed ||
@@ -809,29 +1097,15 @@ void EngineBufferStemSwap::tryCommit(std::size_t bufferSize) {
     if (!playPos.isValid()) {
         return;
     }
-    // Trial read of one chunk from the play position into the crossfade
-    // buffer, which is unused at the start of a callback (plan 6.1, P2-D9).
-    const auto stem = mixxx::audio::ChannelCount::stem();
-    const SINT startFrame = static_cast<SINT>(playPos.toLowerFrameBoundary().value());
-    constexpr SINT kTrialFrames = CachingReaderChunk::kFrames;
-    static_assert(kTrialFrames * mixxx::kMaxEngineChannelInputCount <=
-            kMaxEngineFrames * mixxx::kMaxEngineChannelInputCount);
-    m_stats.trialReads.fetch_add(1, std::memory_order_relaxed);
-    const auto result = m_pReaderB->read(startFrame * stem,
-            kTrialFrames * stem,
-            false,
-            eb.m_pCrossfadeBuffer,
-            stem);
-    const double trackEnd = m_expectedFrames.load(std::memory_order_relaxed);
-    const bool ready = result == CachingReader::ReadResult::AVAILABLE ||
-            (result == CachingReader::ReadResult::PARTIALLY_AVAILABLE &&
-                    (startFrame < 0 || startFrame + kTrialFrames > trackEnd));
-    if (!ready) {
-        m_stats.trialMisses.fetch_add(1, std::memory_order_relaxed);
+    // poll() has verified that this part is cached, so the engine does not read
+    // from reader B before the commit (P2-D32).
+    if (playPos.value() < m_windowStart.load(std::memory_order_relaxed) ||
+            playPos.value() + kCommitFrames > m_windowEnd.load(std::memory_order_relaxed)) {
+        m_stats.outsideWindow.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    if (!m_state.testAndSetOrdered(static_cast<int>(State::Prewarming),
-                static_cast<int>(State::EngineBusy))) {
+    if (!m_state.testAndSetOrdered(
+                static_cast<int>(State::Ready), static_cast<int>(State::EngineBusy))) {
         return;
     }
     const auto start = std::chrono::steady_clock::now();
@@ -848,53 +1122,40 @@ void EngineBufferStemSwap::tryCommit(std::size_t bufferSize) {
 void EngineBufferStemSwap::commit(std::size_t bufferSize) {
     EngineBuffer& eb = *m_pBuffer;
     const auto stem = mixxx::audio::ChannelCount::stem();
-    const bool upmixed = m_upmixed.load(std::memory_order_relaxed);
-    if (eb.m_rate_old != 0.0) {
-        // Render the next buffer of chain A for the fade-out. This also
-        // restores the read-ahead position (F5).
-        eb.readToCrossfadeBuffer(upmixed ? bufferSize * kStemSlots : bufferSize);
-        // Spread the audio in place into the 8 channel layout, backwards so
-        // that no frame is overwritten before it is read. An upmixed
-        // original already has that layout, with the audio in slot 1.
-        const SINT sourceChannels = upmixed ? stem : mixxx::audio::ChannelCount::stereo();
+    const int fadeMs = eb.m_pScale == eb.m_pScaleLinear
+            ? m_fadeMs.load(std::memory_order_relaxed)
+            : m_keylockFadeMs.load(std::memory_order_relaxed);
+    const bool playing = eb.m_rate_old != 0.0;
+    const bool fade = playing && fadeMs > 0;
+    if (playing && !fade) {
+        // Render the next buffer of the original for the fade-out.
+        eb.readToCrossfadeBuffer(bufferSize);
+        // Spread it in place to the four stem slots at a quarter level,
+        // backwards so that no frame is overwritten before it is read. With
+        // the stem gains starting at unity (syncDeckGains()) the mix of the
+        // fade-out part is the original, whatever the stem gains are.
         CSAMPLE* pBuf = eb.m_pCrossfadeBuffer;
         const SINT frames = static_cast<SINT>(bufferSize / mixxx::kEngineChannelOutputCount);
-        const bool quarter = m_gainSync.load(std::memory_order_relaxed) ==
-                GainSync::UnityQuarterSpread;
         for (SINT i = frames - 1; i >= 0; --i) {
-            const CSAMPLE left = pBuf[sourceChannels * i];
-            const CSAMPLE right = pBuf[sourceChannels * i + 1];
+            const CSAMPLE left = pBuf[2 * i] * 0.25f;
+            const CSAMPLE right = pBuf[2 * i + 1] * 0.25f;
             CSAMPLE* pOut = pBuf + i * stem;
             for (int slot = 0; slot < kStemSlots; ++slot) {
-                const CSAMPLE gain = quarter ? 0.25f : (slot == 0 ? 1.0f : 0.0f);
-                pOut[2 * slot] = left * gain;
-                pOut[2 * slot + 1] = right * gain;
+                pOut[2 * slot] = left;
+                pOut[2 * slot + 1] = right;
             }
         }
     }
-    m_upmixed.store(false, std::memory_order_release);
     m_originalOnStemPath.store(false, std::memory_order_release);
-    const int rampMs = m_effectRampMs.load(std::memory_order_relaxed);
-    if (rampMs > 0) {
-        m_effectRampFrames = static_cast<SINT>(eb.m_sampleRate.toDouble() * rampMs / 1000);
-        m_effectRampPosition = 0;
-        m_effectRampStarting = true;
-        m_effectRampActive = true;
-    }
-    if (upmixed && m_upmixScalers.load(std::memory_order_relaxed) == UpmixScalers::ReuseActive) {
-        // Same channel count: the swap is a seek to the current position,
-        // like EngineBuffer::setNewPlaypos(), that reads from reader B.
-        eb.m_pReadAheadManager->setReader(m_pReaderB);
-        eb.m_pReadAheadManager->notifySeek(eb.m_playPos.toSamplePos(stem));
-        eb.m_pScale->clear();
-        syncDeckGains();
-        return;
-    }
+    EngineBufferScale* const pOriginalScale = eb.m_pScale;
     exchangeScalers();
     eb.m_pReadAheadManager->setReader(m_pReaderB);
     eb.m_channelCount = stem;
     // Executed as a seek to the current position on the new chain.
     eb.m_pReadAheadManager->notifySeek(eb.m_playPos.toSamplePos(stem));
+    if (fade) {
+        beginFade(pOriginalScale, m_pStandbyReadAhead, fadeMs);
+    }
     // The new scaler was reset at prepare (configureStandby) and has not
     // processed since. Clear it again only if the parameters that its padding
     // depends on have changed in the meantime.
@@ -910,7 +1171,7 @@ void EngineBufferStemSwap::commit(std::size_t bufferSize) {
     }
     // Apply setScaleParameters() to the new scaler in this callback.
     eb.m_bScalerChanged = true;
-    syncDeckGains();
+    syncDeckGains(playing && !fade);
 }
 
 void EngineBufferStemSwap::exchangeScalers() {
@@ -947,6 +1208,11 @@ void EngineBufferStemSwap::exchangeScalers() {
     eb.m_pScale = pScale;
     eb.m_pScaleVinyl = pVinyl;
     eb.m_pScaleKeylock = pKeylock;
+
+    // Each set reads from its own read-ahead manager.
+    auto* const pReadAhead = static_cast<SwapReadAheadManager*>(eb.m_pReadAheadManager);
+    eb.m_pReadAheadManager = m_pStandbyReadAhead;
+    m_pStandbyReadAhead = pReadAhead;
 }
 
 void EngineBufferStemSwap::maybeReselectScalers(State state) {
@@ -979,16 +1245,17 @@ void EngineBufferStemSwap::maybeReselectScalers(State state) {
     // The standby set already has the signal of the new track: select it,
     // so that the setSignal() calls in process() do not rebuild anything.
     exchangeScalers();
+    if (eb.m_playPos.isValid()) {
+        eb.m_pReadAheadManager->notifySeek(eb.m_playPos.toSamplePos(channelCount));
+    }
     eb.m_pScale->clear();
     eb.m_bScalerChanged = true;
     m_stats.scalerReselects.fetch_add(1, std::memory_order_relaxed);
     m_state.storeRelease(static_cast<int>(State::Idle));
 }
 
-void EngineBufferStemSwap::syncDeckGains() {
+void EngineBufferStemSwap::syncDeckGains(bool unity) {
     EngineDeck& deck = *m_pDeck;
-    const bool unity = m_gainSync.load(std::memory_order_relaxed) ==
-            GainSync::UnityQuarterSpread;
     const std::size_t count = std::min<std::size_t>(
             {deck.m_stemsGainCache.size(), deck.m_stemGain.size(), deck.m_stemMute.size()});
     for (std::size_t i = 0; i < count; ++i) {
