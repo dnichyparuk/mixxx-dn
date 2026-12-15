@@ -310,6 +310,15 @@ bool StemGenerationWorker::queueMaintenanceTask(const QString& key, MaintenanceT
     return true;
 }
 
+void StemGenerationWorker::setMaintenanceHeld(bool held) {
+    const QMutexLocker locker(&m_mutex);
+    if (m_maintenanceHeld == held) {
+        return;
+    }
+    m_maintenanceHeld = held;
+    m_condition.wakeAll();
+}
+
 bool StemGenerationWorker::isMaintenanceTaskPending(const QString& key) const {
     const QMutexLocker locker(&m_mutex);
     return m_maintenanceKeys.contains(key);
@@ -372,7 +381,10 @@ void StemGenerationWorker::run() {
         std::optional<MaintenanceItem> maintenance;
         {
             QMutexLocker locker(&m_mutex);
-            while (!m_stopRequested && !m_pendingJob && m_maintenanceQueue.isEmpty()) {
+            const auto maintenanceReady = [this]() {
+                return !m_maintenanceHeld && !m_maintenanceQueue.isEmpty();
+            };
+            while (!m_stopRequested && !m_pendingJob && !maintenanceReady()) {
                 const qint64 remaining = m_flushIntervalMillis - sinceFlush.elapsed();
                 if (remaining <= 0 ||
                         !m_condition.wait(&m_mutex, static_cast<unsigned long>(remaining))) {
@@ -385,8 +397,10 @@ void StemGenerationWorker::run() {
                 break;
             }
             // Generation first, but one maintenance task between two
-            // generation jobs: neither starves.
-            if (!m_maintenanceQueue.isEmpty() && (!m_pendingJob || m_maintenanceOwed)) {
+            // generation jobs: neither starves. A deck job does not wait.
+            if (maintenanceReady() &&
+                    (!m_pendingJob ||
+                            (m_maintenanceOwed && !m_pendingJob->skipOwedMaintenance))) {
                 maintenance = m_maintenanceQueue.takeFirst();
                 m_maintenanceOwed = false;
             } else {

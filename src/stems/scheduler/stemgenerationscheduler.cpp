@@ -17,6 +17,7 @@ namespace {
 const Logger kLogger("StemGenerationScheduler");
 
 constexpr int kStemCount = 4;
+const QString kCpuDevice = QStringLiteral("cpu");
 
 TrackPointer lookupInGlobalTrackCache(TrackId trackId) {
     // Only looks up a cached Track object; never loads one.
@@ -54,8 +55,16 @@ void StemGenerationScheduler::setSettings(const StemGenerationSettings& settings
     m_settings = settings;
 }
 
+void StemGenerationScheduler::setDeckSettings(const StemGenerationSettings& settings) {
+    m_deckSettings = settings;
+}
+
 void StemGenerationScheduler::setTrackLookup(TrackLookup trackLookup) {
     m_trackLookup = std::move(trackLookup);
+}
+
+void StemGenerationScheduler::setTrackLoader(TrackLookup trackLoader) {
+    m_trackLoader = std::move(trackLoader);
 }
 
 void StemGenerationScheduler::bindToPlayerInfo(PlayerInfo* pPlayerInfo) {
@@ -92,7 +101,7 @@ bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack) {
     if (isScheduled(trackId)) {
         return false;
     }
-    m_queue.append(QueuedJob{m_nextJobId++, trackId, pTrack, m_settings});
+    m_queue.append(QueuedJob{m_nextJobId++, trackId, pTrack, m_settings, JobOrigin::Batch});
     setStatus(trackId, StemCacheStatus::State::Queued, QString());
     dispatchNext();
     return true;
@@ -115,34 +124,179 @@ int StemGenerationScheduler::scheduleTracks(const TrackPointerList& tracks) {
     return count;
 }
 
+bool StemGenerationScheduler::scheduleDeckJob(
+        const TrackPointer& pTrack, DeckRequester requester) {
+    if (m_stopped || !pTrack) {
+        return false;
+    }
+    const TrackId trackId = pTrack->getId();
+    if (!trackId.isValid()) {
+        // OQ-4
+        return false;
+    }
+    if (m_runningJob && m_runningJob->trackId == trackId && !m_runningJob->cancelled &&
+            !m_runningJob->preempted) {
+        if (m_runningJob->origin == JobOrigin::Deck) {
+            return false;
+        }
+        if (m_runningJob->settings == m_deckSettings) {
+            // Already doing what the deck asks for.
+            m_runningJob->origin = JobOrigin::Deck;
+            updateStatusFromJobs(trackId);
+            return true;
+        }
+    }
+    const int queuedDeckIndex = queuedIndex(trackId, JobOrigin::Deck);
+    if (queuedDeckIndex >= 0) {
+        if (requester == DeckRequester::User) {
+            // Now the user wants it as well.
+            m_queue[queuedDeckIndex].requester = DeckRequester::User;
+        }
+        return false;
+    }
+    QueuedJob job;
+    const int queuedBatchIndex = queuedIndex(trackId, JobOrigin::Batch);
+    if (queuedBatchIndex >= 0 && m_queue[queuedBatchIndex].settings == m_deckSettings) {
+        job = m_queue.takeAt(queuedBatchIndex);
+    } else {
+        job.jobId = m_nextJobId++;
+        job.trackId = trackId;
+        job.pTrack = pTrack;
+        job.settings = m_deckSettings;
+    }
+    job.origin = JobOrigin::Deck;
+    job.requester = requester;
+    // Behind the other deck jobs: in order of request.
+    m_queue.insert(batchQueueHead(), std::move(job));
+    updateStatusFromJobs(trackId);
+    dispatchNext();
+    return true;
+}
+
+bool StemGenerationScheduler::cancelDeckJob(TrackId trackId) {
+    const int index = queuedIndex(trackId, JobOrigin::Deck);
+    if (index >= 0) {
+        m_queue.removeAt(index);
+        updateStatusFromJobs(trackId);
+        emit jobCancelledByUser(trackId);
+        dispatchNext();
+        emitFinishedIfIdle();
+        return true;
+    }
+    if (m_runningJob && m_runningJob->trackId == trackId &&
+            m_runningJob->origin == JobOrigin::Deck && !m_runningJob->cancelled) {
+        cancelRunning();
+        emit jobCancelledByUser(trackId);
+        return true;
+    }
+    return false;
+}
+
+void StemGenerationScheduler::releaseDeckJob(TrackId trackId) {
+    const int index = queuedIndex(trackId, JobOrigin::Deck);
+    if (index < 0) {
+        return;
+    }
+    QueuedJob job = m_queue.takeAt(index);
+    if (job.requester == DeckRequester::User) {
+        kLogger.info() << "Track" << trackId << "left the decks: its stems are now a batch job";
+        job.origin = JobOrigin::Batch;
+        m_queue.insert(batchQueueHead(), std::move(job));
+    } else {
+        kLogger.info() << "Track" << trackId << "left the decks: dropping its stem job";
+    }
+    updateStatusFromJobs(trackId);
+    dispatchNext();
+    emitFinishedIfIdle();
+}
+
+void StemGenerationScheduler::setDeckJobHold(DeckJobHold hold) {
+    if (m_deckJobHold == hold) {
+        return;
+    }
+    m_deckJobHold = hold;
+    dispatchNext();
+}
+
+StemGenerationScheduler::TrackJob StemGenerationScheduler::trackJob(TrackId trackId) const {
+    const bool running = m_runningJob && m_runningJob->trackId == trackId;
+    if (running && m_runningJob->origin == JobOrigin::Deck) {
+        return m_runningJob->started ? TrackJob::DeckJobRunning : TrackJob::DeckJobQueued;
+    }
+    if (queuedIndex(trackId, JobOrigin::Deck) >= 0) {
+        return TrackJob::DeckJobQueued;
+    }
+    if (running || queuedIndex(trackId, JobOrigin::Batch) >= 0) {
+        return TrackJob::BatchJob;
+    }
+    return TrackJob::None;
+}
+
 void StemGenerationScheduler::cancelTrack(TrackId trackId) {
-    for (int i = 0; i < m_queue.size(); ++i) {
+    bool cancelled = false;
+    for (int i = static_cast<int>(m_queue.size()) - 1; i >= 0; --i) {
         if (m_queue[i].trackId == trackId) {
             m_queue.removeAt(i);
-            setStatus(trackId, StemCacheStatus::State::None, QString());
-            if (!m_runningJob && m_queue.isEmpty()) {
-                emit finished();
-            }
-            return;
+            cancelled = true;
         }
     }
     if (m_runningJob && m_runningJob->trackId == trackId) {
         // The result arrives as Cancelled through slotJobFinished().
-        m_pWorker->cancelJob(m_runningJob->jobId);
+        cancelRunning();
+        cancelled = true;
     }
+    if (!cancelled) {
+        return;
+    }
+    updateStatusFromJobs(trackId);
+    emit jobCancelledByUser(trackId);
+    // Releases held maintenance tasks if this was the waiting deck job.
+    dispatchNext();
+    emitFinishedIfIdle();
 }
 
 void StemGenerationScheduler::cancelAll() {
     const auto queue = std::move(m_queue);
     m_queue.clear();
-    for (const auto& job : queue) {
-        setStatus(job.trackId, StemCacheStatus::State::None, QString());
-    }
     if (m_runningJob) {
-        m_pWorker->cancelJob(m_runningJob->jobId);
-    } else if (!queue.isEmpty()) {
+        cancelRunning();
+    }
+    for (const auto& job : queue) {
+        updateStatusFromJobs(job.trackId);
+    }
+    m_pWorker->setMaintenanceHeld(false);
+    if (!queue.isEmpty()) {
+        emitFinishedIfIdle();
+    }
+}
+
+void StemGenerationScheduler::cancelRunning() {
+    DEBUG_ASSERT(m_runningJob);
+    m_runningJob->cancelled = true;
+    m_pWorker->cancelJob(m_runningJob->jobId);
+}
+
+void StemGenerationScheduler::emitFinishedIfIdle() {
+    if (!m_runningJob && m_queue.isEmpty()) {
         emit finished();
     }
+}
+
+int StemGenerationScheduler::queuedIndex(TrackId trackId, JobOrigin origin) const {
+    for (int i = 0; i < m_queue.size(); ++i) {
+        if (m_queue[i].trackId == trackId && m_queue[i].origin == origin) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int StemGenerationScheduler::batchQueueHead() const {
+    int index = 0;
+    while (index < m_queue.size() && m_queue[index].origin == JobOrigin::Deck) {
+        ++index;
+    }
+    return index;
 }
 
 StemCacheStatus StemGenerationScheduler::status(TrackId trackId) const {
@@ -189,18 +343,54 @@ void StemGenerationScheduler::stop() {
     }
 }
 
+bool StemGenerationScheduler::isDeckJobHeld(const QueuedJob& job) const {
+    return m_deckJobHold == DeckJobHold::CpuJobs && job.settings.device == kCpuDevice;
+}
+
+int StemGenerationScheduler::nextDispatchableIndex() const {
+    const int batchHead = batchQueueHead();
+    for (int i = 0; i < batchHead; ++i) {
+        if (!isDeckJobHeld(m_queue[i])) {
+            return i;
+        }
+    }
+    return !m_suspended && batchHead < m_queue.size() ? batchHead : -1;
+}
+
 void StemGenerationScheduler::dispatchNext() {
-    if (m_stopped || m_suspended || m_runningJob || m_queue.isEmpty()) {
+    if (m_stopped) {
         return;
     }
-    QueuedJob queued = m_queue.takeFirst();
+    const int index = nextDispatchableIndex();
+    const bool deckJobReady = index >= 0 && m_queue[index].origin == JobOrigin::Deck;
+    if (m_runningJob) {
+        // The worker must not start a maintenance task before the deck job.
+        m_pWorker->setMaintenanceHeld(deckJobReady);
+        if (deckJobReady && m_runningJob->origin == JobOrigin::Batch &&
+                !m_runningJob->cancelled && !m_runningJob->preempted) {
+            kLogger.info() << "Cancelling stem job" << m_runningJob->jobId
+                           << "for a deck, it will be queued again";
+            m_runningJob->preempted = true;
+            m_pWorker->cancelJob(m_runningJob->jobId);
+        }
+        return;
+    }
+    if (index < 0) {
+        m_pWorker->setMaintenanceHeld(false);
+        return;
+    }
+    QueuedJob queued = m_queue.takeAt(index);
     StemGenerationJob job;
     job.jobId = queued.jobId;
     job.trackId = queued.trackId;
     // Moved: the scheduler keeps no reference while the job runs (R18b).
     job.pTrack = std::move(queued.pTrack);
-    job.settings = std::move(queued.settings);
-    if (!m_pWorker->submit(std::move(job))) {
+    job.settings = queued.settings;
+    job.skipOwedMaintenance = deckJobReady;
+    const bool submitted = m_pWorker->submit(std::move(job));
+    // Only after submit(): the worker now sees the job.
+    m_pWorker->setMaintenanceHeld(false);
+    if (!submitted) {
         kLogger.warning() << "The generation worker did not accept job" << queued.jobId;
         setStatus(queued.trackId,
                 StemCacheStatus::State::Error,
@@ -208,7 +398,43 @@ void StemGenerationScheduler::dispatchNext() {
         emit jobFailed(queued.trackId, tr("Stem generation is not available"));
         return;
     }
-    m_runningJob = RunningJob{queued.jobId, queued.trackId, -1};
+    m_runningJob = RunningJob{
+            queued.jobId, queued.trackId, std::move(queued.settings), queued.origin};
+}
+
+void StemGenerationScheduler::requeuePreempted(const RunningJob& job) {
+    for (const auto& queued : std::as_const(m_queue)) {
+        if (queued.trackId == job.trackId && queued.settings == job.settings) {
+            // A deck asked for the same stems while the job was cancelled.
+            return;
+        }
+    }
+    TrackPointer pTrack = m_trackLookup ? m_trackLookup(job.trackId) : TrackPointer();
+    if (!pTrack && m_trackLoader) {
+        pTrack = m_trackLoader(job.trackId);
+    }
+    if (!pTrack) {
+        kLogger.warning() << "Dropping the stem job of track" << job.trackId
+                          << ": the track cannot be loaded again";
+        return;
+    }
+    m_queue.insert(batchQueueHead(),
+            QueuedJob{m_nextJobId++,
+                    job.trackId,
+                    std::move(pTrack),
+                    job.settings,
+                    JobOrigin::Batch});
+}
+
+void StemGenerationScheduler::updateStatusFromJobs(TrackId trackId) {
+    if (m_runningJob && m_runningJob->trackId == trackId && m_runningJob->started) {
+        setStatus(trackId, StemCacheStatus::State::Generating, QString());
+    } else if (isScheduled(trackId)) {
+        setStatus(trackId, StemCacheStatus::State::Queued, QString());
+    } else {
+        // Recomputed from the bindings.
+        setStatus(trackId, StemCacheStatus::State::None, QString());
+    }
 }
 
 void StemGenerationScheduler::setStatus(
@@ -228,6 +454,7 @@ void StemGenerationScheduler::slotJobStarted(quint64 jobId, TrackId trackId) {
     if (!m_runningJob || m_runningJob->jobId != jobId) {
         return;
     }
+    m_runningJob->started = true;
     setStatus(trackId, StemCacheStatus::State::Generating, QString());
 }
 
@@ -250,6 +477,7 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
         // A result after stop().
         return;
     }
+    const RunningJob job = *m_runningJob;
     m_runningJob.reset();
     const TrackId trackId = result.trackId;
     switch (result.status) {
@@ -261,19 +489,28 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
         if (!m_pendingPublications.contains(trackId)) {
             emit stemWaveformDue(trackId);
         }
+        if (isScheduled(trackId)) {
+            // Another job with other settings (P2-D46).
+            updateStatusFromJobs(trackId);
+        }
         break;
     case StemGeneratorStatus::Cancelled:
-        setStatus(trackId, StemCacheStatus::State::None, QString());
+        if (job.preempted && !job.cancelled) {
+            requeuePreempted(job);
+        }
+        updateStatusFromJobs(trackId);
         break;
     default:
-        setStatus(trackId, StemCacheStatus::State::Error, result.errorMessage);
+        if (isScheduled(trackId)) {
+            updateStatusFromJobs(trackId);
+        } else {
+            setStatus(trackId, StemCacheStatus::State::Error, result.errorMessage);
+        }
         emit jobFailed(trackId, result.errorMessage);
         break;
     }
     dispatchNext();
-    if (!m_runningJob && m_queue.isEmpty()) {
-        emit finished();
-    }
+    emitFinishedIfIdle();
 }
 
 bool StemGenerationScheduler::isTrackLoaded(const TrackPointer& pTrack) const {
@@ -286,6 +523,7 @@ bool StemGenerationScheduler::isTrackLoaded(const TrackPointer& pTrack) const {
 void StemGenerationScheduler::publish(TrackId trackId) {
     // Looked up without loading: a track that is not alive gets its stem
     // info when it is loaded or primed.
+    m_pendingPublications.remove(trackId);
     const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
     if (!pTrack) {
         return;
@@ -321,9 +559,15 @@ void StemGenerationScheduler::flushPendingPublications() {
         if (pTrack && isTrackLoaded(pTrack)) {
             continue;
         }
+        if (isScheduled(trackId)) {
+            // The other job of the track (P2-D46) hides the Cached status. It
+            // is published with that job, or by a later flush if that job
+            // does not succeed.
+            continue;
+        }
         m_pendingPublications.remove(trackId);
         if (m_pCacheManager->index()->status(trackId).state != StemCacheStatus::State::Cached) {
-            // A new generation job has been queued meanwhile.
+            // The stems are gone, or the last generation job failed.
             continue;
         }
         if (pTrack) {

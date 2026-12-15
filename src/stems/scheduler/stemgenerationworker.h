@@ -42,6 +42,11 @@ struct StemGenerationSettings {
     int segment = 0;
     /// 0 = preset/profile default
     double overlap = 0.0;
+
+    /// Equal settings give the same stems: a deck request and a batch job of
+    /// the same track are then one job (P2-D46).
+    friend bool operator==(
+            const StemGenerationSettings&, const StemGenerationSettings&) = default;
 };
 
 /// A job handed from the scheduler (GUI thread) to the worker.
@@ -53,6 +58,9 @@ struct StemGenerationJob {
     /// before the provider runs (R18b).
     TrackPointer pTrack;
     StemGenerationSettings settings;
+    /// Deck jobs: runs before an owed maintenance task (a re-verification
+    /// decodes the whole track).
+    bool skipOwedMaintenance = false;
 };
 
 /// The outcome of a job, delivered to the GUI thread.
@@ -129,8 +137,14 @@ class StemGenerationWorker : public QThread {
     ///
     /// Ordering: generation jobs come first, but at least one queued
     /// maintenance task runs between two generation jobs, so neither
-    /// starves; without generation jobs the queue is drained.
+    /// starves; without generation jobs the queue is drained. Exceptions:
+    /// StemGenerationJob::skipOwedMaintenance and setMaintenanceHeld().
     bool queueMaintenanceTask(const QString& key, MaintenanceTask task);
+    /// While held, no further maintenance task starts (a running one is
+    /// finished). Closes the gap between the end of a preempted job and the
+    /// submit() of the deck job that waits for it, in which the worker would
+    /// otherwise pick up a task. Any thread.
+    void setMaintenanceHeld(bool held);
     /// Queued or running (any thread).
     bool isMaintenanceTaskPending(const QString& key) const;
     /// Queued and running tasks (any thread).
@@ -181,6 +195,7 @@ class StemGenerationWorker : public QThread {
     QSet<QString> m_maintenanceKeys;
     /// A generation job ran since the last maintenance task.
     bool m_maintenanceOwed = false;
+    bool m_maintenanceHeld = false;
 
     /// Set for the running job; read by the provider and the decoder.
     std::atomic<bool> m_cancelFlag = false;

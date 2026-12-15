@@ -30,8 +30,12 @@ class StemCacheManager;
 ///
 /// - The scheduler resolves the TrackPointer on the GUI thread; the worker
 ///   releases it before the provider runs (R18b).
-/// - suspend() only holds back the NEXT job; a running job is never
+/// - suspend() only holds back the NEXT batch job; a running job is never
 ///   suspended (OQ-8).
+/// - Deck jobs (P2-1) run before all batch jobs, in order of request, with
+///   their own settings. A deck job that may run cancels a running batch job,
+///   which returns to the head of the batch queue (P2-D19). A track can have
+///   one deck job and one batch job with other settings (P2-D46).
 /// - After a commit, the track is looked up in GlobalTrackCache without
 ///   loading it. If it is loaded in any player, publishing is deferred until
 ///   it is loaded nowhere (R18e); otherwise Track::setResolvedStemInfo() is
@@ -41,6 +45,33 @@ class StemGenerationScheduler : public QObject {
     Q_OBJECT
 
   public:
+    enum class JobOrigin {
+        /// Library menu and other bulk requests.
+        Batch,
+        /// Requested for a track on a deck.
+        Deck,
+    };
+    /// Who asked for a deck job: decides what happens to a queued job when
+    /// its track leaves all decks (P2-D46).
+    enum class DeckRequester {
+        User,
+        AutoGenerate,
+    };
+    /// Which playing-deck rule holds back queued deck jobs.
+    enum class DeckJobHold {
+        None,
+        /// Only jobs with the device "cpu" (P2-D46).
+        CpuJobs,
+    };
+    /// The job of a track as a deck shows it. A deck job wins over a batch
+    /// job of the same track.
+    enum class TrackJob {
+        None,
+        BatchJob,
+        DeckJobQueued,
+        DeckJobRunning,
+    };
+
     /// Returns the cached Track object for an id without loading it.
     using TrackLookup = std::function<TrackPointer(TrackId)>;
     /// Whether a track is loaded in any deck, sampler or preview deck.
@@ -57,8 +88,18 @@ class StemGenerationScheduler : public QObject {
         return m_settings;
     }
 
+    /// Used for the deck jobs requested afterwards.
+    void setDeckSettings(const StemGenerationSettings& settings);
+    const StemGenerationSettings& deckSettings() const {
+        return m_deckSettings;
+    }
+
     /// Default: GlobalTrackCacheLocker::lookupTrackById().
     void setTrackLookup(TrackLookup trackLookup);
+    /// Loads a track from the library (GUI thread). Only used to put a
+    /// preempted batch job back whose track is no longer alive (R18b).
+    /// Without it such a job is dropped.
+    void setTrackLoader(TrackLookup trackLoader);
     /// Uses PlayerInfo::isTrackLoaded() and flushes deferred publications on
     /// PlayerInfo::trackChanged (R18e). Without a PlayerInfo, tracks are
     /// never considered loaded. Called by StemService::bindToPlayers().
@@ -67,7 +108,7 @@ class StemGenerationScheduler : public QObject {
     /// publications are then flushed through flushPendingPublications().
     void setTrackLoadedPredicate(TrackLoadedPredicate predicate);
 
-    /// Queues a job for the track. Returns false and ignores the call if the
+    /// Queues a batch job for the track. Returns false and ignores the call if the
     /// track has no TrackId (OQ-4), is already queued or generating, or
     /// after stop().
     bool scheduleTrack(const TrackPointer& pTrack);
@@ -77,7 +118,26 @@ class StemGenerationScheduler : public QObject {
     /// Returns the number of tracks that were queued.
     int scheduleTracks(const TrackPointerList& tracks);
 
-    /// Removes a queued job, or cancels the running job of the track.
+    /// Queues a deck job with deckSettings(). A batch job of the track with
+    /// equal settings becomes the deck job instead, queued or running; one
+    /// with other settings stays a batch job and runs later. Returns false if
+    /// nothing changed: no TrackId, already a deck job, or after stop().
+    bool scheduleDeckJob(const TrackPointer& pTrack, DeckRequester requester);
+    /// User request: removes or cancels the deck job of the track. Never
+    /// touches a batch job. Returns false if there is no deck job.
+    bool cancelDeckJob(TrackId trackId);
+    /// The track has left all decks (P2-D46): a queued deck job is dropped if
+    /// auto-generate asked for it, and moves to the head of the batch queue
+    /// if the user did. A running job finishes.
+    void releaseDeckJob(TrackId trackId);
+    void setDeckJobHold(DeckJobHold hold);
+    DeckJobHold deckJobHold() const {
+        return m_deckJobHold;
+    }
+    TrackJob trackJob(TrackId trackId) const;
+
+    /// User request: removes the queued jobs and cancels the running job of
+    /// the track, of both origins.
     void cancelTrack(TrackId trackId);
     /// Removes all queued jobs and cancels the running job.
     void cancelAll();
@@ -119,7 +179,8 @@ class StemGenerationScheduler : public QObject {
     void notifyStemsRemoved(TrackId trackId);
 
   public slots:
-    /// Holds back the next job (OQ-8); the running job continues.
+    /// Holds back the next batch job (OQ-8); the running job continues, and
+    /// deck jobs are not affected.
     void suspend();
     void resume();
     /// Cancels everything and stops the worker (joins). Final.
@@ -139,6 +200,9 @@ class StemGenerationScheduler : public QObject {
     /// receiver (StemService) decides whether a stem waveform job is run.
     void stemWaveformDue(TrackId trackId);
     void jobFailed(TrackId trackId, const QString& errorMessage);
+    /// The user cancelled a job of the track (cancelTrack(),
+    /// cancelDeckJob()). Not emitted for a preempted or dropped job.
+    void jobCancelledByUser(TrackId trackId);
     /// The queue ran empty.
     void finished();
 
@@ -154,14 +218,40 @@ class StemGenerationScheduler : public QObject {
         TrackId trackId;
         TrackPointer pTrack;
         StemGenerationSettings settings;
+        JobOrigin origin = JobOrigin::Batch;
+        /// Only for deck jobs.
+        DeckRequester requester = DeckRequester::User;
     };
     struct RunningJob {
         quint64 jobId = 0;
         TrackId trackId;
+        StemGenerationSettings settings;
+        JobOrigin origin = JobOrigin::Batch;
         int progressPercent = -1;
+        /// The worker has started it.
+        bool started = false;
+        /// A batch job that was cancelled for a deck job.
+        bool preempted = false;
+        /// Cancelled on request: never queued again.
+        bool cancelled = false;
     };
 
+    /// Submits the next job if the worker is free, or preempts a running
+    /// batch job if a deck job may run.
     void dispatchNext();
+    /// Index in m_queue, or -1.
+    int nextDispatchableIndex() const;
+    bool isDeckJobHeld(const QueuedJob& job) const;
+    /// All deck jobs precede the batch jobs in m_queue.
+    int batchQueueHead() const;
+    int queuedIndex(TrackId trackId, JobOrigin origin) const;
+    void requeuePreempted(const RunningJob& job);
+    /// Cancels the running job on request of the user.
+    void cancelRunning();
+    void emitFinishedIfIdle();
+    /// The status that follows from the jobs of the track, or from the cache
+    /// if it has none.
+    void updateStatusFromJobs(TrackId trackId);
     void setStatus(TrackId trackId, StemCacheStatus::State state, const QString& errorMessage);
     void publish(TrackId trackId);
     bool publishNow(const TrackPointer& pTrack);
@@ -170,7 +260,9 @@ class StemGenerationScheduler : public QObject {
     StemCacheManager* const m_pCacheManager;
     StemGenerationWorker* const m_pWorker;
     StemGenerationSettings m_settings;
+    StemGenerationSettings m_deckSettings;
     TrackLookup m_trackLookup;
+    TrackLookup m_trackLoader;
     TrackLoadedPredicate m_trackLoadedPredicate;
     QPointer<PlayerInfo> m_pPlayerInfo;
 
@@ -178,6 +270,7 @@ class StemGenerationScheduler : public QObject {
     std::optional<RunningJob> m_runningJob;
     quint64 m_nextJobId = 1;
     bool m_suspended = false;
+    DeckJobHold m_deckJobHold = DeckJobHold::None;
     bool m_stopped = false;
     QSet<TrackId> m_pendingPublications;
 };
