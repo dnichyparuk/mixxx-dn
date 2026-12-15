@@ -39,6 +39,7 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 | Document | Content |
 |---|---|
 | [manuals/manual-testing-guide-ru.md](manuals/manual-testing-guide-ru.md) | Manual test on a DJ setup |
+| [manuals/install-new-notebook-ru.md](manuals/install-new-notebook-ru.md) | Set up Mixxx and stem generation on another Windows computer |
 | [manuals/mixtrack-pro-ii-manual-ru.md](manuals/mixtrack-pro-ii-manual-ru.md) | Mixtrack Pro II |
 | [manuals/mixtrack-go-manual-ru.md](manuals/mixtrack-go-manual-ru.md) | MixTrack Go |
 | [reports/phase2-spike-results-ru.md](reports/phase2-spike-results-ru.md) | Spike results in plain words |
