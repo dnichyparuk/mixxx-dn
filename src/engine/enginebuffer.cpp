@@ -316,6 +316,9 @@ EngineBuffer::EngineBuffer(const QString& group,
 
 EngineBuffer::~EngineBuffer() {
 #ifdef __STEM_CACHE__
+    // The worker of the reader calls the swap object until it is stopped.
+    delete m_pReader;
+    m_pReader = nullptr;
     m_pStemSwap.reset();
 #endif
 #ifdef __SCALER_DEBUG__
@@ -1613,10 +1616,12 @@ void EngineBuffer::hintReader(const double dRate) {
     for (const auto& pControl : std::as_const(m_engineControls)) {
         pControl->hintReader(&m_hintList);
     }
-    m_pReader->hintAndMaybeWake(m_hintList);
 #ifdef __STEM_CACHE__
-    EngineBufferStemSwap::hint(this, m_hintList);
+    if (!EngineBufferStemSwap::hint(this, m_hintList)) {
+        return;
+    }
 #endif
+    m_pReader->hintAndMaybeWake(m_hintList);
 }
 
 // WARNING: This method runs in the GUI thread

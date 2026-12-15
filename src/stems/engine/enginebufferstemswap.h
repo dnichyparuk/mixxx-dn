@@ -130,8 +130,9 @@ class EngineBufferStemSwap : public QObject {
     /// EngineBuffer::slotTrackLoaded(), with m_pause held, next to the
     /// update of the channel count.
     static void trackLoaded(EngineBuffer* pBuffer);
-    /// EngineBuffer::hintReader(), engine thread.
-    static void hint(EngineBuffer* pBuffer, const HintVector& hintList);
+    /// EngineBuffer::hintReader(), engine thread. Returns false if reader A must
+    /// not get the hints, because the GUI thread unloads it.
+    static bool hint(EngineBuffer* pBuffer, const HintVector& hintList);
     /// EngineBuffer::slotKeylockEngineChanged(), GUI thread.
     static void keylockEngineChanged(EngineBuffer* pBuffer);
 
@@ -188,6 +189,12 @@ class EngineBufferStemSwap : public QObject {
         return s_originalsOnStemPath.load();
     }
 
+    /// Tests only: allows swaps of originals that are not on the stem path
+    /// (variant A), which move the equalizer.
+    static void setSwapOffStemPathAllowed(bool allowed) {
+        s_swapOffStemPathAllowed.store(allowed);
+    }
+
     EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pDeck);
     ~EngineBufferStemSwap() override;
 
@@ -196,14 +203,16 @@ class EngineBufferStemSwap : public QObject {
     /// Starts a swap of the loaded stereo track to the 8 channel source that
     /// reader B opens for pStemTrack (normally the loaded track itself,
     /// through the Phase 1 cache substitution). Returns false if a swap
-    /// cannot start now.
+    /// cannot start now, or if the original does not take the stem path
+    /// (setOriginalsOnStemPath()): the equalizer would move at the swap.
     bool prepare(const TrackPointer& pStemTrack);
-    /// Aborts a swap that has not been committed yet.
+    /// Aborts a swap that has not been committed yet. poll() cleans up.
     void cancel();
     /// Called by a timer while a swap is in flight; tests call it directly.
     /// Fills reader B and hands it to the engine, finishes a committed swap
-    /// (unloads reader A, writes stem_count), handles failures and the timeout,
-    /// and unloads reader B after an abort or a revert.
+    /// (writes stem_count, unloads reader A), handles failures and the timeout.
+    /// After an abort or a revert it unloads reader B and takes back the stem
+    /// info that the load has published.
     void poll();
 
     State state() const {
@@ -230,6 +239,11 @@ class EngineBufferStemSwap : public QObject {
     void setTimeoutMs(int timeoutMs) {
         m_timeoutMs = timeoutMs;
     }
+    /// Tests only, engine not running: what EngineBuffer::slotKeylockEngineChanged()
+    /// leaves behind if the engine exchanges the scalers while it runs.
+    void setStaleKeylockScaler();
+    /// Tests only: the keylock scaler belongs to the active set.
+    bool isKeylockScalerActive() const;
     /// True once a committed swap has been finished by poll().
     bool isFinalized() const {
         return m_finalized.load();
@@ -257,6 +271,7 @@ class EngineBufferStemSwap : public QObject {
     void tryCommit(std::size_t bufferSize);
     void commit(std::size_t bufferSize);
     void exchangeScalers();
+    void selectKeylockScaler();
     void maybeReselectScalers(State state);
     void syncDeckGains(bool unity);
     void latchOriginal();
@@ -272,6 +287,7 @@ class EngineBufferStemSwap : public QObject {
     void configureStandby(mixxx::audio::SampleRate sampleRate);
     void primeStandby(EngineBufferScale* pScale);
     void applyKeylockOptions(EngineBufferScale* pRB) const;
+    void storeKeylockKind();
     bool lockStandbyForGui();
     void unlockStandbyForGui();
     void resetStemControlsIfConfigured();
@@ -281,9 +297,17 @@ class EngineBufferStemSwap : public QObject {
     void prewarm();
     /// Returns false while reader B still has to be unloaded.
     bool retireReaderB();
+    /// Reader A after a swap. Returns false while it still has to be unloaded.
+    bool retireReaderA();
     void finalize();
+    bool isLoading() const;
+    /// Decides what happens to the stem info that the load into reader B has
+    /// published on the track, when no swap has come of it. Returns false if
+    /// that cannot be decided yet.
+    bool releaseStemTrack();
 
     // any thread
+    /// Returns true if this call has aborted a swap.
     bool abortPending();
 
     EngineBuffer* const m_pBuffer;
@@ -295,6 +319,11 @@ class EngineBufferStemSwap : public QObject {
     std::atomic<bool> m_guiTouchingStandby{false};
 
     static inline std::atomic<bool> s_originalsOnStemPath{false};
+    static inline std::atomic<bool> s_swapOffStemPathAllowed{false};
+    // All decks. GUI thread only.
+    static inline std::vector<EngineBufferStemSwap*> s_instances;
+    // Kind of the keylock scaler. Both scaler sets have one of each kind.
+    std::atomic<bool> m_keylockIsSoundTouch{false};
     // The loaded original takes the stem path. Written together with
     // EngineBuffer::m_channelCount under m_pause.
     std::atomic<bool> m_originalOnStemPath{false};
@@ -384,9 +413,14 @@ class EngineBufferStemSwap : public QObject {
 
     // GUI thread
     TrackPointer m_pSwapTrack;
+    // The last track that went to reader B, until the swap is finished or the
+    // stem info is taken back.
+    TrackPointer m_pStemTrack;
     bool m_loadStarted = false;
     bool m_readerBOccupied = false;
     qint64 m_retireSinceNs = 0;
+    // 0: nothing to unload.
+    qint64 m_retireReaderASinceNs = 0;
     int m_timeoutMs = 10000;
     double m_overloadAtPrepare = 0.0;
     QTimer m_pollTimer;

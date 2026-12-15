@@ -71,6 +71,7 @@
 #include "test/signalpathtest.h"
 #include "test/stems/stemhotswap_rtprobe.h"
 #include "track/beats.h"
+#include "track/cue.h"
 #include "track/steminfoimporter.h"
 
 #ifdef Q_OS_WIN
@@ -157,6 +158,9 @@ void probeHook(bool enter) {
         g_hookCounts += RtProbe::counts() - g_hookEnter;
     }
 }
+
+// Called when the code of the swap hook is left, engine thread.
+std::function<void()> g_afterHook;
 
 double maxAbsDiff(const std::vector<CSAMPLE>& a,
         const std::vector<CSAMPLE>& b,
@@ -362,6 +366,7 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
         setBufferFrames(512);
         swap1()->setTimeoutMs(10000);
         EngineBufferStemSwap::setOriginalsOnStemPath(variantB());
+        EngineBufferStemSwap::setSwapOffStemPathAllowed(!variantB());
         m_fadeMs = static_cast<int>(
                 envDouble("STEM_SPIKE_FADE_MS", EngineBufferStemSwap::kDefaultFadeMs));
         m_keylockFadeMs = static_cast<int>(envDouble("STEM_SPIKE_KEYLOCK_FADE_MS",
@@ -381,6 +386,7 @@ class StemHotSwapSpikeTest : public BaseSignalPathTest,
         EngineBufferStemSwap::s_probe = nullptr;
         SoundSourceProxy::setStemResolver(nullptr);
         EngineBufferStemSwap::setOriginalsOnStemPath(false);
+        EngineBufferStemSwap::setSwapOffStemPathAllowed(false);
         BaseSignalPathTest::TearDown();
     }
 
@@ -973,6 +979,7 @@ TEST_P(StemHotSwapSpikeTest, MismatchedLengthFails) {
     EXPECT_LT(run.commitCallback, 0);
     EXPECT_EQ(swap1()->state(), State::Idle);
     EXPECT_EQ(swap1()->stats().failures.load(), 1);
+    EXPECT_TRUE(buffer1()->getLoadedTrack()->getStemInfo().isEmpty());
     EXPECT_EQ(buffer1()->getChannelCount(), mixxx::audio::ChannelCount::stereo());
     EXPECT_TRUE(waitForNoLeases());
 }
@@ -1496,6 +1503,435 @@ TEST_P(StemHotSwapSpikeTest, CrossfadeThenEjectLoadAndSwapAgain) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Findings of the code review (phase2-variant-b-report.md, section 12)
+// ---------------------------------------------------------------------------
+
+// The end of a slip or loop roll, sync and a seek that comes after the check of
+// the swap hook all seek in the callback of the commit. The position must be that
+// of a stem deck with the same events.
+TEST_P(StemHotSwapSpikeTest, SeekInTheCommitCallback) {
+    constexpr int kCommitAt = 60;
+    constexpr int kCallbacks = kCommitAt + 60;
+    const auto set = [this](const char* key, double value) {
+        ControlObject::set(ConfigKey(m_sGroup1, key), value);
+    };
+    const auto seekBy = [this](double frames) {
+        buffer1()->queueNewPlaypos(buffer1()->getPlayPos() + frames, EngineBuffer::SEEK_EXACT);
+    };
+    ASSERT_TRUE(loadTrack(m_pMixerDeck2.get(), newMainmixTrack()));
+    setBeats(m_pChannel2->getEngineBuffer()->getLoadedTrack());
+    // Only the sync of deck 1 may align the beats.
+    ControlObject::set(ConfigKey(m_sGroup2, "quantize"), 0.0);
+    set("quantize", 0.0);
+
+    struct Case {
+        const char* name;
+        std::function<void(int)> onCallback;
+        std::function<void()> event;
+        bool afterHook;
+    };
+    const std::vector<Case> cases = {
+            {"slip", [&](int i) {
+                 if (i == 20) {
+                     set("slip_enabled", 1.0);
+                 } else if (i == 30) {
+                     seekBy(9000);
+                 } }, [&] { set("slip_enabled", 0.0); }, false},
+            {"loop_roll", [&](int i) {
+                 if (i == 20) {
+                     set("beatlooproll_0.25_activate", 1.0);
+                 } }, [&] { set("beatlooproll_0.25_activate", 0.0); }, false},
+            {"sync", [&](int i) {
+                 if (i == 0) {
+                     m_pChannel2->getEngineBuffer()->queueNewPlaypos(
+                             mixxx::audio::FramePos(m_defaultStartFrame + 1000),
+                             EngineBuffer::SEEK_EXACT);
+                     ControlObject::set(ConfigKey(m_sGroup2, "play"), 1.0);
+                     ControlObject::set(ConfigKey(m_sGroup2, "sync_leader"), 1.0);
+                 } }, [&] {
+                     set("quantize", 1.0);
+                     set("sync_enabled", 1.0); }, false},
+            {"after_hook", [](int) {}, [&] { seekBy(3000); }, true},
+    };
+    for (const Scaler scaler : {Scaler::Linear, Scaler::RubberBandFaster}) {
+        for (const Case& c : cases) {
+            const auto renderWith = [&](bool stems, bool swap, bool event) {
+                RunConfig cfg;
+                cfg.callbacks = kCallbacks;
+                cfg.scaler = scaler;
+                cfg.rate = scaler == Scaler::Linear ? 1.0 : 1.04;
+                cfg.noEq = true;
+                cfg.stemsFromLoad = stems;
+                if (swap) {
+                    cfg.prepareAt = 5;
+                    cfg.commitAt = kCommitAt;
+                }
+                const int commits = swap1()->stats().commits.load();
+                g_afterHook = {};
+                cfg.onCallback = [&, commits](int i) {
+                    c.onCallback(i);
+                    if (i != kCommitAt || !event) {
+                        return;
+                    }
+                    if (c.afterHook && swap) {
+                        g_afterHook = [&, commits] {
+                            if (swap1()->stats().commits.load() > commits) {
+                                c.event();
+                                g_afterHook = {};
+                            }
+                        };
+                    } else {
+                        c.event();
+                    }
+                };
+                EngineBufferStemSwap::s_probe = [](bool enter) {
+                    if (!enter && g_afterHook) {
+                        // The call may clear g_afterHook.
+                        const auto afterHook = g_afterHook;
+                        afterHook();
+                    }
+                };
+                const RunResult result = render(cfg);
+                EngineBufferStemSwap::s_probe = nullptr;
+                g_afterHook = {};
+                set("slip_enabled", 0.0);
+                set("loop_enabled", 0.0);
+                set("sync_enabled", 0.0);
+                set("quantize", 0.0);
+                ControlObject::set(ConfigKey(m_sGroup2, "sync_leader"), 0.0);
+                return result;
+            };
+            const RunResult noEvent = renderWith(true, false, false);
+            // The seeks of the other runs leave the right audio in the crossfade
+            // buffer of the deck, which would hide a fade-out that is too short.
+            // So leave other audio there.
+            RunConfig otherSeek;
+            otherSeek.stemsFromLoad = true;
+            otherSeek.noEq = true; // the EQ delays the output by one frame
+            otherSeek.callbacks = 25;
+            otherSeek.seekAt = 20;
+            render(otherSeek);
+            const RunResult run = renderWith(false, true, true);
+            const RunResult reference = renderWith(true, false, true);
+            const double moved = reference.pos.back().value() - noEvent.pos.back().value();
+            const double error = run.pos.back().value() - reference.pos.back().value();
+            std::cout << "SPIKE commit-seek event=" << c.name << " scaler=" << scalerName(scaler)
+                      << " commit_callback=" << run.commitCallback
+                      << " event_moved_frames=" << moved << " position_error_frames=" << error
+                      << std::endl;
+            EXPECT_GT(std::fabs(moved), 100) << "no seek: " << c.name;
+            EXPECT_LE(std::fabs(error), 1.0) << c.name;
+            if (c.afterHook) {
+                EXPECT_EQ(run.commitCallback, kCommitAt) << c.name;
+            } else {
+                // The swap waits, longer if reader B has to follow the seek.
+                EXPECT_GT(run.commitCallback, kCommitAt) << c.name;
+                EXPECT_LE(run.commitCallback, kCommitAt + 10) << c.name;
+            }
+            if (c.afterHook && scaler == Scaler::Linear) {
+                // The original goes on to the end of this buffer, while the stem
+                // deck already seeks with its own fade-out.
+                const RunResult original = renderWith(false, false, false);
+                const std::size_t start = kCommitAt * bufferSamples();
+                double worst = 0;
+                for (int i = 0; i < m_bufferFrames; ++i) {
+                    const double gain = 0.5 -
+                            0.5 * std::cos(std::acos(-1.0) * (i + 1) / m_bufferFrames);
+                    for (std::size_t n = start + 2 * i; n < start + 2 * i + 2; ++n) {
+                        worst = std::max(worst,
+                                std::fabs(run.main[n] - original.main[n] * (1 - gain) -
+                                        reference.main[n] * gain));
+                    }
+                }
+                std::cout << "SPIKE commit-seek swap_buffer_vs_ideal_db=" << toDb(worst)
+                          << std::endl;
+                EXPECT_LE(worst, 1e-4);
+            }
+        }
+    }
+}
+
+// CueControl hands out a backward jump once. The keylock scaler reads ahead of the
+// play position, where the stems start.
+TEST_P(StemHotSwapSpikeTest, SavedJumpIsNotLostAtTheSwap) {
+    constexpr int kJumpCallback = 60;
+    constexpr double kRate = 1.04;
+    // With quantize and a trigger next to a beat, upstream disarms the jump before
+    // the beat comes, also without a swap.
+    const ConfigKey quantize(m_sGroup1, QStringLiteral("quantize"));
+    const double oldQuantize = ControlObject::get(quantize);
+    ControlObject::set(quantize, 0.0);
+    const auto restoreQuantize =
+            qScopeGuard([&] { ControlObject::set(quantize, oldQuantize); });
+    for (const Scaler scaler : {Scaler::Linear, Scaler::RubberBandFaster, Scaler::RubberBandR3}) {
+        const double trigger = m_defaultStartFrame + kJumpCallback * m_bufferFrames * kRate + 100;
+        const double target = trigger - 20000;
+        const auto renderWith = [&](int commitAt, bool jump) {
+            RunConfig cfg;
+            cfg.callbacks = kJumpCallback + 60;
+            cfg.scaler = scaler;
+            cfg.rate = kRate;
+            cfg.stemsFromLoad = commitAt < 0;
+            if (commitAt >= 0) {
+                cfg.prepareAt = 5;
+                cfg.commitAt = commitAt;
+            }
+            cfg.onCallback = [&, jump](int i) {
+                const ConfigKey activate(m_sGroup1, QStringLiteral("hotcue_1_activate"));
+                if (jump && i == 1) {
+                    buffer1()->getLoadedTrack()->createAndAddCue(mixxx::CueType::Jump,
+                            0,
+                            mixxx::audio::FramePos(target),
+                            mixxx::audio::FramePos(trigger));
+                } else if (jump && i == 4) {
+                    ControlObject::set(activate, 1.0);
+                    ControlObject::set(activate, 0.0);
+                }
+            };
+            return render(cfg);
+        };
+        const double noJump = renderWith(-1, false).pos.back().value();
+        const double reference = renderWith(-1, true).pos.back().value();
+        ASSERT_NEAR(noJump - reference, trigger - target, 2.0) << "the jump does not work";
+        int lost = 0;
+        double worst = 0;
+        std::cout << "SPIKE saved-jump scaler=" << scalerName(scaler) << " commits (held until):";
+        for (int before = 16; before >= -2; before -= 2) {
+            const RunResult run = renderWith(kJumpCallback - before, true);
+            EXPECT_GE(run.commitCallback, 0);
+            const double error = std::fabs(run.pos.back().value() - reference);
+            worst = std::max(worst, error);
+            lost += error > 1000 ? 1 : 0;
+            std::cout << " " << run.commitCallback << "(" << kJumpCallback - before << ")";
+        }
+        std::cout << " lost_jumps=" << lost << " worst_position_error_frames=" << worst
+                  << std::endl;
+        EXPECT_EQ(lost, 0);
+        EXPECT_LE(worst, 2.0);
+    }
+}
+
+// The stem info of a track says that a deck plays its stems. The load into reader B
+// publishes it before the swap.
+TEST_P(StemHotSwapSpikeTest, StemInfoAfterAbort) {
+    const auto settle = [this] {
+        for (int i = 0; i < 60; ++i) {
+            processPaced(false);
+            pollSwaps();
+        }
+    };
+    const auto start = [this](bool untilReady) {
+        swap1()->setHoldCommit(true);
+        m_pResolver->m_enabled.store(false);
+        const TrackPointer pTrack = newMainmixTrack();
+        EXPECT_TRUE(loadTrack(m_pMixerDeck1.get(), pTrack));
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+        m_pResolver->m_enabled.store(true);
+        EXPECT_TRUE(swap1()->prepare(pTrack));
+        for (int i = 0; untilReady && i < 400 && swap1()->state() != State::Ready; ++i) {
+            processPaced(false);
+            pollSwaps();
+        }
+        if (untilReady) {
+            EXPECT_EQ(swap1()->state(), State::Ready);
+            EXPECT_EQ(pTrack->getStemInfo().size(), 4);
+        }
+        return pTrack;
+    };
+    const ConfigKey keylockEngine(QStringLiteral("[App]"), QStringLiteral("keylock_engine"));
+    {
+        SCOPED_TRACE("keylock engine change");
+        ControlObject::set(keylockEngine,
+                static_cast<double>(EngineBuffer::KeylockEngine::RubberBandFaster));
+        const TrackPointer pTrack = start(true);
+        ControlObject::set(keylockEngine,
+                static_cast<double>(EngineBuffer::KeylockEngine::SoundTouch));
+        settle();
+        EXPECT_EQ(swap1()->state(), State::Idle);
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    }
+    {
+        SCOPED_TRACE("cancel");
+        const TrackPointer pTrack = start(true);
+        swap1()->cancel();
+        settle();
+        EXPECT_EQ(swap1()->state(), State::Idle);
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    }
+    {
+        SCOPED_TRACE("cancel while reader B opens the stems");
+        const TrackPointer pTrack = start(false);
+        swap1()->cancel();
+        settle();
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    }
+    {
+        SCOPED_TRACE("cancel and swap to another track object at once");
+        const TrackPointer pTrack = start(false);
+        swap1()->cancel();
+        const TrackPointer pOther = newMainmixTrack();
+        swap1()->setHoldCommit(false);
+        EXPECT_TRUE(swap1()->prepare(pOther));
+        settle();
+        EXPECT_EQ(swap1()->state(), State::Swapped);
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+        EXPECT_EQ(pOther->getStemInfo().size(), 4);
+        // Too late: nothing may change.
+        swap1()->cancel();
+        settle();
+        EXPECT_EQ(pOther->getStemInfo().size(), 4);
+    }
+    {
+        SCOPED_TRACE("another track is loaded");
+        const TrackPointer pTrack = start(true);
+        m_pResolver->m_enabled.store(false);
+        EXPECT_TRUE(loadTrack(m_pMixerDeck1.get(), newMainmixTrack()));
+        settle();
+        EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    }
+    {
+        SCOPED_TRACE("the same track is loaded again, now with its stems");
+        const TrackPointer pTrack = start(true);
+        m_pMixerDeck1->slotLoadTrack(pTrack, mixxx::StemChannelSelection(), false);
+        settle();
+        EXPECT_EQ(buffer1()->getChannelCount(), mixxx::audio::ChannelCount::stem());
+        EXPECT_EQ(pTrack->getStemInfo().size(), 4);
+    }
+    {
+        SCOPED_TRACE("another deck plays the stems of the track");
+        const TrackPointer pTrack = start(true);
+        EXPECT_TRUE(loadTrack(m_pMixerDeck2.get(), pTrack));
+        EXPECT_EQ(m_pChannel2->getEngineBuffer()->getChannelCount(),
+                mixxx::audio::ChannelCount::stem());
+        swap1()->cancel();
+        settle();
+        EXPECT_EQ(pTrack->getStemInfo().size(), 4);
+    }
+    swap1()->setHoldCommit(false);
+}
+
+TEST_P(StemHotSwapSpikeTest, TrackIsReleasedAfterTheSwap) {
+    for (const bool commit : {true, false}) {
+        RunConfig cfg;
+        cfg.prepareAt = 2;
+        cfg.commitAt = commit ? 30 : 1000;
+        cfg.callbacks = 40;
+        const RunResult run = render(cfg);
+        EXPECT_EQ(run.commitCallback, commit ? 30 : -1);
+        const std::weak_ptr<Track> pTrack = buffer1()->getLoadedTrack();
+        EXPECT_FALSE(pTrack.expired());
+        m_pResolver->m_enabled.store(false);
+        ASSERT_TRUE(loadTrack(m_pMixerDeck1.get(), newMainmixTrack()));
+        for (int i = 0; i < 60; ++i) {
+            processPaced(false);
+            pollSwaps();
+        }
+        EXPECT_TRUE(pTrack.expired()) << "committed: " << commit;
+    }
+}
+
+// The sound device changes its sample rate. There was no finding here, only no
+// test.
+TEST_P(StemHotSwapSpikeTest, EngineSampleRateChange) {
+    constexpr int kPrepareAt = 5;
+    constexpr int kCommitAt = 60;
+    struct Case {
+        const char* name;
+        int at;
+    };
+    const Case cases[] = {{"preparing", kPrepareAt + 1},
+            {"ready", kCommitAt - 10},
+            {"commit", kCommitAt},
+            {"after_commit", kCommitAt + 1}};
+    for (const Scaler scaler : {Scaler::Linear, Scaler::RubberBandFaster, Scaler::RubberBandR3}) {
+        for (const Case& c : cases) {
+            RunConfig cfg;
+            cfg.callbacks = kCommitAt + 100;
+            cfg.scaler = scaler;
+            cfg.rate = scaler == Scaler::Linear ? 1.0 : 1.04;
+            cfg.onCallback = [&](int i) {
+                if (i == c.at) {
+                    if (i == cfg.commitAt - 10) {
+                        EXPECT_EQ(swap1()->state(), State::Ready);
+                    }
+                    setSampleRate(48000);
+                }
+            };
+            RunConfig stemCfg = cfg;
+            stemCfg.stemsFromLoad = true;
+            double referenceOffset = 0;
+            if (c.at == kCommitAt) {
+                // A new scaler starts at the new rate, as after a seek. The
+                // linear scaler of a deck that just plays on ramps the rate.
+                stemCfg.seekAt = kCommitAt;
+                referenceOffset = stemCfg.seekOffsetFrames;
+            }
+            const RunResult reference = render(stemCfg);
+            setSampleRate(44100);
+            cfg.prepareAt = kPrepareAt;
+            cfg.commitAt = kCommitAt;
+            const RunResult run = render(cfg);
+            setSampleRate(44100);
+            EXPECT_EQ(run.commitCallback, kCommitAt);
+            EXPECT_TRUE(swap1()->isFinalized());
+            EXPECT_FALSE(swap1()->isFading());
+            double peak = 0;
+            for (const CSAMPLE v : run.main) {
+                ASSERT_TRUE(std::isfinite(v));
+                peak = std::max(peak, static_cast<double>(std::fabs(v)));
+            }
+            const double error =
+                    run.pos.back().value() - reference.pos.back().value() + referenceOffset;
+            const std::size_t settled = (kCommitAt + 20) * bufferSamples();
+            const double level = toDb(windowRms(run.main,
+                                         settled,
+                                         run.main.size(),
+                                         run.main.size() - settled)[0]) -
+                    toDb(windowRms(reference.main,
+                            settled,
+                            run.main.size(),
+                            run.main.size() - settled)[0]);
+            std::cout << "SPIKE sample-rate change_at=" << c.name << " scaler="
+                      << scalerName(scaler) << " position_error_frames=" << error
+                      << " level_vs_stem_deck_db=" << level << " peak=" << peak << std::endl;
+            EXPECT_LE(std::fabs(error), 2.0) << c.name;
+            EXPECT_LE(std::fabs(level), 0.5) << c.name;
+            EXPECT_LE(peak, 4.0) << c.name;
+        }
+    }
+}
+
+TEST_P(StemHotSwapSpikeTest, StaleKeylockScalerIsReplaced) {
+    for (const Scaler scaler : {Scaler::SoundTouch, Scaler::RubberBandFaster}) {
+        RunConfig cfg;
+        cfg.prepareAt = 2;
+        cfg.callbacks = 40;
+        cfg.waitForSwap = true;
+        cfg.callbacksAfterSwap = 5;
+        cfg.scaler = scaler;
+        ASSERT_GE(render(cfg).commitCallback, 0);
+        EXPECT_TRUE(swap1()->isKeylockScalerActive());
+        swap1()->setStaleKeylockScaler();
+        EXPECT_FALSE(swap1()->isKeylockScalerActive());
+        processPaced(false);
+        EXPECT_TRUE(swap1()->isKeylockScalerActive());
+    }
+}
+
+// Without variant B the swap moves the equalizer, which is audible.
+TEST_P(StemHotSwapSpikeTest, PrepareNeedsTheOriginalOnTheStemPath) {
+    EngineBufferStemSwap::setSwapOffStemPathAllowed(false);
+    for (const bool today : {true, false}) {
+        RunConfig cfg;
+        cfg.callbacks = 5;
+        cfg.today = today;
+        render(cfg);
+        m_pResolver->m_enabled.store(true);
+        EXPECT_EQ(swap1()->prepare(buffer1()->getLoadedTrack()), variantB() && !today);
+    }
+}
+
 // The GUI thread prepares, cancels, loads and turns keylock while the engine
 // runs on its own thread, as in the app: reader B and the standby scalers change
 // hands between the threads.
@@ -1557,6 +1993,8 @@ TEST_P(StemHotSwapSpikeTest, EngineThreadAgainstGuiThread) {
     int loadsLost = 0;
     int notCommitted = 0;
     int expectedCommits = 0;
+    // Swapped without stem info, or the other way round.
+    int wrongStemInfo = 0;
     // A load during the crossfade empties the reader of the original at once.
     int missesDuringLoad = 0;
     while (std::chrono::steady_clock::now() < end) {
@@ -1613,13 +2051,19 @@ TEST_P(StemHotSwapSpikeTest, EngineThreadAgainstGuiThread) {
             notCommitted += swap1()->state() == State::Swapped ? 0 : 1;
         }
         run(static_cast<int>(rng() % 100));
+        run(20);
+        wrongStemInfo += (swap1()->state() == State::Swapped) ==
+                        pTrack->getStemInfo().isEmpty()
+                ? 1
+                : 0;
     }
     stop.store(true);
     engine.join();
     std::cout << "SPIKE threads rounds=" << rounds << " commits=" << swap1()->stats().commits.load()
               << " aborts=" << swap1()->stats().aborts.load()
               << " loads_lost=" << loadsLost << " expected_commits=" << expectedCommits
-              << " not_committed=" << notCommitted << " invalid_audio=" << invalid.load()
+              << " not_committed=" << notCommitted << " wrong_stem_info=" << wrongStemInfo
+              << " invalid_audio=" << invalid.load()
               << " fade_read_misses=" << swap1()->stats().fadeReadMisses.load()
               << " fade_read_misses_during_load=" << missesDuringLoad
               << " critical_messages=" << g_criticalMessages.load() << std::endl;
@@ -1627,6 +2071,7 @@ TEST_P(StemHotSwapSpikeTest, EngineThreadAgainstGuiThread) {
     EXPECT_GT(swap1()->stats().commits.load(), 5);
     EXPECT_EQ(loadsLost, 0);
     EXPECT_EQ(notCommitted, 0);
+    EXPECT_EQ(wrongStemInfo, 0);
     EXPECT_EQ(invalid.load(), 0);
     EXPECT_EQ(g_criticalMessages.load(), 0);
 }
