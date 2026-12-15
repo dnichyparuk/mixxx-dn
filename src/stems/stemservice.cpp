@@ -17,6 +17,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
+#include "stems/stemdeckcontrols.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "track/globaltrackcache.h"
 #include "track/steminfoimporter.h"
@@ -67,6 +68,38 @@ QList<TrackId> nonNativeTrackIds(const QList<StemCacheBinding>& bindings) {
     return trackIds;
 }
 
+StemGenerationSettings settingsFromConfig(const UserSettingsPointer& pConfig,
+        const QString& preset,
+        const QString& modelOverride) {
+    StemGenerationSettings settings;
+    settings.providerId = pConfig
+                                  ->getValue(StemService::kGeneratorProviderConfigKey,
+                                          kDefaultGeneratorProviderId)
+                                  .trimmed();
+    settings.preset = preset;
+    settings.modelId = modelOverride;
+    settings.device =
+            pConfig->getValue(StemService::kGeneratorDeviceConfigKey, kDefaultGeneratorDevice)
+                    .trimmed();
+    settings.segment =
+            std::max(0, pConfig->getValue(StemService::kGeneratorSegmentConfigKey, 0));
+    settings.codec =
+            pConfig->getValue(StemService::kGeneratorCodecConfigKey, kDefaultGeneratorCodec)
+                    .trimmed();
+    for (const auto& profile : CliProfile::builtInProfiles()) {
+        if (profile.id != settings.providerId) {
+            continue;
+        }
+        const CliPreset cliPreset = profile.preset(settings.preset);
+        if (settings.modelId.isEmpty()) {
+            settings.modelId = cliPreset.model;
+        }
+        settings.overlap = cliPreset.overlap;
+        break;
+    }
+    return settings;
+}
+
 TrackPointer lookupInGlobalTrackCache(TrackId trackId) {
     // Only looks up a cached Track object; never loads one.
     return GlobalTrackCacheLocker().lookupTrackById(trackId);
@@ -114,6 +147,12 @@ const ConfigKey StemService::kCacheQuotaGbConfigKey =
 const ConfigKey StemService::kPauseDuringPlaybackConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("pause_during_playback"));
 // static
+const ConfigKey StemService::kAutoGenerateOnPlayConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("auto_generate_on_play"));
+// static
+const ConfigKey StemService::kDeckCpuJobsDuringPlaybackConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("deck_cpu_jobs_during_playback"));
+// static
 const ConfigKey StemService::kAutoWaveformConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("auto_waveform"));
 
@@ -137,30 +176,16 @@ QString StemService::cacheDirFromConfig(const UserSettingsPointer& pConfig) {
 // static
 StemGenerationSettings StemService::generationSettingsFromConfig(
         const UserSettingsPointer& pConfig) {
-    StemGenerationSettings settings;
-    settings.providerId =
-            pConfig->getValue(kGeneratorProviderConfigKey, kDefaultGeneratorProviderId)
-                    .trimmed();
-    settings.preset =
+    return settingsFromConfig(pConfig,
             pConfig->getValue(kGeneratorPresetConfigKey, QString(CliProfile::kPresetDefault))
-                    .trimmed();
-    settings.modelId = pConfig->getValueString(kGeneratorModelConfigKey).trimmed();
-    settings.device =
-            pConfig->getValue(kGeneratorDeviceConfigKey, kDefaultGeneratorDevice).trimmed();
-    settings.segment = std::max(0, pConfig->getValue(kGeneratorSegmentConfigKey, 0));
-    settings.codec = pConfig->getValue(kGeneratorCodecConfigKey, kDefaultGeneratorCodec).trimmed();
-    for (const auto& profile : CliProfile::builtInProfiles()) {
-        if (profile.id != settings.providerId) {
-            continue;
-        }
-        const CliPreset preset = profile.preset(settings.preset);
-        if (settings.modelId.isEmpty()) {
-            settings.modelId = preset.model;
-        }
-        settings.overlap = preset.overlap;
-        break;
-    }
-    return settings;
+                    .trimmed(),
+            pConfig->getValueString(kGeneratorModelConfigKey).trimmed());
+}
+
+// static
+StemGenerationSettings StemService::deckGenerationSettingsFromConfig(
+        const UserSettingsPointer& pConfig) {
+    return settingsFromConfig(pConfig, QString(CliProfile::kPresetDefault), QString());
 }
 
 // static
@@ -283,6 +308,10 @@ bool StemService::initialize(WorkerMode workerMode) {
 
 void StemService::shutdown() {
     m_shutDown = true;
+    if (m_pDeckControls) {
+        // Only disconnected: controllers are closed later.
+        m_pDeckControls->disconnectAll();
+    }
     m_deckPlayProxies.clear();
     m_pNumDecksProxy.reset();
     m_pScheduler->bindToPlayerInfo(nullptr);
@@ -297,6 +326,9 @@ void StemService::bindToPlayers() {
     }
     // R18e: deferred publication while a track is loaded anywhere.
     m_pScheduler->bindToPlayerInfo(&PlayerInfo::instance());
+    if (!m_pDeckControls) {
+        m_pDeckControls = std::make_unique<StemDeckControls>(this, m_pConfig);
+    }
     // R9: decks only, rebuilt when the deck count changes.
     if (!m_pNumDecksProxy) {
         m_pNumDecksProxy = std::make_unique<ControlProxy>(kNumDecksConfigKey, this);
@@ -322,6 +354,7 @@ void StemService::rebuildDeckPlayProxies() {
         });
         m_deckPlayProxies.push_back(std::move(pProxy));
     }
+    m_pDeckControls->setNumDecks(numDecks);
     updateAutoPause();
 }
 
@@ -336,25 +369,30 @@ void StemService::setPauseDuringPlayback(bool pauseDuringPlayback) {
 
 void StemService::updateAutoPause() {
     bool anyDeckPlaying = false;
-    if (isPauseDuringPlayback()) {
-        for (const auto& pProxy : m_deckPlayProxies) {
-            // Audible or not (R9): an inaudible playing deck still pauses.
-            if (pProxy->valid() && pProxy->get() > 0.0) {
-                anyDeckPlaying = true;
-                break;
-            }
+    for (const auto& pProxy : m_deckPlayProxies) {
+        // Audible or not (R9): an inaudible playing deck still pauses.
+        if (pProxy->valid() && pProxy->get() > 0.0) {
+            anyDeckPlaying = true;
+            break;
         }
     }
-    if (anyDeckPlaying == m_autoPaused) {
+    // P2-D46: before resume(), so that a deck job that waited goes first.
+    const bool holdCpuJobs = anyDeckPlaying &&
+            !m_pConfig->getValue(kDeckCpuJobsDuringPlaybackConfigKey, false);
+    m_pScheduler->setDeckJobHold(holdCpuJobs
+                    ? StemGenerationScheduler::DeckJobHold::CpuJobs
+                    : StemGenerationScheduler::DeckJobHold::None);
+    const bool pauseBatchJobs = anyDeckPlaying && isPauseDuringPlayback();
+    if (pauseBatchJobs == m_autoPaused) {
         return;
     }
-    m_autoPaused = anyDeckPlaying;
+    m_autoPaused = pauseBatchJobs;
     if (m_autoPaused) {
         // OQ-8: a running job continues, the next one waits.
-        kLogger.info() << "Holding back stem generation while a deck is playing";
+        kLogger.info() << "Holding back batch stem generation while a deck is playing";
         m_pScheduler->suspend();
     } else {
-        kLogger.info() << "Resuming stem generation";
+        kLogger.info() << "Resuming batch stem generation";
         m_pScheduler->resume();
     }
 }
@@ -460,6 +498,7 @@ void StemService::reloadGenerationSettings() {
     registerBuiltInProviders();
     const StemGenerationSettings settings = generationSettingsFromConfig(m_pConfig);
     m_pScheduler->setSettings(settings);
+    m_pScheduler->setDeckSettings(deckGenerationSettingsFromConfig(m_pConfig));
     m_cacheManager.setActiveProfileId(profileIdFromSettings(settings));
     updateAutoPause();
 }
@@ -484,6 +523,10 @@ void StemService::registerBuiltInProviders() {
 void StemService::setTrackLookup(TrackLookup trackLookup) {
     m_trackLookup = trackLookup;
     m_pScheduler->setTrackLookup(std::move(trackLookup));
+}
+
+void StemService::setTrackLoader(TrackLookup trackLoader) {
+    m_pScheduler->setTrackLoader(std::move(trackLoader));
 }
 
 void StemService::setWaveformCleanup(WaveformCleanup waveformCleanup) {
@@ -608,6 +651,15 @@ bool StemService::hasCachedStems(TrackId trackId) const {
         }
     }
     return false;
+}
+
+bool StemService::canRequestDeckStems(const TrackPointer& pTrack) const {
+    if (m_shutDown || !pTrack || !isEnabled()) {
+        return false;
+    }
+    const TrackId trackId = pTrack->getId();
+    return trackId.isValid() && !isTrackBypassed(trackId) && !hasCachedStems(trackId) &&
+            !StemInfoImporter::hasStemFileExtension(pTrack->getLocation());
 }
 
 QList<StemInfo> StemService::primableStemInfos(TrackId trackId, const QString& location) {

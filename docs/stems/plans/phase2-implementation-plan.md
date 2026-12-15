@@ -6,7 +6,7 @@ Repo `D:\projects\mixxx-dn`, branch `feat/stems-integration`, HEAD `3f20cec960` 
 
 Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and §12 decision log D1–D33 stay binding), `architecture/plugin-cache-architecture.md` (§9 Wave 2), `architecture/architecture-and-stems-analysis.md`. Where this plan contradicts §9 Wave 2 of the architecture document, this plan wins; §9 was updated to match.
 
-**Status, 2026-12-15:** the swap prototype (P2-0) is built and both controller mappings are written; none of it has been tried by a person. P2-1 is next. An architect reviewed this plan against our results. **Read §0A first. Where an older section differs from §0A or from the decision log, those win.**
+**Status, 2026-12-15:** the swap prototype (P2-0) is built and both controller mappings are written; none of it has been tried by a person. P2-1 is built and passes its automatic tests; it has not been tried in the app, on a GPU or on a controller. An architect reviewed this plan against our results. **Read §0A first. Where an older section differs from §0A or from the decision log, those win.**
 
 ## 0A. Revision after the plan review
 
@@ -16,7 +16,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 |---|---|---|---|
 | 0 | Fix the seven findings of the code review | none | done, see the variant B report, section 12 |
 | 1a | **H1: first session with a person and the hardware** | 0 | 0.5 for the user |
-| 1b | P2-1 deck jobs, controls, auto-generate | 0 | 3.5 |
+| 1b | P2-1 deck jobs, controls, auto-generate | 0 | **built 2026-12-15**, test in the app open, see E18 in the [experiment log](../reports/experiments.md) |
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | 1, then listening |
 | 3 | P2-3 production hot-swap | 0 and a "go" from H1 | 4 (2.5 to 6), 1 to 2 more if the stem filter needs a gradual start with keylock |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
@@ -32,6 +32,8 @@ About 17 to 20 days in total. P2-2c, the Windows setup and the portable package,
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
 
 ### P2-1: corrections to §5
+
+Built as described here and in P2-D46, except point 6, which depends on G6. Choices made on the way: P2-D47. How it works now: [generation notes](../technical/generation.md#jobs).
 
 1. **Requeue.** The scheduler keeps no reference to a running job's track (R18b), so a cancelled batch job cannot be put back today. `RunningJob` keeps settings, origin and a `preempted` flag. `StemService::setTrackLoader()`, set in `coreservices.cpp` next to `setWaveformCleanup` (about 3 guarded lines, the one new seam), loads the track again by id. A preempted job that ends as `Cancelled` returns to the head of the batch queue. It is dropped with a log line if the track cannot be loaded. It is not requeued after a user cancel, after it succeeded anyway, or during `stop()`.
 2. **Deck settings.** No `deck_preset` preference (P2-D19). `deckGenerationSettingsFromConfig()` takes provider, device, codec and segment from the preferences, always uses preset `default`, and ignores `generator_model`. The reason for preemption is a quality job of 2.5 to 3.5 minutes, not 13.
@@ -68,7 +70,7 @@ The design is in [hot-swap.md](../architecture/hot-swap.md). §6.1 to §6.3 desc
 - **P2-2a:** the specialists must report their own model id, for example `htdemucs_ft_specialists`. Otherwise old `htdemucs_ft` entries pass as the new preset. Progress must not go back between the three model runs. Reference script: `ft_specialists.py` in the raw data of the [experiment log](../reports/experiments.md). The residual (§8.3) is done.
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
-- **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. Still to come: the loader of P2-1, and E5 and E6 in P2-4.
+- **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.
 - **Acceptance (§6.5, §11.1):** "G1 to G9 repeated" now means "no worse than the variant B report in the same session against the same baseline", with the criteria of P2-D29 to P2-D31 and the accepted failures of P2-D37. The B3 run also needs seeks and hotcue jumps on a stem deck with keylock: a plain R2 seek at 48 kHz took up to 20.1 of 21.3 ms.
 - **Timing runs:** log processor speed and power state with each run. Sessions differ by a factor of two for an unknown reason.
 
@@ -519,6 +521,7 @@ Estimates. "Lines" counts guarded code lines including the `#ifdef` pair.
 | E7 | `src/preferences/dialog/…` | none (the new options live in the fork's `DlgPrefStems`) | 0 | | | |
 | E8 | `res/controllers/Numark-Mixtrack-2-Stems-scripts.js` (new file, P2-D27) | Stem pads, solo, hold-and-turn, state modes | ~220 | run-time check | controller | Part (a), U6 |
 | E9 | `res/controllers/Numark Mixtrack 2 Stems.midi.xml` (new file, P2-D27) | 8 sample-pad inputs to script bindings; 8 sampler LED outputs removed | 16 entries | none possible | controller | Part (a), U6 |
+| E10 | `src/coreservices.cpp` | P2-1, measured: `setTrackLoader()` inside the existing guard (P2-D40) | 3 | `__STEM_CACHE__` | GUI | no |
 
 Engine and mixer total (E1–E5): about 97 guarded lines against a budget of 120 (G7).
 
@@ -659,5 +662,6 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D44 | Double Shift switches the pads of the Mixtrack Pro II stem mapping between stems and samplers. Supersedes "there is no manual layer switch" in §9.4. | binding | user |
 | P2-D45 | Versions of Python, packages, tools and models are fixed. The package can be built with an offline cache. | binding | user |
 | P2-D46 | Deck jobs, accepted on 2026-12-15: (1) a batch job of the same track with another preset stays queued and runs later, and its quality entry is preferred at the next load; (2) when the track of a queued deck job leaves all decks, the job is dropped if auto-generate asked for it and moves to the head of the batch queue if the user pressed the button, while a running job finishes; (3) auto-generate also reacts when a track starts without a press of play (AutoDJ, deck clone, load onto a playing deck), but never to cue preview; (4) with the device set to CPU, deck jobs wait until no deck plays, unless a preference allows them. Closes Q11 to Q14. | binding | user |
+| P2-D47 | Choices made while building P2-1, where the plan was silent. (1) The CPU preference is `[Stems],deck_cpu_jobs_during_playback`, default off, with a checkbox. (2) A deck job that waits for the CPU rule does not cancel a batch job until it may run. (3) Auto-generate decides once per load, at the first start; after a failure or a cancel it leaves the track alone until Mixxx is restarted. (4) State 1 wins over 7 and 6: usable stems count, also while a batch job makes better ones. (5) Only decks count for "left all decks", not samplers and preview decks. (6) `deck_jobs_during_playback` is not built, because it is only needed if G6 fails. | WEAK, open to the user | implementing agent |
 
 > AI-generated: this text was autonomously generated by an AI agent.

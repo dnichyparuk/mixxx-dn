@@ -51,6 +51,7 @@ if(STEM_CACHE)
   set(
     STEM_CACHE_SERVICE_SOURCES
     src/stems/stemservice.cpp
+    src/stems/stemdeckcontrols.cpp
     src/stems/scheduler/stemreverifier.cpp
   )
   set(
@@ -77,6 +78,8 @@ if(STEM_CACHE)
     src/test/stems/stemwaveformjob_test.cpp
     src/test/stems/stemreverify_test.cpp
     src/test/stems/stemautopause_test.cpp
+    src/test/stems/stemdeckcontrols_test.cpp
+    src/test/stems/stemautogenerate_test.cpp
     src/test/stems/stempublish_test.cpp
     src/test/stems/dlgprefstems_test.cpp
     src/test/stems/stemproviderselftest_test.cpp

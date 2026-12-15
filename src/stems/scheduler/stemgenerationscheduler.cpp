@@ -434,6 +434,10 @@ void StemGenerationScheduler::updateStatusFromJobs(TrackId trackId) {
     } else {
         // Recomputed from the bindings.
         setStatus(trackId, StemCacheStatus::State::None, QString());
+        if (m_pendingPublications.contains(trackId)) {
+            // Waited for the job that is gone now.
+            flushPendingPublications();
+        }
     }
 }
 
@@ -561,8 +565,7 @@ void StemGenerationScheduler::flushPendingPublications() {
         }
         if (isScheduled(trackId)) {
             // The other job of the track (P2-D46) hides the Cached status. It
-            // is published with that job, or by a later flush if that job
-            // does not succeed.
+            // is published when that job ends or is cancelled.
             continue;
         }
         m_pendingPublications.remove(trackId);

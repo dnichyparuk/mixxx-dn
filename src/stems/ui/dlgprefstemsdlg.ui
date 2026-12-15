@@ -76,7 +76,7 @@
       <item row="4" column="0" colspan="3">
        <widget class="QCheckBox" name="pauseDuringPlayback">
         <property name="text">
-         <string>Pause stem generation while a deck is playing</string>
+         <string>Pause batch stem generation while a deck is playing (jobs started from a deck continue)</string>
         </property>
        </widget>
       </item>
@@ -84,6 +84,20 @@
        <widget class="QCheckBox" name="autoWaveform">
         <property name="text">
          <string>Generate stem waveforms automatically</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0" colspan="3">
+       <widget class="QCheckBox" name="autoGenerateOnPlay">
+        <property name="text">
+         <string>Generate missing stems when a track starts playing on a deck</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="0" colspan="3">
+       <widget class="QCheckBox" name="deckCpuJobsDuringPlayback">
+        <property name="text">
+         <string>With the CPU as device, start jobs from a deck also while a deck is playing</string>
         </property>
        </widget>
       </item>

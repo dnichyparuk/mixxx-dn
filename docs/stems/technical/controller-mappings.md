@@ -17,6 +17,35 @@ Stem order: 1 drums, 2 bass, 3 other, 4 vocals.
 - A control that may not exist in this build has to be checked before use.
 - `[Mixer Profile],stem_auto_reset` resets mute and volume at load. A script that keeps its own solo state must follow that.
 
+## Generation controls
+
+Made by `StemDeckControls` for every deck, only in builds with the stem cache. Samplers and preview decks do not have them.
+
+| Control | Meaning |
+|---|---|
+| `[ChannelN],stem_generate` | Push button. Requests stems for the loaded track, ahead of all batch jobs |
+| `[ChannelN],stem_gen_cancel` | Push button. Cancels the deck job of the loaded track, never a batch job |
+| `[ChannelN],stem_gen_state` | Read only, see below |
+| `[ChannelN],stem_gen_progress` | Read only, 0 to 1; 0 while no percentage is known |
+
+| State | Meaning | `stem_generate` |
+|---|---|---|
+| 0 | No stems | Starts a job |
+| 1 | Cached, but the deck plays the original | Nothing until the swap is finished (P2-4) |
+| 2 | Deck job queued | Nothing |
+| 3 | Deck job running | Nothing |
+| 4 | Pre-warming, reserved for P2-4 | |
+| 5 | The deck plays stems | Nothing |
+| 6 | The last job failed | Tries again |
+| 7 | Queued or running as a batch job | Makes it a deck job |
+
+- The first match counts, in the order 5, 3, 2, 1, 7, 6, 0. A track with usable stems shows 1, also while a batch job makes better ones.
+- `stem_generate` does nothing for a bypassed track, a native stem file, a track that is not in the library, and with the cache switched off.
+- Progress is also given in state 7.
+- The same track on two decks shows one job on both, and either deck can cancel it.
+- The controls exist until the engine closes, but after the shutdown of the stem service the buttons do nothing.
+- Known gap: in state 7 the Mixtrack Pro II mapping ignores Shift + pad. The button in the engine would promote the job.
+
 ## Files
 
 - Never change an existing mapping. Copy it, with its own XML name and script file: upstream merges stay clean and the original remains available.

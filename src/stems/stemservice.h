@@ -32,6 +32,7 @@ namespace stems {
 
 class StemGenerationScheduler;
 class StemGeneratorRegistry;
+class StemDeckControls;
 class StemLibraryStatusAdapter;
 struct StemReverifyResult;
 
@@ -61,7 +62,8 @@ struct StemReverifyResult;
 ///   After each commit the worker evicts to the quota (enforceQuota()).
 /// - Slice 1A-3: bindToPlayers() (GUI thread) watches `[ChannelN],play` of
 ///   the decks for the auto-pause (R9) and binds the scheduler to PlayerInfo
-///   for the deferred publication (R18e). When the stems of a track are
+///   for the deferred publication (R18e). It also creates the generation
+///   controls of the decks (P2-1, see StemDeckControls). When the stems of a track are
 ///   ready and it is loaded nowhere, analyzeTracks() requests a stem waveform
 ///   job (plan 5, R3).
 class StemService : public QObject, public IStemResolver {
@@ -93,10 +95,17 @@ class StemService : public QObject, public IStemResolver {
     /// double, default kDefaultCacheQuotaGb: LRU eviction after each commit.
     static const ConfigKey kCacheQuotaGbConfigKey;
     static constexpr double kDefaultCacheQuotaGb = 10.0;
-    /// bool, default false: hold back the next generation job while any deck
-    /// is playing (R9, OQ-8). Read whenever a deck starts or stops and by
-    /// setPauseDuringPlayback() / reloadGenerationSettings().
+    /// bool, default false: hold back the next batch job while any deck is
+    /// playing (R9, OQ-8). Does not affect deck jobs (P2-1). Read whenever a
+    /// deck starts or stops and by setPauseDuringPlayback() /
+    /// reloadGenerationSettings().
     static const ConfigKey kPauseDuringPlaybackConfigKey;
+    /// bool, default false: generate the stems of a track without stems when
+    /// it starts to play on a deck (P2-D20, P2-D41).
+    static const ConfigKey kAutoGenerateOnPlayConfigKey;
+    /// bool, default false: with the device "cpu", start deck jobs also while
+    /// a deck is playing. Otherwise they wait until no deck plays (P2-D46).
+    static const ConfigKey kDeckCpuJobsDuringPlaybackConfigKey;
     /// bool, default true: request a stem waveform job when the stems of a
     /// track are ready (also needs [Library],EnableWaveformGenerationWithAnalysis,
     /// R3).
@@ -154,6 +163,11 @@ class StemService : public QObject, public IStemResolver {
     /// overlap of the preset for the built-in CLI profiles.
     static StemGenerationSettings generationSettingsFromConfig(
             const UserSettingsPointer& pConfig);
+    /// The same for deck jobs: always the preset "default" (P2-D19), and
+    /// [Stems],generator_model is ignored. Provider, device, codec and
+    /// segment come from the preferences.
+    static StemGenerationSettings deckGenerationSettingsFromConfig(
+            const UserSettingsPointer& pConfig);
     /// The profile id (StemCacheImportOptions::profileId() form,
     /// "provider|model|codec|stem_format_version") that a generation job
     /// with these settings commits (OQ-10 active profile).
@@ -193,7 +207,7 @@ class StemService : public QObject, public IStemResolver {
     /// [Stems],pause_during_playback, applied immediately.
     bool isPauseDuringPlayback() const;
     void setPauseDuringPlayback(bool pauseDuringPlayback);
-    /// True while the auto-pause holds back the next generation job.
+    /// True while the auto-pause holds back the next batch job.
     bool isAutoPaused() const {
         return m_autoPaused;
     }
@@ -217,6 +231,10 @@ class StemService : public QObject, public IStemResolver {
     /// deleteCachedStems() and by the scheduler. Default:
     /// GlobalTrackCacheLocker::lookupTrackById(). For tests.
     void setTrackLookup(TrackLookup trackLookup);
+    /// Loads a track from the library by id (P2-D40), so that a batch job
+    /// that was cancelled for a deck can be queued again. Set by
+    /// CoreServices, called on the GUI thread before shutdown() only.
+    void setTrackLoader(TrackLookup trackLoader);
     /// Deletes stored waveform analyses after an eviction or Delete Cached
     /// Stems (plan 5). Set by CoreServices (see libraryWaveformCleanup());
     /// without it stored waveforms are left alone. Any thread.
@@ -261,6 +279,10 @@ class StemService : public QObject, public IStemResolver {
     /// True if the track has a binding to a usable (not corrupted) entry, in
     /// any profile, regardless of the enabled and bypass state.
     bool hasCachedStems(TrackId trackId) const;
+    /// Whether a deck may request stems for the track: the cache is enabled
+    /// and the track has an id, no usable cached stems, is not bypassed and
+    /// not a native stem file. False after shutdown().
+    bool canRequestDeckStems(const TrackPointer& pTrack) const;
     /// The 4 StemInfos that may be primed onto a Track before it is loaded
     /// (R5): non-empty only if the cache is enabled, the track is not
     /// bypassed, its snapshot status is Cached, and the preferred binding
@@ -365,7 +387,8 @@ class StemService : public QObject, public IStemResolver {
   private:
     /// Recreates the `[ChannelN],play` proxies for the current deck count.
     void rebuildDeckPlayProxies();
-    /// Suspends or resumes the scheduler from the play state of the decks.
+    /// Holds back or releases batch jobs and deck jobs on the CPU from the
+    /// play state of the decks.
     void updateAutoPause();
     /// GUI thread: StemGenerationScheduler::stemWaveformDue().
     void onStemWaveformDue(TrackId trackId);
@@ -424,6 +447,8 @@ class StemService : public QObject, public IStemResolver {
     QSet<TrackId> m_stemWaveformResetPending;
     /// Declared last: destroyed first, while the scheduler still exists.
     std::unique_ptr<StemLibraryStatusAdapter> m_pStatusAdapter;
+    /// From bindToPlayers() on.
+    std::unique_ptr<StemDeckControls> m_pDeckControls;
 };
 
 } // namespace stems

@@ -13,6 +13,43 @@
 - Demucs works at 44.1 kHz. The wrapper resamples back and fits the result to the exact frame count of the input.
 - Mixxx starts the wrapper with `python` from `PATH`, so the Demucs environment and ffmpeg must be on `PATH`.
 
+## Jobs
+
+Overview: [architecture/overview.md](../architecture/overview.md#deck-jobs-and-batch-jobs). All of this runs on the GUI thread; the worker thread only gets one job at a time.
+
+**Settings of a deck job:** preset `default`; `[Stems],generator_model` is ignored. Provider, device, codec and segment come from the preferences.
+
+| Event | What happens |
+|---|---|
+| Deck job, a batch job is running | The batch job is cancelled and queued again at the head of the batch jobs, with its own settings |
+| The batch job was cancelled by the user as well, or finished anyway | It is not queued again |
+| Its track is no longer in memory | Loaded again from the library. If that fails, the job is dropped with a log line |
+| Deck request for a track that waits as a batch job | Equal settings: that job is promoted. Other settings: both jobs stay, the batch job runs later |
+| Deck request for a track whose batch job is running | Equal settings: the job goes on as a deck job. Other settings: cancelled and queued again |
+| The track leaves all decks while its deck job waits | Dropped if auto-generate asked for it; moved to the head of the batch jobs if the user pressed the button |
+| The track leaves all decks while its deck job runs | The job finishes |
+| Device is the CPU and any deck plays | Deck jobs wait, unless a preference allows them. They do not stop a batch job while they wait |
+
+- A deck job does not wait for maintenance tasks that are due. **A task that is already running cannot be interrupted**, and a re-verification decodes a whole track. The fingerprint step cannot be interrupted either, but it reads only 10 seconds of audio: about 30 to 50 ms (E18).
+- If the batch job of a track fails after its deck job succeeded, while the track is still loaded, the pending publication is dropped. The stems are used at the next load, but no stem waveform is requested for them.
+- The CPU rule looks only at the device setting `cpu`. Batch jobs on the CPU follow only `pause_during_playback`.
+- Stems get a "pending publication" while the track is on a deck. With two jobs for a track it has to survive until the second one has ended.
+- "Default" and "fast" use the same model, and therefore the same cache entry. A "fast" batch job after a "default" deck job does the work for nothing.
+
+| Preference in `[Stems]` | Default | Meaning |
+|---|---|---|
+| `auto_generate_on_play` | off | Deck job for a track without stems when it starts on a deck |
+| `deck_cpu_jobs_during_playback` | off | With the device `cpu`, deck jobs also run while a deck plays |
+| `pause_during_playback` | off | Holds back batch jobs only |
+
+### Auto-generate on play
+
+- Looks at `[ChannelN],play_latched`, not at `play`, which a cue preview sets as well.
+- Decides once per load, at the first start. Skips tracks with usable stems or a job, bypassed tracks, native stem files and tracks without an id.
+- After a failure or a cancel by the user it leaves the track alone until Mixxx is restarted. The button still works.
+- The engine sets `play_latched` before `play`, and for a track loaded onto a playing deck before the track is announced. The decision is therefore made from the event loop, after a change of either. Without this, a CPU job would start before the CPU rule sees the playing deck.
+- Known gap, from Mixxx itself: `play_stutter` pressed during a cue or hotcue preview keeps the deck playing, but `play_latched` stays 0. Auto-generate misses this start. Goto-and-play during a preview works.
+
 ## Models and speed
 
 Measured on a GeForce MX450 (2 GB) with a track of 5:01:

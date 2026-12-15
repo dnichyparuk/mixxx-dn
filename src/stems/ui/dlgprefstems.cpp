@@ -129,6 +129,10 @@ void DlgPrefStems::slotUpdate() {
             m_pConfig->getValue(StemService::kPauseDuringPlaybackConfigKey, false));
     m_pUi->autoWaveform->setChecked(
             m_pConfig->getValue(StemService::kAutoWaveformConfigKey, true));
+    m_pUi->autoGenerateOnPlay->setChecked(
+            m_pConfig->getValue(StemService::kAutoGenerateOnPlayConfigKey, false));
+    m_pUi->deckCpuJobsDuringPlayback->setChecked(
+            m_pConfig->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
 
     setComboByData(m_pUi->providerCombo,
             m_pConfig->getValue(StemService::kGeneratorProviderConfigKey, kDefaultProvider)
@@ -161,6 +165,10 @@ void DlgPrefStems::slotApply() {
     m_pConfig->setValue(
             StemService::kPauseDuringPlaybackConfigKey, m_pUi->pauseDuringPlayback->isChecked());
     m_pConfig->setValue(StemService::kAutoWaveformConfigKey, m_pUi->autoWaveform->isChecked());
+    m_pConfig->setValue(
+            StemService::kAutoGenerateOnPlayConfigKey, m_pUi->autoGenerateOnPlay->isChecked());
+    m_pConfig->setValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey,
+            m_pUi->deckCpuJobsDuringPlayback->isChecked());
     m_pConfig->set(StemService::kGeneratorProviderConfigKey,
             ConfigValue(m_pUi->providerCombo->currentData().toString()));
     m_pConfig->set(StemService::kGeneratorPresetConfigKey,
@@ -192,6 +200,8 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->quotaSpin->setValue(StemService::kDefaultCacheQuotaGb);
     m_pUi->pauseDuringPlayback->setChecked(false);
     m_pUi->autoWaveform->setChecked(true);
+    m_pUi->autoGenerateOnPlay->setChecked(false);
+    m_pUi->deckCpuJobsDuringPlayback->setChecked(false);
     setComboByData(m_pUi->providerCombo, kDefaultProvider);
     setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
     m_pUi->modelEdit->clear();

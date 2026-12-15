@@ -200,6 +200,31 @@ Context that matters when the numbers are used again:
 - **Decision:** the scripts stay as they are.
 - **What it does not show:** another computer, a clean Windows, the winget install of uv and ffmpeg, `-Cpu`, or Mixxx started from the unpacked package.
 
+## Deck jobs
+
+### E18. Do the rules of P2-1 hold, and what does `play_latched` do? (12-15, 19:50 to 20:50)
+
+- **Questions:** does `play_latched` change at every start that auto-generate needs, and not at a preview? Does each test fail when its rule is broken? How long does a deck job wait for the fingerprint step?
+- **Setup:** RelWithDebInfo build, mains power, development computer. Decks and engine are the real ones, driven without a sound device. The generator is a fake that copies a fixture file. For the second question a temporary build could switch off one of 37 rules at a time; 50 tests ran for each.
+
+| Start | `play_latched` |
+|---|---|
+| Play, deck clone, load onto a playing deck | 1 |
+| Cue preview, CUE held, hotcue preview | stays 0 |
+| Play, hotcue or cue goto-and-play during a preview | 1 |
+| `play_stutter` during a preview | **stays 0, although the deck goes on playing** |
+
+- **Result, rules:** 34 of the 37 switched-off rules made at least one test fail.
+    - The trigger for a newly announced track was not covered: with real decks `play_latched` changed once more after the load. A test with plain controls was added. It fails without the trigger.
+    - Two are not shown by a test, because other code gives the same protection: the check for "stopped" before the next job starts, and the disconnecting of the deck controls at shutdown.
+- **Result, waiting time:** 31 to 32 ms for a 5-minute WAV and 31 to 47 ms for an MP3 of the same length, 5 runs each, from the request to the start of the deck job. The clock steps by about 16 ms.
+- **Failed attempts:**
+    - The first tests with real decks timed out. A track only finishes loading while the engine runs.
+    - The first measurement of the waiting time cancelled the job before the fingerprint step had begun, so it showed nothing. It was repeated with the request 20 ms after the start of that step.
+- **Regression without the hot-swap suite:** 1618 passed and 3 failed in `build` (51 new tests), 1371 and 3 in `build-nocache`. The three are the known ones. The hot-swap suite was not run.
+- **Decision:** auto-generate stays on `play_latched`. The gap with `play_stutter` is documented and not fixed.
+- **What it does not show:** a real generator (how fast it stops when a deck job cancels it, and the load on the GPU), Mixxx with a sound device, AutoDJ itself (only its way of setting `play`), and a controller.
+
 ## Controller mappings
 
 ### E15. Simulated Mixtrack Pro II and MixTrack Go (12-14 to 12-15)

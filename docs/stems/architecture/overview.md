@@ -10,9 +10,10 @@ Short version of [the design document](plugin-cache-architecture.md), with the d
 |---|---|
 | `istemresolver.h`, `stemsubstitution.*` | The only interface `SoundSourceProxy` knows, and the hook that opens a cached stem file |
 | `stemservice.*` | Owns the module's lifecycle; single entry point for `CoreServices` |
+| `stemdeckcontrols.*` | Generation controls of each deck, and auto-generate on play |
 | `cache/` | Database, in-memory index, leases, validation, alignment check, audio fingerprint |
 | `providers/` | Runs the external generator and reads its progress; process tree control |
-| `scheduler/` | Job queue, worker thread, re-verification |
+| `scheduler/` | Job queue with priority for decks, worker thread, re-verification |
 | `ui/` | Preferences page, track menu, library status |
 | `engine/` | Hot-swap prototype, off by default. See [hot-swap.md](hot-swap.md) |
 
@@ -25,6 +26,17 @@ Short version of [the design document](plugin-cache-architecture.md), with the d
 3. **Everything else** (analysis, export, tag editing, samplers) opens without the flag and always gets the original. The one exception is the analyzer job that builds the stem waveform.
 
 Substitution is opt-in so that a forgotten caller gets the original, never a stem file.
+
+## Deck jobs and batch jobs
+
+A **deck job** is requested for a track on a deck, by a button or by auto-generate. A **batch job** comes from the library menu. One worker runs one job at a time.
+
+- Deck jobs run first, in order of request. A running batch job is cancelled for them and goes back to the head of the batch queue with its settings. It starts again from zero.
+- Deck jobs always use the preset `default`. Batch jobs use the preset from the preferences.
+- A track can have one deck job and one batch job with other settings. With equal settings there is only one job, and the deck gets it.
+- Batch jobs can be paused during playback. Deck jobs run during playback, except on the CPU.
+
+The rules in detail: [technical/generation.md](../technical/generation.md#jobs). The controls: [technical/controller-mappings.md](../technical/controller-mappings.md#generation-controls).
 
 ## Cache model
 

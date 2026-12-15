@@ -67,6 +67,7 @@ class FixtureCopyProvider : public StemGeneratorProvider {
         {
             const std::lock_guard lock(m_mutex);
             m_lastRequest = request;
+            m_requests.append(request);
             m_inputFileSize = QFileInfo(request.inputFilePath).size();
             if (m_onGenerate) {
                 m_onGenerate(request);
@@ -102,7 +103,7 @@ class FixtureCopyProvider : public StemGeneratorProvider {
         }
         progressCb(1.0f, QStringLiteral("done"));
         result.status = StemGeneratorStatus::Succeeded;
-        result.resolvedModelId = QStringLiteral("test");
+        result.resolvedModelId = request.modelId;
         result.providerVersion = version();
         return result;
     }
@@ -114,6 +115,10 @@ class FixtureCopyProvider : public StemGeneratorProvider {
     StemGenerationRequest lastRequest() const {
         const std::lock_guard lock(m_mutex);
         return m_lastRequest;
+    }
+    QList<StemGenerationRequest> requests() const {
+        const std::lock_guard lock(m_mutex);
+        return m_requests;
     }
     qint64 inputFileSize() const {
         const std::lock_guard lock(m_mutex);
@@ -129,6 +134,7 @@ class FixtureCopyProvider : public StemGeneratorProvider {
     const QString m_fixturePath;
     mutable std::mutex m_mutex;
     StemGenerationRequest m_lastRequest;
+    QList<StemGenerationRequest> m_requests;
     qint64 m_inputFileSize = 0;
     std::function<void(const StemGenerationRequest&)> m_onGenerate;
 };
@@ -179,6 +185,21 @@ class StemGenerationTestBase : public MixxxTest, public ::SoundSourceProviderReg
         settings.device = QStringLiteral("cpu");
         settings.codec = QStringLiteral("alac");
         m_pScheduler->setSettings(settings);
+        m_pScheduler->setDeckSettings(settings);
+        QObject::connect(m_pWorker.get(),
+                &StemGenerationWorker::jobStarted,
+                m_pScheduler.get(),
+                [this](quint64, TrackId trackId) {
+                    m_startedTracks.append(trackId);
+                });
+        m_pWorker->setAfterCommit([this](const QString&) {
+            if (m_blockAfterCommit.load()) {
+                m_committed.store(true);
+                while (m_blockAfterCommit.load()) {
+                    QThread::msleep(2);
+                }
+            }
+        });
         m_pScheduler->setTrackLookup([this](TrackId trackId) -> TrackPointer {
             return m_liveTracks.value(trackId).lock();
         });
@@ -203,6 +224,15 @@ class StemGenerationTestBase : public MixxxTest, public ::SoundSourceProviderReg
         return pTrack;
     }
 
+    /// A further copy of the original. Identical audio: shares the cache
+    /// entry, but has its own binding.
+    TrackPointer newTrackCopy(TrackId trackId) {
+        const QString path = m_tempDir.filePath(
+                QStringLiteral("music/copy%1.wav").arg(trackId.toString()));
+        mixxxtest::copyFile(m_originalPath, path);
+        return newTrack(path, trackId);
+    }
+
     QStringList tmpDirContent() const {
         return QDir(m_pManager->tmpDir())
                 .entryList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
@@ -218,6 +248,10 @@ class StemGenerationTestBase : public MixxxTest, public ::SoundSourceProviderReg
     std::shared_ptr<StemGeneratorRegistry> m_pRegistry;
     std::unique_ptr<StemGenerationWorker> m_pWorker;
     std::unique_ptr<StemGenerationScheduler> m_pScheduler;
+    /// In the order in which the worker started the jobs.
+    QList<TrackId> m_startedTracks;
+    std::atomic<bool> m_blockAfterCommit = false;
+    std::atomic<bool> m_committed = false;
 };
 
 class StemGenerationSchedulerTest : public StemGenerationTestBase {
@@ -228,6 +262,57 @@ class StemGenerationSchedulerTest : public StemGenerationTestBase {
         m_pScheduler->setTrackLoadedPredicate([](const TrackPointer&) {
             return false;
         });
+    }
+};
+
+/// Deck jobs (P2-1): priority, preemption and the rules of P2-D46.
+class StemDeckJobTest : public StemGenerationSchedulerTest {
+  protected:
+    using DeckRequester = StemGenerationScheduler::DeckRequester;
+    using TrackJob = StemGenerationScheduler::TrackJob;
+
+    /// Batch jobs use other settings than deck jobs.
+    void useQualityForBatch() {
+        StemGenerationSettings settings = m_pScheduler->settings();
+        settings.preset = QStringLiteral("quality");
+        settings.modelId = QStringLiteral("test-quality");
+        m_pScheduler->setSettings(settings);
+    }
+
+    /// Schedules a batch job and waits until its provider runs (blocked).
+    void runBlockedBatchJob(const TrackPointer& pTrack) {
+        m_pProvider->m_block.store(true);
+        ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
+        const TrackId trackId = pTrack->getId();
+        ASSERT_TRUE(waitFor([&] {
+            return m_pProvider->m_started.load() &&
+                    m_pScheduler->status(trackId).state == StemCacheStatus::State::Generating;
+        }));
+    }
+
+    bool requestDeck(
+            const TrackPointer& pTrack, DeckRequester requester = DeckRequester::User) {
+        return m_pScheduler->scheduleDeckJob(pTrack, requester);
+    }
+
+    bool waitUntilIdle() {
+        return waitFor([&] {
+            return !m_pScheduler->isRunning() && m_pScheduler->queuedCount() == 0;
+        });
+    }
+
+    QString modelIdOf(const StemCacheManager::LookupResult& lookup) const {
+        const auto entry = m_pManager->index()->entry(lookup.binding.cacheKey);
+        return entry ? entry->modelId : QString();
+    }
+
+    QStringList requestedPresets() const {
+        QStringList presets;
+        const auto requests = m_pProvider->requests();
+        for (const auto& request : requests) {
+            presets.append(request.preset);
+        }
+        return presets;
     }
 };
 
@@ -460,6 +545,366 @@ TEST_F(StemGenerationSchedulerTest, MaintenanceTaskRunsBetweenGenerationJobs) {
                       QStringLiteral("maintenance"),
                       QStringLiteral("generate")}),
             order);
+}
+
+TEST_F(StemDeckJobTest, DeckJobJumpsBatchQueue) {
+    const TrackId kFirstId(QVariant(50)), kBatchA(QVariant(51)), kBatchB(QVariant(52));
+    const TrackId kDeckA(QVariant(53)), kDeckB(QVariant(54));
+    const auto pFirst = newTrackCopy(kFirstId);
+    const auto pBatchA = newTrackCopy(kBatchA);
+    const auto pBatchB = newTrackCopy(kBatchB);
+    const auto pDeckA = newTrackCopy(kDeckA);
+    const auto pDeckB = newTrackCopy(kDeckB);
+    m_pProvider->m_block.store(true);
+    ASSERT_TRUE(requestDeck(pFirst));
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pBatchA));
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pBatchB));
+    ASSERT_TRUE(requestDeck(pDeckA));
+    ASSERT_TRUE(requestDeck(pDeckB));
+    EXPECT_EQ(TrackJob::DeckJobQueued, m_pScheduler->trackJob(kDeckA));
+    EXPECT_EQ(TrackJob::BatchJob, m_pScheduler->trackJob(kBatchA));
+    EXPECT_FALSE(requestDeck(pDeckA));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_started.load(); }));
+    // Deck jobs do not preempt each other and run in order of request.
+    EXPECT_FALSE(m_pProvider->m_sawCancel.load());
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kFirstId, kDeckA, kDeckB, kBatchA, kBatchB}), m_startedTracks);
+}
+
+TEST_F(StemDeckJobTest, DeckJobPromotesQueuedBatchJob) {
+    m_pScheduler->suspend();
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    const auto pOther = newTrack(m_otherPath, kOtherTrackId);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pOther));
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
+    ASSERT_TRUE(requestDeck(pTrack));
+    EXPECT_EQ(1, m_pScheduler->queuedCount());
+    EXPECT_EQ(TrackJob::DeckJobQueued, m_pScheduler->trackJob(kTrackId));
+    m_pScheduler->resume();
+    ASSERT_TRUE(waitUntilIdle());
+    // One job for the track, and it ran first.
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId}), m_startedTracks);
+}
+
+TEST_F(StemDeckJobTest, DeckJobRunsWhileSuspendedAndBatchJobStaysSuspended) {
+    m_pScheduler->suspend();
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pBatch));
+    EXPECT_FALSE(m_pScheduler->isRunning());
+    ASSERT_TRUE(requestDeck(pDeck));
+    EXPECT_TRUE(m_pScheduler->isRunning());
+    ASSERT_TRUE(waitFor([&] { return !m_pScheduler->isRunning(); }));
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kOtherTrackId).state);
+    EXPECT_EQ(TrackJob::BatchJob, m_pScheduler->trackJob(kTrackId));
+    EXPECT_EQ((QList<TrackId>{kOtherTrackId}), m_startedTracks);
+    m_pScheduler->resume();
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kOtherTrackId, kTrackId}), m_startedTracks);
+}
+
+TEST_F(StemDeckJobTest, PreemptedBatchJobIsRequeuedAtHeadWithItsSettings) {
+    useQualityForBatch();
+    const TrackId kDeckId(QVariant(50));
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pNextBatch = newTrack(m_otherPath, kOtherTrackId);
+    const auto pDeck = newTrackCopy(kDeckId);
+    runBlockedBatchJob(pBatch);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pNextBatch));
+    // Must not be used for the job that is queued again.
+    StemGenerationSettings changed = m_pScheduler->settings();
+    changed.preset = QStringLiteral("changed");
+    m_pScheduler->setSettings(changed);
+
+    QSignalSpy cancelledSpy(m_pScheduler.get(), &StemGenerationScheduler::jobCancelledByUser);
+    ASSERT_TRUE(requestDeck(pDeck));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kDeckId, kTrackId, kOtherTrackId}), m_startedTracks);
+    EXPECT_EQ((QStringList{QStringLiteral("quality"),
+                      QString(),
+                      QStringLiteral("quality"),
+                      QStringLiteral("quality")}),
+            requestedPresets());
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kTrackId).state);
+    EXPECT_TRUE(cancelledSpy.isEmpty());
+}
+
+TEST_F(StemDeckJobTest, PreemptedJobWhoseTrackIsNotAliveIsReloaded) {
+    auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    QList<TrackId> loaded;
+    m_pScheduler->setTrackLoader([&](TrackId trackId) {
+        loaded.append(trackId);
+        return newTrack(m_originalPath, trackId);
+    });
+    runBlockedBatchJob(pBatch);
+    pBatch.reset();
+    ASSERT_FALSE(m_liveTracks.value(kTrackId).lock());
+    ASSERT_TRUE(requestDeck(pDeck));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId}), loaded);
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId, kTrackId}), m_startedTracks);
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kTrackId).state);
+}
+
+TEST_F(StemDeckJobTest, PreemptedJobWhoseTrackCannotBeLoadedIsDropped) {
+    auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    m_pScheduler->setTrackLoader([](TrackId) { return TrackPointer(); });
+    runBlockedBatchJob(pBatch);
+    pBatch.reset();
+    ASSERT_TRUE(requestDeck(pDeck));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId}), m_startedTracks);
+    EXPECT_EQ(StemCacheStatus::State::None, m_pScheduler->status(kTrackId).state);
+}
+
+TEST_F(StemDeckJobTest, UserCancelDuringPreemptionIsNotRequeued) {
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    runBlockedBatchJob(pBatch);
+    ASSERT_TRUE(requestDeck(pDeck));
+    // The result of the preempted job is delivered by the event loop only.
+    m_pScheduler->cancelTrack(kTrackId);
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId}), m_startedTracks);
+    EXPECT_EQ(StemCacheStatus::State::None, m_pScheduler->status(kTrackId).state);
+}
+
+TEST_F(StemDeckJobTest, JobThatFinishesDespiteCancelIsNotRequeued) {
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    m_blockAfterCommit.store(true);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pBatch));
+    ASSERT_TRUE(waitFor([&] { return m_committed.load(); }));
+    ASSERT_TRUE(requestDeck(pDeck));
+    m_blockAfterCommit.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId}), m_startedTracks);
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kTrackId).state);
+}
+
+TEST_F(StemDeckJobTest, SecondDeckJobDuringPreemptionJustQueues) {
+    const TrackId kSecondId(QVariant(50));
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    const auto pSecond = newTrackCopy(kSecondId);
+    runBlockedBatchJob(pBatch);
+    ASSERT_TRUE(requestDeck(pDeck));
+    ASSERT_TRUE(requestDeck(pSecond));
+    EXPECT_EQ(2, m_pScheduler->queuedCount());
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId, kSecondId, kTrackId}), m_startedTracks);
+}
+
+TEST_F(StemDeckJobTest, DeckRequestForRunningBatchJobOfSameTrackKeepsEqualJob) {
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    runBlockedBatchJob(pTrack);
+    EXPECT_EQ(TrackJob::BatchJob, m_pScheduler->trackJob(kTrackId));
+    ASSERT_TRUE(requestDeck(pTrack));
+    EXPECT_EQ(TrackJob::DeckJobRunning, m_pScheduler->trackJob(kTrackId));
+    EXPECT_EQ(0, m_pScheduler->queuedCount());
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ(1, m_pProvider->m_callCount.load());
+    EXPECT_FALSE(m_pProvider->m_sawCancel.load());
+}
+
+TEST_F(StemDeckJobTest, DeckRequestForRunningBatchJobOfSameTrackWithOtherSettings) {
+    useQualityForBatch();
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    runBlockedBatchJob(pTrack);
+    ASSERT_TRUE(requestDeck(pTrack));
+    EXPECT_EQ(TrackJob::DeckJobQueued, m_pScheduler->trackJob(kTrackId));
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QStringList{QStringLiteral("quality"), QString(), QStringLiteral("quality")}),
+            requestedPresets());
+    // Both results exist.
+    EXPECT_EQ(2, m_pManager->index()->bindingsForTrack(kTrackId).size());
+}
+
+TEST_F(StemDeckJobTest, QueuedBatchJobWithOtherSettingsStaysAndRunsLater) {
+    useQualityForBatch();
+    m_pScheduler->suspend();
+    QSignalSpy publishedSpy(m_pScheduler.get(), &StemGenerationScheduler::trackStemsPublished);
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
+    ASSERT_TRUE(requestDeck(pTrack));
+    ASSERT_TRUE(waitFor([&] { return !m_pScheduler->isRunning(); }));
+    // The deck job is done, the batch job still waits.
+    EXPECT_EQ(1, m_pScheduler->queuedCount());
+    EXPECT_EQ(TrackJob::BatchJob, m_pScheduler->trackJob(kTrackId));
+    EXPECT_EQ(StemCacheStatus::State::Queued, m_pScheduler->status(kTrackId).state);
+    EXPECT_EQ(1, publishedSpy.size());
+    // What StemService sets from the preferences: the quality entry is
+    // preferred, the deck's entry is used until it exists.
+    m_pManager->setActiveProfileId(kProviderId + QStringLiteral("|test-quality|alac|1"));
+    auto lookup = m_pManager->lookup(kTrackId, m_originalPath);
+    ASSERT_EQ(StemCacheIndex::LookupReason::Hit, lookup.reason);
+    EXPECT_EQ(QStringLiteral("test"), modelIdOf(lookup));
+    m_pScheduler->resume();
+    ASSERT_TRUE(waitUntilIdle());
+    lookup = m_pManager->lookup(kTrackId, m_originalPath);
+    ASSERT_EQ(StemCacheIndex::LookupReason::Hit, lookup.reason);
+    EXPECT_EQ(QStringLiteral("test-quality"), modelIdOf(lookup));
+}
+
+TEST_F(StemDeckJobTest, PublicationWaitsForTheOtherJobOfTheTrack) {
+    useQualityForBatch();
+    m_pScheduler->suspend();
+    bool loaded = true;
+    m_pScheduler->setTrackLoadedPredicate([&](const TrackPointer&) { return loaded; });
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pTrack));
+    ASSERT_TRUE(requestDeck(pTrack));
+    ASSERT_TRUE(waitFor([&] { return !m_pScheduler->isRunning(); }));
+    EXPECT_TRUE(m_pScheduler->pendingPublications().contains(kTrackId));
+    loaded = false;
+    m_pScheduler->flushPendingPublications();
+    EXPECT_TRUE(pTrack->getStemInfo().isEmpty());
+    // Not lost when the other job goes away without a result.
+    m_pScheduler->cancelTrack(kTrackId);
+    EXPECT_EQ(4, pTrack->getStemInfo().size());
+    EXPECT_TRUE(m_pScheduler->pendingPublications().isEmpty());
+}
+
+TEST_F(StemDeckJobTest, RequestDuringUserCancelIsQueued) {
+    const auto pTrack = newTrack(m_originalPath, kTrackId);
+    runBlockedBatchJob(pTrack);
+    m_pScheduler->cancelTrack(kTrackId);
+    ASSERT_TRUE(requestDeck(pTrack));
+    EXPECT_EQ(1, m_pScheduler->queuedCount());
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kTrackId}), m_startedTracks);
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pScheduler->status(kTrackId).state);
+}
+
+TEST_F(StemDeckJobTest, StopDuringPreemptionRequeuesNothing) {
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    runBlockedBatchJob(pBatch);
+    int loaderCalls = 0;
+    m_pScheduler->setTrackLoader([&](TrackId) {
+        ++loaderCalls;
+        return TrackPointer();
+    });
+    ASSERT_TRUE(requestDeck(pDeck));
+    m_pScheduler->stop();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(m_pScheduler->isRunning());
+    EXPECT_EQ(0, m_pScheduler->queuedCount());
+    EXPECT_EQ(0, loaderCalls);
+    EXPECT_EQ(1, m_pProvider->m_callCount.load());
+    EXPECT_EQ(StemCacheStatus::State::None, m_pScheduler->status(kTrackId).state);
+    EXPECT_EQ(StemCacheStatus::State::None, m_pScheduler->status(kOtherTrackId).state);
+    EXPECT_FALSE(requestDeck(pDeck));
+}
+
+TEST_F(StemDeckJobTest, DeckJobSkipsOwedMaintenance) {
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    std::mutex mutex;
+    QStringList order;
+    m_pProvider->setOnGenerate([&](const StemGenerationRequest&) {
+        const std::lock_guard lock(mutex);
+        order.append(QStringLiteral("generate"));
+    });
+    runBlockedBatchJob(pBatch);
+    ASSERT_TRUE(m_pWorker->queueMaintenanceTask(QStringLiteral("test|task"), [&]() {
+        const std::lock_guard lock(mutex);
+        order.append(QStringLiteral("maintenance"));
+    }));
+    ASSERT_TRUE(requestDeck(pDeck));
+    // Without the event loop: the result is not delivered, and the worker has
+    // time to pick up the task between the two jobs.
+    QThread::msleep(500);
+    ASSERT_TRUE(m_pProvider->m_sawCancel.load());
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    ASSERT_TRUE(waitFor([&] { return m_pWorker->pendingMaintenanceTaskCount() == 0; }));
+    const std::lock_guard lock(mutex);
+    EXPECT_EQ((QStringList{QStringLiteral("generate"),
+                      QStringLiteral("generate"),
+                      QStringLiteral("maintenance"),
+                      QStringLiteral("generate")}),
+            order);
+}
+
+TEST_F(StemDeckJobTest, CpuDeckJobWaitsWhileHeld) {
+    const auto pBatch = newTrack(m_originalPath, kTrackId);
+    const auto pDeck = newTrack(m_otherPath, kOtherTrackId);
+    ASSERT_EQ(QStringLiteral("cpu"), m_pScheduler->deckSettings().device);
+    m_pScheduler->setDeckJobHold(StemGenerationScheduler::DeckJobHold::CpuJobs);
+    ASSERT_TRUE(requestDeck(pDeck));
+    EXPECT_FALSE(m_pScheduler->isRunning());
+    // A held deck job does not stop a batch job...
+    runBlockedBatchJob(pBatch);
+    EXPECT_FALSE(m_pProvider->m_sawCancel.load());
+    EXPECT_EQ(TrackJob::DeckJobQueued, m_pScheduler->trackJob(kOtherTrackId));
+    // ...until it may run.
+    m_pScheduler->setDeckJobHold(StemGenerationScheduler::DeckJobHold::None);
+    ASSERT_TRUE(waitFor([&] { return m_pProvider->m_sawCancel.load(); }));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    EXPECT_EQ((QList<TrackId>{kTrackId, kOtherTrackId, kTrackId}), m_startedTracks);
+}
+
+TEST_F(StemDeckJobTest, GpuDeckJobIsNotHeld) {
+    StemGenerationSettings settings = m_pScheduler->deckSettings();
+    settings.device = QStringLiteral("cuda");
+    m_pScheduler->setDeckSettings(settings);
+    m_pScheduler->setDeckJobHold(StemGenerationScheduler::DeckJobHold::CpuJobs);
+    const auto pDeck = newTrack(m_originalPath, kTrackId);
+    ASSERT_TRUE(requestDeck(pDeck));
+    EXPECT_TRUE(m_pScheduler->isRunning());
+    ASSERT_TRUE(waitUntilIdle());
+}
+
+TEST_F(StemDeckJobTest, ReleasedDeckJobIsDroppedOrBecomesBatchJob) {
+    const TrackId kAutoId(QVariant(50)), kUserId(QVariant(51));
+    const TrackId kUpgradedId(QVariant(52)), kBatchId(QVariant(53));
+    const auto pRunning = newTrack(m_originalPath, kTrackId);
+    const auto pAuto = newTrackCopy(kAutoId);
+    const auto pUser = newTrackCopy(kUserId);
+    const auto pUpgraded = newTrackCopy(kUpgradedId);
+    const auto pBatch = newTrackCopy(kBatchId);
+    m_pProvider->m_block.store(true);
+    ASSERT_TRUE(requestDeck(pRunning, DeckRequester::AutoGenerate));
+    ASSERT_TRUE(requestDeck(pAuto, DeckRequester::AutoGenerate));
+    ASSERT_TRUE(requestDeck(pUser));
+    ASSERT_TRUE(requestDeck(pUpgraded, DeckRequester::AutoGenerate));
+    // Now the user has asked for it as well.
+    EXPECT_FALSE(requestDeck(pUpgraded, DeckRequester::User));
+    ASSERT_TRUE(m_pScheduler->scheduleTrack(pBatch));
+
+    QSignalSpy cancelledSpy(m_pScheduler.get(), &StemGenerationScheduler::jobCancelledByUser);
+    for (const auto& trackId : {kTrackId, kAutoId, kUpgradedId, kUserId}) {
+        m_pScheduler->releaseDeckJob(trackId);
+    }
+    EXPECT_TRUE(cancelledSpy.isEmpty());
+    EXPECT_EQ(TrackJob::None, m_pScheduler->trackJob(kAutoId));
+    EXPECT_EQ(StemCacheStatus::State::None, m_pScheduler->status(kAutoId).state);
+    EXPECT_EQ(TrackJob::BatchJob, m_pScheduler->trackJob(kUserId));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitUntilIdle());
+    // The running job has finished; the others go to the head of the batch
+    // queue, the last released first.
+    EXPECT_EQ((QList<TrackId>{kTrackId, kUserId, kUpgradedId, kBatchId}), m_startedTracks);
+    EXPECT_FALSE(m_pProvider->m_sawCancel.load());
 }
 
 namespace {
