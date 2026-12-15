@@ -66,7 +66,7 @@ Baseline documents: `stems-phase1-implementation-plan.md` (§11 amendments and �
 | B1 | Only a gapless swap is acceptable on a playing deck. | user |
 | B2 | Deck-initiated jobs may run while that deck plays. This overrides R9 and D26 for those jobs only. Batch jobs keep auto-pause. | user |
 | B3 | An audio-overload acceptance test with GPU generation during playback is required. | user |
-| B4 | The existing Mixtrack 2 mapping is extended; no new mapping is written. | user |
+| B4 | Superseded by P2-D27: the stem layer is a separate mapping; the upstream Mixtrack 2 mapping stays unchanged. | user |
 | B5 | Solo: JavaScript now, native control later as a separate upstream pull request. | user |
 | B6 | No schema or `TrackDAO` change. Every fork edit under `__STEM_CACHE__`. Engine edits minimal, guarded, listed. | user |
 | B7 | No automatic CPU fallback (D2). Target GPU: MX450, 2 GB. | user, D2 |
@@ -366,7 +366,7 @@ Ten-track batch on the MX450: the second and later jobs skip the model load (tim
 
 **Status: decided (P2-D16).** The user chose the simpler layout of §9.6 plus the state modes of §9.4 ("2 + 4"). §9.2's hold-and-turn rows are **not implemented**; they stay documented as a possible later extension that changes no other gesture.
 
-Files: `res/controllers/Numark-Mixtrack-2-scripts.js`, `res/controllers/Numark Mixtrack 2.midi.xml`. These are not compiled, so the guard is a run-time check. Part (a) (§9.2–9.3) uses upstream controls only and could be proposed upstream by the human; part (b) (§9.4) uses the fork's deck controls and is skipped when they do not exist.
+Files (P2-D27): `res/controllers/Numark-Mixtrack-2-Stems-scripts.js`, `res/controllers/Numark Mixtrack 2 Stems.midi.xml`. These are not compiled, so the guard is a run-time check. Part (a) (§9.2–9.3) uses upstream controls only and could be proposed upstream by the human; part (b) (§9.4) uses the fork's deck controls and is skipped when they do not exist.
 
 ### 9.1 Hardware (F20)
 
@@ -439,8 +439,8 @@ Estimates. "Lines" counts guarded code lines including the `#ifdef` pair.
 | E5 | `src/mixer/basetrackplayer.{h,cpp}` | Public `refreshStemColors()` extracted from `slotTrackLoaded`'s block (`:732-744`) | ~12 | `__STEM_CACHE__` | GUI | U4 |
 | E6 | `src/coreservices.cpp` | Existing seam #2: pass `PlayerManager` to `bindToPlayers` | ~3 | `__STEM_CACHE__` | GUI | no |
 | E7 | `src/preferences/dialog/…` | none (the new options live in the fork's `DlgPrefStems`) | 0 | | | |
-| E8 | `res/controllers/Numark-Mixtrack-2-scripts.js` | Stem pads, solo, hold-and-turn, state modes | ~220 | run-time check | controller | Part (a), U6 |
-| E9 | `res/controllers/Numark Mixtrack 2.midi.xml` | 8 sample-pad inputs to script bindings; 8 sampler LED outputs removed | 16 entries | none possible | controller | Part (a), U6 |
+| E8 | `res/controllers/Numark-Mixtrack-2-Stems-scripts.js` (new file, P2-D27) | Stem pads, solo, hold-and-turn, state modes | ~220 | run-time check | controller | Part (a), U6 |
+| E9 | `res/controllers/Numark Mixtrack 2 Stems.midi.xml` (new file, P2-D27) | 8 sample-pad inputs to script bindings; 8 sampler LED outputs removed | 16 entries | none possible | controller | Part (a), U6 |
 
 Engine and mixer total (E1–E5): about 97 guarded lines against a budget of 120 (G7).
 
@@ -529,7 +529,7 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D2 | Only a gapless swap is offered on a playing deck. Reload-and-seek is not a user-facing feature; it may exist only as the internal no-go fallback of §4.4 and only on a paused deck. | binding | user |
 | P2-D3 | Deck-initiated jobs run during playback, overriding R9 and D26 for those jobs. Batch jobs keep auto-pause. | binding | user |
 | P2-D4 | An overload-counter acceptance test with GPU generation during playback gates the release (G6, §11.1). | binding | user |
-| P2-D5 | The Mixtrack 2 mapping is extended in place. Solo is implemented in JavaScript now; the native control is a separate upstream pull request, not a fork-only engine edit. | binding | user |
+| P2-D5 | Mapping part superseded by P2-D27. The Mixtrack 2 mapping is extended in place. Solo is implemented in JavaScript now; the native control is a separate upstream pull request, not a fork-only engine edit. | binding | user |
 | P2-D6 | Mergeability rules: no schema or `TrackDAO` change, all C++ edits under `__STEM_CACHE__`, engine edits within the budget of G7 and listed in §10. | binding | user |
 | P2-D7 | Hot-swap design: second `CachingReader` and second scaler set per primary deck, pointer swap on the engine thread, executed as a seek to the current position so that the existing crossfade applies. No edit in `cachingreader/*`, `bufferscalers/*`, `channelmixer.cpp`. | STRONG on the facts, pending the spike | this plan |
 | P2-D8 | Reader A is always the loader; reader B is only the swap target; the engine reverts to chain A at the next load or eject. | STRONG | this plan |
@@ -551,5 +551,6 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D24 | Still open: upstream candidates U1-U6 (Q9). | open | user |
 | P2-D25 | The `quality` preset is the ft-specialists pipeline in the existing Demucs venv: `htdemucs_ft` vocals specialist (`models[3]`) on the mix, then drums and bass specialists (`models[0]`, `models[1]`) on the instrumental, other = instrumental - drums - bass (exact sum). About 2.5 min per 5:01 track on the MX450 (51 s + 98 s, 770 MiB peak); SDR drums 12.43, bass 16.47, other 2.33, mean 7.76 (htdemucs 7.32, htdemucs_ft 7.33, Voc FT hybrid 7.70 at 11.2 min). Drops `quality-hybrid` (Voc FT) and `max-hybrid` (Mel-RoFormer), the ONNX / `audio-separator` environment and its Test Provider check. Default and deck jobs stay on `htdemucs`. Supersedes P2-D13 and P2-D17, closes Q1. | binding | user (measured by the parent session) |
 | P2-D26 | Q7 answered: the user plays through the Mixtrack Pro II built-in USB audio with Mixxx default sound settings. Per `src/soundio/soundmanagerconfig.{h,cpp}` (`:540-552`, `kDefaultAudioBufferSizeIndex = Size20xms`, index 5): API `Windows WASAPI`, buffer 1024 frames (about 23.2 ms at 44.1 kHz, 21.3 ms at 48 kHz), sample rate the device default with a 48 kHz fallback (the device is most likely 44.1 kHz, unverified). The primary acceptance configuration for G4 and G6 is WASAPI, 1024 frames, at 44.1 kHz and 48 kHz. 512 and 256 frames are informational only. | binding | user, parent session |
+| P2-D27 | The stem layer ships as a new mapping, "Numark MixTrack (Pro) II Stems" (`Numark Mixtrack 2 Stems.midi.xml`, `Numark-Mixtrack-2-Stems-scripts.js`). The upstream Mixtrack 2 mapping stays byte-identical to upstream. Supersedes B4 and the mapping part of P2-D5. Cost: upstream fixes to the original must be ported by hand. | binding | user |
 
 > AI-generated: this text was autonomously generated by an AI agent.

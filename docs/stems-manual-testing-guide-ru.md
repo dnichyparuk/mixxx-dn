@@ -33,7 +33,8 @@
 2. **Preferences → Sound Hardware:** API Windows WASAPI, Main и Headphones на звуковую карту
    Mixtrack, буфер около 23 мс. Запишите Sample Rate: ______
 3. **Preferences → Controllers:** выберите Mixtrack, включите его и загрузите маппинг
-   **Numark MixTrack (Pro) II**.
+   **Numark MixTrack (Pro) II Stems**. Есть и обычный «Numark MixTrack (Pro) II», он без стемов.
+   Нижние пэды на контроллере переведите в режим **SAMPLE**.
 4. **Preferences → Stems:**
    - Quality preset: `default`;
    - Device: `GPU (CUDA)`;
@@ -190,7 +191,7 @@
 | Generation failed | Наведите на значок: причина в подсказке. Нажмите Test Provider |
 | Не хватает памяти видеокарты | Закройте игры и браузер, повторите. На процессор Mixxx сам не переключается |
 | Стемы готовы, но на деке стерео | Загрузите трек заново |
-| Пэды не управляют стемами | На деке должны быть видны 4 стема, а маппинг должен быть Numark MixTrack (Pro) II |
+| Пэды не управляют стемами | На деке должны быть видны 4 стема, маппинг должен быть Numark MixTrack (Pro) II **Stems**, а нижние пэды в режиме SAMPLE |
 | Щелчки | Запишите Buffer Underflow Count и что шло в этот момент |
 
 **Что прислать:** номер сценария, трек и его формат, что ожидали и что произошло, файл

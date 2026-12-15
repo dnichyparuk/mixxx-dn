@@ -2,8 +2,8 @@
 
 # Numark Mixtrack Pro II: управление стемами в Mixxx
 
-Руководство пользователя для стем-слоя маппинга `Numark Mixtrack 2.midi.xml` +
-`Numark-Mixtrack-2-scripts.js` (раскладка «2 + 4», решение P2-D16 в
+Руководство пользователя для отдельного маппинга **Numark MixTrack (Pro) II Stems**:
+`Numark Mixtrack 2 Stems.midi.xml` + `Numark-Mixtrack-2-Stems-scripts.js` (раскладка «2 + 4», решение P2-D16 в
 `docs/stems-phase2-implementation-plan.md`).
 
 **Статус:** документ описывает утверждённое поведение. Раздел 4 (генерация
@@ -13,6 +13,13 @@
 ---
 
 ## 1. Что изменилось на контроллере
+
+**Как включить.** В Preferences → Controllers загрузите маппинг **Numark MixTrack (Pro) II
+Stems**. Обычный **Numark MixTrack (Pro) II** не изменён: чтобы вернуться к нему, просто
+выберите его.
+
+Нижние 4 пэда имеют три режима: лупы, SAMPLE и хоткью. Стемы работают только в режиме
+**SAMPLE**.
 
 Стемами управляют только **4 пэда сэмплов** на каждой деке (ряд пэдов
 SAMPLE):
