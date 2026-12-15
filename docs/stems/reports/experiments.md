@@ -160,6 +160,7 @@ All runs offline in `stemhotswap_spike_test.cpp`, without a sound device, RelWit
 | E12 | 12-15 09:55 to 12:21 | Variant B, original stays stereo; 75 ms fade of the stem effects | CPU as today. The fade made the steps worse: 21 of 40 moments over the limit against 3 of 40 without it (knob 0.2), 30 against 0 (knob 0.8). On the exact stem sum 0. Removed | variant B report, §9 |
 | E13 | 12-15 13:00 to 16:15 | Direct 50 ms crossfade | Passes with keylock off. With keylock it dips 1.1 to 5.2 dB too deep | variant B report, §3 |
 | E14 | 12-15 14:30 to 15:45 | Gradual effect start with keylock: ramp on the stems, or crossfade with level compensation | Both over the step limit. The limit does not separate them, the plain swap fails it too | variant B report, §4; code in [the patch](phase2-quickeffect-options.patch) |
+| E16 | 12-15 16:37 to 19:00 | Fixes for the seven review findings | All fixed. New tests fail without the fix for findings 1 to 5; 6 and 7 are not shown by a test | below, and variant B report, §12 |
 
 Context that matters when the numbers are used again:
 
@@ -167,6 +168,19 @@ Context that matters when the numbers are used again:
 - **Timing differs a lot between sessions.** The R2 swap at 48 kHz took 4.7 to 5.5 ms in the morning of 12-15 and 9.9 ms in the afternoon, with seeks slower as well. The reason is not known. Only compare within one session.
 - Runs during which the notebook changed to battery were thrown away.
 - Two limits were replaced after results were known (P2-D29 to P2-D31), and the gating material of E14 was chosen after part of the results. The reports say so where it applies.
+
+### E16. Fixes for the code review (12-15, 16:37 to 19:00)
+
+- **Question:** are the seven findings real, and does each fix do what it should without making the swap worse?
+- **Setup:** new tests for seeks, slip, loop roll and sync at the swap, saved jumps, stem information, release of the track, sample rate changes and a wrong keylock scaler. A test build could switch off each fix by itself. After that the whole suite ran once for variants A and B on mains power.
+- **Result:** the new tests pass with the fixes and fail when the matching fix is off. G1 and G2 keylock still fail narrowly for B. Numbers: variant B report, §12.
+- **Failed attempts:**
+    - The check of the fade-out length first passed without its fix, because earlier runs had left the right audio in the buffer. Another seek now runs before it.
+    - That extra run loaded an EQ, which delays the output by one frame. This looked like a defect of the swap (-55.8 dB instead of -144.7 dB) until the EQ was left out. A change to the scaler made on a guess had no effect and was removed.
+    - The sample rate test failed at first with the linear scaler. Its reference was changed for one case, not its limit.
+- **Disturbance:** other programs loaded the computer from 16:46 to 16:57. Only function tests ran then. All timing runs started after 17:06.
+- **Decision:** keep all fixes. The remaining cases with the same track on two decks go to a later coordinator.
+- **What it does not show:** nothing was tested in the app, with a sound device or by ear. Findings 6 and 7 rest on reading the code. The test of finding 5 sets the wrong state directly and does not reproduce the race.
 
 ## Controller mappings
 

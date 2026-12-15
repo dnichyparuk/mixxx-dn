@@ -2,7 +2,7 @@
 
 # Stems Phase 2: variant B report
 
-Plan: `docs/stems/plans/phase2-implementation-plan.md`, decisions P2-D28 to P2-D36. Variant A: `docs/stems/reports/phase2-spike-report.md`. The prototype is on `feat/stems-integration`. Sections 1 to 8 describe the state after the clean-up of 2026-12-15. Section 9 keeps the results from before it.
+Plan: `docs/stems/plans/phase2-implementation-plan.md`, decisions P2-D28 to P2-D36. Variant A: `docs/stems/reports/phase2-spike-report.md`. The prototype is on `feat/stems-integration`. Sections 1 to 8 describe the state after the clean-up of 2026-12-15, before the review fixes. Section 9 keeps the results from before the clean-up, section 12 has the fixes and the results after them.
 
 ## 1. Result
 
@@ -119,7 +119,7 @@ To see what each option adds by itself, I also compared with a one-buffer swap w
 
 **Should option 1 replace the crossfade with keylock off?** No. With the linear scaler it passes on (b) and both versions of (c), but fails on (a) in 112 of 192 moments. The crossfade passes on all four.
 
-**My recommendation:** keep the immediate change for now and listen to it (§10). If the sudden filter is disturbing, option 1 is the one to revive, with a step criterion that the one-buffer swap itself can meet. Both options are saved as a patch (§9).
+**My recommendation:** keep the immediate change for now and listen to it (§10). If the sudden filter is disturbing, option 1 is the one to revive, with a step criterion that the one-buffer swap itself can meet. Both options are saved as a patch for commit `00b0fc4f11` (§9).
 
 ## 5. G1
 
@@ -227,7 +227,7 @@ Kept for comparison. These runs are from 11:05 to 11:43 on mains power.
 - **CPU cost of fix 1** (the original stays in stereo): variant B went from 2.4 to 4.5 times today's CPU time to the same as today.
 - **G2 keylock against a stereo deck:** 5.5 to 8.4 dB, limit 1 dB. No swap can meet it: a stem deck and a stereo deck already differ by 4.0 to 7.9 dB without a swap. P2-D30 replaced this criterion.
 
-Logs and the code of the earlier states: see "Raw data" in the [experiment log](experiments.md). The code of both options from §4 is kept as a patch next to this report, `reports/phase2-quickeffect-options.patch`. It applies to the commit that adds the patch, and was not built again after it was rebased.
+Logs and the code of the earlier states: see "Raw data" in the [experiment log](experiments.md). The code of both options from §4 is kept as a patch next to this report, `reports/phase2-quickeffect-options.patch`. It applies to commit `00b0fc4f11`, the one that added it, and not to the fixes of section 12. It was not built again after it was rebased.
 
 ## 10. Manual tests
 
@@ -257,18 +257,57 @@ The user accepted all four recommendations on 2026-12-15 (P2-D37):
 
 ## 12. Independent code review
 
-A second agent read the code on 2026-12-15 without building or running it. It found no crash, use-after-free or blocking call in ordinary playback. These findings are open at the commit that adds this section. All can occur with the preference off, but 1 to 6 only once a swap is started.
+A second agent read the code on 2026-12-15 without building or running it. It found no crash, use-after-free or blocking call in ordinary playback. I checked its seven findings in the code: all are real. They are fixed in the change that updates this section.
 
-| # | Severity | Finding |
+| # | Severity | Finding | Fix | Evidence |
+|---|---|---|---|---|
+| 1 | Medium | A seek queued in the same callback as the swap is lost (keylock) or fades out old audio (linear) | The swap waits while a slip release or a sync request is pending. A seek that comes later in the callback is followed. The size of the last buffer is set for 8 channels | Without the fixes the deck ends 206 to 20672 frames off with keylock. Without the buffer size, the linear swap buffer is -13.9 dB from ideal, with it -144.7 dB |
+| 2 | Medium-low | After an aborted swap the track can keep its stem information although the deck plays stereo, or lose it although the deck plays stems | One place on the GUI thread removes it, only after a real abort, when no deck is loading and no deck uses it | The test fails without the removal, and without the check for other users |
+| 3 | Medium-low | The deck keeps the track in memory after a swap | Released after the swap and after an abort | The test fails without it |
+| 4 | Low | With keylock, a saved jump that the read-ahead has already passed can be skipped | The swap waits until the jump has been played. The crossfade at the swap does not use up a jump | Without both parts 3 of 10 jumps are lost with R2 and R3, with one part 1 or 2, with both 0 |
+| 5 | Low | Changing the keylock engine at the moment of the swap can leave the wrong scaler active | The scaler is selected again after the swap and in every callback | The test fails without it. It sets the wrong scaler directly and does not reproduce the race |
+| 6 | Low | The first reader is unloaded while the engine still asks it for data | The engine stops asking once the fade is over. The reader is emptied 0.1 s later | **Not shown by a test:** it needs a Debug build |
+| 7 | Low | Order of destruction when the program ends | The reader and its thread go first | **Not shown by a test** |
+
+In addition, `prepare()` now refuses when `[Stems],upmix_originals` is off, because the swap would move the EQ. The tests of variant A switch this check off.
+
+What is left:
+
+- **Same track on two decks:** two cases need a coordinator that knows all decks. See the known limits in [hot-swap.md](../architecture/hot-swap.md#known-limits).
+- **Finding 5:** if the GUI thread writes within a few instructions after the exchange, one or two buffers can still be wrong.
+- **Sample rate change during the swap:** the new test covers the moments during preparation, when ready, at the swap and after it. It found no defect, so there is no fix to switch off. I changed its reference for one case after the first run: at the swap itself, the linear scaler was 20.8 frames away from a stem deck without a seek, limit 2. A fresh scaler does not ramp the rate, as after a seek, so this case now uses a stem deck with a seek (as in P2-D30), and the error is 0. The limit is unchanged.
+- **Upstream, not from this work:** with quantize on, a saved jump next to a beat can be disarmed before it plays, also without a swap. The test of finding 4 runs with quantize off.
+
+### Results after the fixes
+
+Mains power, no other load, one suite at a time. All offline.
+
+| Test | Variant B | Variant A |
 |---|---|---|
-| 1 | Medium | A seek that is queued in the same callback as the swap is lost (keylock) or fades out old audio (linear). Examples: releasing a loop roll or slip, switching on sync |
-| 2 | Medium-low | After an aborted swap the track can keep its stem information although the deck plays stereo, or lose it although the deck plays stems |
-| 3 | Medium-low | The deck keeps the track in memory after a swap, so changes to cues and metadata are saved late |
-| 4 | Low | With keylock, a saved jump that the read-ahead has already passed can be skipped |
-| 5 | Low | Changing the keylock engine at the moment of the swap can leave the wrong scaler active |
-| 6 | Low | The first reader is unloaded while the engine still asks it for data. Assertion in Debug builds only |
-| 7 | Low | Order of destruction when the program ends |
+| G1 | **FAIL, small.** Fork code outside the swap: 0 allocations, waits and locks. SoundTouch 3 allocations against 2. Linear, R2 and R3 were inside the limit this time | **FAIL** for all scalers, also before the fixes |
+| G2 keylock | **FAIL, small.** Largest step R2 0.3590 against 0.3585, R3 0.294 against 0.266. SoundTouch passes | **FAIL**, as before |
+| G4 and G5 | **PASS**, see below | **PASS** with R2 |
+| G8 | **PASS** | **FAIL**, as before |
+| G9, 700 runs | **PASS:** 548 swaps, 152 aborts, no stuck state, leaked lease, invalid audio or critical message | not run |
+| Stem QuickEffects, linear | **PASS** | **FAIL** on headphones, with the same numbers before the fixes |
+| All other hot-swap tests | pass | pass |
 
-Missing tests: slip and loop roll, sync at the swap, saved jumps, a sample rate change during the swap, stem information after an abort, and release of the track. The zero-allocation check of G1 covers less than its name says: some hooks are only part of the whole-window comparison. `VariantBOriginalSoundsLikeToday` only prints; `OriginalMatchesTodaysDeck` is the test that checks.
+G1 and the QuickEffect test had not been run for variant A since the clean-up. I therefore ran both on the code before the fixes as well.
+
+| G4, 1024 frames | 44.1 kHz, swap / seek median | 48 kHz, swap / seek median | Over a period |
+|---|---|---|---|
+| Linear, 50 ms crossfade | 1.18 / 2.11 ms (0.56) | 1.47 / 2.88 ms (0.51) | 0 |
+| RubberBand R2, run 1 | 4.95 / 7.30 ms (0.68) | 5.79 / 8.68 ms (0.67) | 0 |
+| RubberBand R2, run 2 | 5.24 / 8.45 ms (0.62) | 5.88 / 8.50 ms (0.69) | 0 |
+| RubberBand R3 | 9.52 / 13.91 ms (0.68) | 11.76 / 16.01 ms (0.73) | 0 |
+
+- Linear and R3 were run once. At 256 frames, which does not gate, R3 was over a period in 6 of 8 swaps at 48 kHz and 1 of 8 at 44.1 kHz.
+- G5: median 70 to 87 ms, maximum 129 ms, limit 2000 ms.
+- Ordinary playback costs 0.99 to 1.00 times today's CPU time.
+- Two-thread test: 55 swaps in 65 rounds, no lost load, invalid audio or wrong stem information.
+- Regression tests without the hot-swap suite: 1567 passed and 3 failed in `build`, 1371 and 3 in `build-nocache`. The three are the known ones. `mixxx` builds in both.
+- **Seam lines: 84 of 120** (`enginebuffer.cpp` 37 instead of 32), none in the forbidden files.
+
+The review also noted that the zero-allocation check of G1 covers less than its name says: some hooks are only part of the whole-window comparison. `VariantBOriginalSoundsLikeToday` only prints; `OriginalMatchesTodaysDeck` is the test that checks. Both are unchanged.
 
 > AI-generated: this text was autonomously generated by an AI agent.

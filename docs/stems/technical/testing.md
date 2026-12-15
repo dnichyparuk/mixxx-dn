@@ -30,6 +30,8 @@ These fail with and without the stem cache, and predate the hot-swap work (check
 - `TrackMetadataExportTest.keepWithespaceKey`
 - `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`
 
+In the hot-swap suite, variant B fails G1 and G2 keylock narrowly. Variant A fails G1, G2 keylock, G8 and `SwapWithStemQuickEffects`.
+
 ## Measuring time
 
 - Run on mains power and check it before and after. A run with a power change does not count.
@@ -47,7 +49,8 @@ These fail with and without the stem cache, and predate the hot-swap work (check
 - Test several moments, main and headphones, with EQ cut and flat, and with non-default stem settings.
 - Run the test on the current behaviour first. With keylock, the -40 dBFS step limit also fails for a plain one-buffer swap, so it cannot rank alternatives.
 - Check that an injected event really happens. The eject button is ignored while a deck plays, so our first abort runs tested nothing there.
-- Give every test a positive control: change something that must be detected.
+- Give every test a positive control: change something that must be detected. For a fix, switch it off and see the test fail.
+- Runs in one test share the deck. Buffers and a loaded EQ stay, and an EQ delays the output by one frame.
 
 ## What needs a person
 

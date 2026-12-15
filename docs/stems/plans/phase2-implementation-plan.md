@@ -14,7 +14,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (ยง11 amendments and ย
 
 | Order | Step | Depends on | Days |
 |---|---|---|---|
-| 0 | Fix the seven findings of the code review | none | in progress |
+| 0 | Fix the seven findings of the code review | none | done, see the variant B report, section 12 |
 | 1a | **H1: first session with a person and the hardware** | 0 | 0.5 for the user |
 | 1b | P2-1 deck jobs, controls, auto-generate | 0 | 3.5 |
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | 1, then listening |
