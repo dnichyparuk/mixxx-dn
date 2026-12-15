@@ -2,7 +2,7 @@
 
 # Architecture overview
 
-Short version of [the design document](../../stems-plugin-cache-architecture.md), with the decisions made since. D, R and P2-D numbers refer to the decision logs in the [Phase 1](../../stems-phase1-implementation-plan.md) and [Phase 2](../../stems-phase2-implementation-plan.md) plans.
+Short version of [the design document](plugin-cache-architecture.md), with the decisions made since. D, R and P2-D numbers refer to the decision logs in the [Phase 1](../plans/phase1-implementation-plan.md) and [Phase 2](../plans/phase2-implementation-plan.md) plans.
 
 ## Modules
 

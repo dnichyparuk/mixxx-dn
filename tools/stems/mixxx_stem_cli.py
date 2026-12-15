@@ -2,7 +2,7 @@
 """Mixxx stem generation wrapper (Demucs -> Native Instruments .stem.mp4).
 
 Implements the JSON-lines CLI protocol of the Mixxx stem cache (see
-docs/stems-plugin-cache-architecture.md, section 3.3):
+docs/stems/architecture/plugin-cache-architecture.md, section 3.3):
 
     mixxx_stem_cli.py -i in.wav -o out.stem.mp4 --samplerate 44100 \
         --codec alac --preset default

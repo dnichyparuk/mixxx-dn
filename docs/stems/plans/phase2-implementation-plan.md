@@ -4,7 +4,7 @@
 
 Repo `D:\projects\mixxx-dn`, branch `feat/stems-integration`, HEAD `3f20cec960` (Phase 1 committed locally). Nothing was built or run for this plan. Every cited path, symbol and line number was read from the code at `d679e8b16b`; the one later commit changes only the per-track bypass in `src/stems/` (D33). Recommendations are marked **STRONG** (follows from verified code facts) or **WEAK** (a judgment call that the spike or the user may overturn).
 
-Baseline documents: `stems-phase1-implementation-plan.md` (§11 amendments and §12 decision log D1–D33 stay binding), `stems-plugin-cache-architecture.md` (§9 Wave 2), `architecture-and-stems-analysis.md`. Where this plan contradicts §9 Wave 2 of the architecture document, this plan wins; §9 was updated to match.
+Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and §12 decision log D1–D33 stay binding), `architecture/plugin-cache-architecture.md` (§9 Wave 2), `architecture/architecture-and-stems-analysis.md`. Where this plan contradicts §9 Wave 2 of the architecture document, this plan wins; §9 was updated to match.
 
 **Status:** draft for review. No code exists for Phase 2.
 

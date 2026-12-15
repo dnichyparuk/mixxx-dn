@@ -136,7 +136,7 @@ Mixxx **does not have a general plugin API** for extending the library, audio de
 - `src/sources/` and `src/analyzer/plugins/` are statically compiled C++ modules inside the Mixxx binary.
 - Controller JS scripts and XML/QML skins are sandboxed and cannot spawn external processes or write files.
 
-Seamless stem generation into a cache and transparent substitution on track load therefore requires extending the C++ application itself (see the full technical design in [stems-plugin-cache-architecture.md](stems-plugin-cache-architecture.md)).
+Seamless stem generation into a cache and transparent substitution on track load therefore requires extending the C++ application itself (see the full technical design in [architecture/plugin-cache-architecture.md](plugin-cache-architecture.md)).
 
 ---
 
@@ -160,7 +160,7 @@ Seamless stem generation into a cache and transparent substitution on track load
     - **Stage 1A (ALAC-first)**: cache (`StemCacheManager`, `stems_cache.sqlite`, `audio_fingerprint`, `StemCacheLease`, LRU), CLI provider (`CliStemGeneratorProvider` for `stemgen`/`demucs`, **ALAC** profile with zero `encoder delay`), transparent substitution in `SoundSourceProxy::openAudioSource()` on deck load (with a per-track, session-scoped "Load Original (Stereo)" bypass; a per-deck `stem_cache_bypass` control is deferred to Wave 2), tag-edit re-verification off the load path, `StemGenerationScheduler`, `AnalyzerWaveform` pre-calculation, library UI, and `DlgPrefStems`. For an already-playing deck, stems apply after track reload or cloning to a free deck (*Instant Doubles*).
     - **Stage 1B (AAC)**: add **AAC 256 kbps** profile (3–4× smaller cache footprint), MP4 `elst` / `encoder priming delay` validation in `StemCacheManager::commitGeneratedStem()`, and automated frame-alignment tests for cue/beatgrid accuracy.
   - **Wave 2**: **Hot-Swap** on an already-playing deck without stopping audio (background 8ch pre-buffering around the current play position in `CachingReaderWorker` + atomic RT swap with ~5–10 ms crossfade in `EngineBuffer`/`EngineDeck`) and **native C ABI plugins** (`include/mixxx_stem_plugin_v1.h`, `NativePluginStemProvider`, optional `mixxx-stem-host`, VRAM model session reuse).
-- **Effort Summary** (see Section 10 of [stems-plugin-cache-architecture.md](stems-plugin-cache-architecture.md) for full breakdown):
+- **Effort Summary** (see Section 10 of [architecture/plugin-cache-architecture.md](plugin-cache-architecture.md) for full breakdown):
   - **Wave 1**: **20.0 p/d** expected (Stage 1A ALAC: **17.5 p/d**, Stage 1B AAC: **2.5 p/d**; range 13.0–31.0 p/d; **~10–13 p/d** with an AI assistant).
   - **Wave 2**: **22.0 p/d** expected (range 13.5–35.0 p/d; **~14–17 p/d** with an AI assistant).
   - **Grand Total**: **42.0 p/d** expected (range 26.5–66.0 p/d; **~24–30 p/d** with an AI assistant).

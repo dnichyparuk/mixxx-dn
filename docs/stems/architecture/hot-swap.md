@@ -2,7 +2,7 @@
 
 # Hot-swap: stems on a playing deck
 
-Status on 2026-12-15: variant B was chosen, on condition that a listening test finds no clicks. It is a prototype behind `[Stems],upmix_originals`, off by default. The independent code review and the listening test are still open. Numbers: [variant B report](../../stems-phase2-variant-b-report.md).
+Status on 2026-12-15: variant B was chosen, on condition that a listening test finds no clicks. It is a prototype behind `[Stems],upmix_originals`, off by default. The code review found seven defects that are still to be fixed (report, section 12), and the listening test is open. Numbers: [variant B report](../reports/phase2-variant-b-report.md).
 
 ## The problem
 

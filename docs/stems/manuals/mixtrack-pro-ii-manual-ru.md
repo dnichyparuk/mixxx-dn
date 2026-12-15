@@ -4,7 +4,7 @@
 
 Руководство пользователя для отдельного маппинга **Numark MixTrack (Pro) II Stems**:
 `Numark Mixtrack 2 Stems.midi.xml` + `Numark-Mixtrack-2-Stems-scripts.js` (раскладка «2 + 4», решение P2-D16 в
-`docs/stems-phase2-implementation-plan.md`).
+`docs/stems/plans/phase2-implementation-plan.md`).
 
 **Статус:** документ описывает утверждённое поведение. Раздел 4 (генерация
 с контроллера) заработает только после этапа P2-1. До этого Shift + пэд на

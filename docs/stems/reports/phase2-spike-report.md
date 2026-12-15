@@ -2,7 +2,7 @@
 
 # Stems Phase 2, slice P2-0: hot-swap spike report
 
-Plan: `docs/stems-phase2-implementation-plan.md`, §4. Base commit `ab61b3f89f`; the spike is uncommitted.
+Plan: `docs/stems/plans/phase2-implementation-plan.md`, §4. Base commit `ab61b3f89f`; the spike is uncommitted.
 
 ## 1. Result
 

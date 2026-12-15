@@ -154,7 +154,7 @@
 ### Ж. Mixtrack Pro II
 
 Пэды: **1 ударные · 2 бас · 3 мелодия · 4 вокал**. Проверьте на обеих деках.
-Подробнее: `docs/stems-mixtrack-pro-ii-manual-ru.md`.
+Подробнее: `docs/stems/manuals/mixtrack-pro-ii-manual-ru.md`.
 
 | Действие | Ожидаем | ✓/✗ |
 |---|---|---|
@@ -173,7 +173,7 @@
 ### Ж2. MixTrack Go
 
 Маппинг **Numark MixTrack Go** на устройстве ещё не проверялся. Таблица из 10 проверок и запуск с
-записью MIDI: раздел 6 в `docs/stems-mixtrack-go-manual-ru.md`.
+записью MIDI: раздел 6 в `docs/stems/manuals/mixtrack-go-manual-ru.md`.
 
 ### З. AAC
 

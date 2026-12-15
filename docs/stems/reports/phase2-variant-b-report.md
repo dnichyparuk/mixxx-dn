@@ -2,7 +2,7 @@
 
 # Stems Phase 2: variant B report
 
-Plan: `docs/stems-phase2-implementation-plan.md`, decisions P2-D28 to P2-D36. Variant A: `docs/stems-phase2-spike-report.md`. The prototype is on `feat/stems-integration`. Sections 1 to 8 describe the state after the clean-up of 2026-12-15. Section 9 keeps the results from before it.
+Plan: `docs/stems/plans/phase2-implementation-plan.md`, decisions P2-D28 to P2-D36. Variant A: `docs/stems/reports/phase2-spike-report.md`. The prototype is on `feat/stems-integration`. Sections 1 to 8 describe the state after the clean-up of 2026-12-15. Section 9 keeps the results from before it.
 
 ## 1. Result
 
@@ -227,7 +227,7 @@ Kept for comparison. These runs are from 11:05 to 11:43 on mains power.
 - **CPU cost of fix 1** (the original stays in stereo): variant B went from 2.4 to 4.5 times today's CPU time to the same as today.
 - **G2 keylock against a stereo deck:** 5.5 to 8.4 dB, limit 1 dB. No swap can meet it: a stem deck and a stereo deck already differ by 4.0 to 7.9 dB without a swap. P2-D30 replaced this criterion.
 
-Temporary files, in `C:\Users\Dzmitry\AppData\Local\Temp\claude\s\333694595841\scratchpad`: logs in `cl\`, earlier logs in `after\`. A clean-up of the Temp folder deletes them. The code of both options from §4 is kept as a patch next to this report, `stems-phase2-quickeffect-options.patch`. It applies to the commit that adds the patch, and was not built again after it was rebased.
+Logs and the code of the earlier states: see "Raw data" in the [experiment log](experiments.md). The code of both options from §4 is kept as a patch next to this report, `reports/phase2-quickeffect-options.patch`. It applies to the commit that adds the patch, and was not built again after it was rebased.
 
 ## 10. Manual tests
 

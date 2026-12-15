@@ -2,7 +2,7 @@
 
 # AGENTS.md: stem cache
 
-Rules for work on the stem cache: `src/stems/`, `src/test/stems/`, `tools/stems/`, the code under `__STEM_CACHE__` in upstream files, the stem controller mappings, and `docs/stems*`. The [root AGENTS.md](../../AGENTS.md) applies as well, and wins on AI policy, commits and pull requests.
+Rules for work on the stem cache: `src/stems/`, `src/test/stems/`, `tools/stems/`, the code under `__STEM_CACHE__` in upstream files, the stem controller mappings, and `docs/stems/`. The [root AGENTS.md](../../AGENTS.md) applies as well, and wins on AI policy, commits and pull requests.
 
 Background and the document index: [docs/stems/README.md](../../docs/stems/README.md). Read the page for the area you change before you change it.
 
@@ -32,6 +32,7 @@ Rejected ideas are listed in [architecture/overview.md](../../docs/stems/archite
 
 - Build `mixxx` and `mixxx-test` in both trees, and run the suites. Compare with the known failures in [technical/testing.md](../../docs/stems/technical/testing.md#known-failures).
 - Check that the tests really cover your change. New controller mapping files are not tested until CMake is configured again.
+- Record every experiment, also a failed one, with its setup in [reports/experiments.md](../../docs/stems/reports/experiments.md).
 - Set a limit before measuring, and never move it to fit the result. If a limit turns out to be wrong, report the failure and propose a new limit for the user to decide.
 - Compare against a baseline: an unswapped deck, or a seek on the same deck. Run "before" and "after" in the same session.
 - Check an unexpected result on realistic data before you draw a conclusion. Our test fixture is not typical of generated stems.

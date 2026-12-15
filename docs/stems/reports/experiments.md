@@ -155,11 +155,11 @@ All runs offline in `stemhotswap_spike_test.cpp`, without a sound device, RelWit
 
 | # | When | Experiment | Result | Details |
 |---|---|---|---|---|
-| E10 | 12-14 23:40 to 12-15 08:30 | Variant A: change the deck from 2 to 8 channels | **No-go.** Position exact, but up to -12.5 dBFS deviation at the swap with the fader at half, and a loud transient on headphones | [spike report](../../stems-phase2-spike-report.md) |
-| E11 | 12-15 08:45 to 09:55 | Variant B, original as 8 channels | No transient, but with keylock 2.4 to 4.7 times the CPU in ordinary playback (single early runs up to 5.6), without keylock 1.1 to 1.2 times. Removed | [variant B report](../../stems-phase2-variant-b-report.md), §9 |
+| E10 | 12-14 23:40 to 12-15 08:30 | Variant A: change the deck from 2 to 8 channels | **No-go.** Position exact, but up to -12.5 dBFS deviation at the swap with the fader at half, and a loud transient on headphones | [spike report](phase2-spike-report.md) |
+| E11 | 12-15 08:45 to 09:55 | Variant B, original as 8 channels | No transient, but with keylock 2.4 to 4.7 times the CPU in ordinary playback (single early runs up to 5.6), without keylock 1.1 to 1.2 times. Removed | [variant B report](phase2-variant-b-report.md), §9 |
 | E12 | 12-15 09:55 to 12:21 | Variant B, original stays stereo; 75 ms fade of the stem effects | CPU as today. The fade made the steps worse: 21 of 40 moments over the limit against 3 of 40 without it (knob 0.2), 30 against 0 (knob 0.8). On the exact stem sum 0. Removed | variant B report, §9 |
 | E13 | 12-15 13:00 to 16:15 | Direct 50 ms crossfade | Passes with keylock off. With keylock it dips 1.1 to 5.2 dB too deep | variant B report, §3 |
-| E14 | 12-15 14:30 to 15:45 | Gradual effect start with keylock: ramp on the stems, or crossfade with level compensation | Both over the step limit. The limit does not separate them, the plain swap fails it too | variant B report, §4; code in [the patch](../../stems-phase2-quickeffect-options.patch) |
+| E14 | 12-15 14:30 to 15:45 | Gradual effect start with keylock: ramp on the stems, or crossfade with level compensation | Both over the step limit. The limit does not separate them, the plain swap fails it too | variant B report, §4; code in [the patch](phase2-quickeffect-options.patch) |
 
 Context that matters when the numbers are used again:
 

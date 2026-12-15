@@ -25,7 +25,7 @@ class EngineWorkerScheduler;
 class LoopingControl;
 class ReadAheadManager;
 
-/// Spike P2-0 of the Phase 2 plan (docs/stems-phase2-implementation-plan.md,
+/// Spike P2-0 of the Phase 2 plan (docs/stems/plans/phase2-implementation-plan.md,
 /// sections 4 and 6.1): a second read chain for a primary deck, swapped by
 /// pointer on the engine thread. A chain is a set of scalers with their own
 /// read-ahead manager.

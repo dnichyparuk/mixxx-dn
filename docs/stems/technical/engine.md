@@ -2,7 +2,7 @@
 
 # Engine notes
 
-What we learned about the real-time path. Line numbers are in section 1 of the [Phase 2 plan](../../stems-phase2-implementation-plan.md); they move, so search for the function name.
+What we learned about the real-time path. Line numbers are in section 1 of the [Phase 2 plan](../plans/phase2-implementation-plan.md); they move, so search for the function name.
 
 ## Real-time rules
 
