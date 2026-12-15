@@ -46,6 +46,10 @@
  *                   also toggle a mute. A track load or stem_count going
  *                   to 0 clears the solo state without writing any mute.
  *                   The soloed pad blinks (about 2 Hz), the others are off.
+ * - Double press of Shift on a deck with stems switches its pads between stems
+ *   and samplers; all four LEDs flash twice. Mutes and solo keep sounding.
+ *   In sampler mode Shift + pad does nothing. Loading a track returns to
+ *   stems. Set NumarkMixTrackII.doubleShiftSwitchesPads to false to disable.
  * - No stems or no track: the pads are samplers as before
  *   ([SamplerN],cue_gotoandplay on press, LED = [SamplerN],play_indicator).
  * - Part (b), only when the fork controls [ChannelN],stem_gen_state exist
@@ -67,6 +71,11 @@
  */
 
 function NumarkMixTrackII() {}
+
+// Double press of Shift switches the pads between stems and samplers.
+NumarkMixTrackII.doubleShiftSwitchesPads = true;
+// Longest time between the two presses, in milliseconds.
+NumarkMixTrackII.doubleShiftMs = 400;
 
 NumarkMixTrackII.init = function(id) {   // called when the MIDI device is opened & set up
     NumarkMixTrackII.id = id;    // Store the ID of this device for later use
@@ -297,6 +306,9 @@ NumarkMixTrackII.toggleScratchMode = function(channel, control, value, status, g
 NumarkMixTrackII.shift = function(channel, control, value, status, group) {
     var deck = NumarkMixTrackII.groupToDeck(group);
     NumarkMixTrackII.shift_is_pressed[deck - 1] = value == 0x7f ? true : false;
+    if (value === 0x7f) {
+        NumarkMixTrackII.detectDoubleShift(parseInt(deck, 10));
+    }
 }
 
 /* if shift is held down: toggle keylock
@@ -550,6 +562,9 @@ NumarkMixTrackII.initStemLayer = function() {
     NumarkMixTrackII.soloStem = [0, 0];
     NumarkMixTrackII.savedMutes = [[0, 0, 0, 0], [0, 0, 0, 0]];
     NumarkMixTrackII.failedBlinkTicks = [0, 0];
+    NumarkMixTrackII.padsAreSamplers = [false, false];
+    NumarkMixTrackII.modeFlashTicks = [0, 0];
+    NumarkMixTrackII.lastShiftPress = [0, 0];
     NumarkMixTrackII.padNeedsBlink = [false, false];
     NumarkMixTrackII.samplerConnected = [false, false, false, false, false, false, false, false];
     NumarkMixTrackII.hasStemControls = false;
@@ -570,6 +585,8 @@ NumarkMixTrackII.initStemLayer = function() {
         const onStemCount = function(value) {
             if (value === 0) {
                 NumarkMixTrackII.soloStem[deck - 1] = 0;
+                NumarkMixTrackII.padsAreSamplers[deck - 1] = false;
+                NumarkMixTrackII.modeFlashTicks[deck - 1] = 0;
             }
             NumarkMixTrackII.updatePadLeds(deck);
         };
@@ -580,6 +597,8 @@ NumarkMixTrackII.initStemLayer = function() {
         NumarkMixTrackII.connect(group, "track_loaded", function() {
             NumarkMixTrackII.soloStem[deck - 1] = 0;
             NumarkMixTrackII.failedBlinkTicks[deck - 1] = 0;
+            NumarkMixTrackII.padsAreSamplers[deck - 1] = false;
+            NumarkMixTrackII.modeFlashTicks[deck - 1] = 0;
             NumarkMixTrackII.updatePadLeds(deck);
         });
         for (let stem = 1; stem <= 4; stem++) {
@@ -688,7 +707,10 @@ NumarkMixTrackII.updatePadLeds = function(deck) {
     const state = NumarkMixTrackII.genState(deck);
     let blink = false;
 
-    if (count > 0) {
+    if (NumarkMixTrackII.modeFlashTicks[d] > 0) {
+        blink = true;
+        lit.fill(NumarkMixTrackII.modeFlashTicks[d] % 2 === 0);
+    } else if (count > 0 && !NumarkMixTrackII.padsAreSamplers[d]) {
         if (NumarkMixTrackII.soloStem[d] > 0) {
             blink = true;
             lit[NumarkMixTrackII.soloStem[d] - 1] = NumarkMixTrackII.blinkPhase;
@@ -697,15 +719,15 @@ NumarkMixTrackII.updatePadLeds = function(deck) {
                 lit[i] = !engine.getValue(NumarkMixTrackII.stemGroup(deck, i), "mute");
             }
         }
-    } else if (state === 2) {
+    } else if (count === 0 && state === 2) {
         blink = true;
         lit.fill(NumarkMixTrackII.blinkPhase);
-    } else if (state === 3 || state === 4) {
+    } else if (count === 0 && (state === 3 || state === 4)) {
         const progress = engine.getValue(group, "stem_gen_progress");
         for (let i = 0; i < 4; i++) {
             lit[i] = progress >= (i + 1) * 0.25 - 0.001;
         }
-    } else if (state === 6 && NumarkMixTrackII.failedBlinkTicks[d] > 0) {
+    } else if (count === 0 && state === 6 && NumarkMixTrackII.failedBlinkTicks[d] > 0) {
         blink = true;
         lit.fill(NumarkMixTrackII.blinkPhase);
     } else {
@@ -740,6 +762,9 @@ NumarkMixTrackII.blinkTick = function() {
     for (let d = 0; d < 2; d++) {
         if (NumarkMixTrackII.failedBlinkTicks[d] > 0) {
             NumarkMixTrackII.failedBlinkTicks[d]--;
+        }
+        if (NumarkMixTrackII.modeFlashTicks[d] > 0) {
+            NumarkMixTrackII.modeFlashTicks[d]--;
         }
         if (NumarkMixTrackII.padNeedsBlink[d]) {
             NumarkMixTrackII.updatePadLeds(d + 1);
@@ -777,6 +802,21 @@ NumarkMixTrackII.pressButton = function(group, name) {
     engine.setValue(group, name, 0);
 };
 
+/* Called on every Shift press (deck is 1 or 2). */
+NumarkMixTrackII.detectDoubleShift = function(deck) {
+    const d = deck - 1;
+    const now = Date.now();
+    const isDouble = now - NumarkMixTrackII.lastShiftPress[d] <= NumarkMixTrackII.doubleShiftMs;
+    // After a double press a third press starts over.
+    NumarkMixTrackII.lastShiftPress[d] = isDouble ? 0 : now;
+    if (!isDouble || !NumarkMixTrackII.doubleShiftSwitchesPads || NumarkMixTrackII.stemCount(deck) === 0) {
+        return;
+    }
+    NumarkMixTrackII.padsAreSamplers[d] = !NumarkMixTrackII.padsAreSamplers[d];
+    NumarkMixTrackII.modeFlashTicks[d] = 4;
+    NumarkMixTrackII.updatePadLeds(deck);
+};
+
 /* All eight sample pads come here (group is the deck, control the pad note). */
 NumarkMixTrackII.stemPad = function(channel, control, value, status, group) {
     if (!value) {
@@ -791,8 +831,12 @@ NumarkMixTrackII.stemPad = function(channel, control, value, status, group) {
     const padIndex = (control - 0x65) % 4;
     const shift = NumarkMixTrackII.shift_is_pressed[deck - 1];
     const count = NumarkMixTrackII.stemCount(deck);
+    const samplerOverride = count > 0 && NumarkMixTrackII.padsAreSamplers[deck - 1];
 
-    if (count > 0) {
+    // Shift + pad twice in a row is not a double press of Shift.
+    NumarkMixTrackII.lastShiftPress[deck - 1] = 0;
+
+    if (count > 0 && !samplerOverride) {
         if (padIndex >= count) {
             return;
         }
@@ -813,6 +857,9 @@ NumarkMixTrackII.stemPad = function(channel, control, value, status, group) {
     }
 
     if (shift) {
+        if (samplerOverride) {
+            return;
+        }
         // User decision: Shift + pad cancels a queued or running deck job
         // and starts or retries generation otherwise.
         const state = NumarkMixTrackII.genState(deck);
