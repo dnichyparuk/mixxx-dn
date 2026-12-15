@@ -644,7 +644,7 @@ NumarkMixTrackII.shutdownStemLayer = function() {
         engine.stopTimer(NumarkMixTrackII.samplerTimer);
         NumarkMixTrackII.samplerTimer = -1;
     }
-    NumarkMixTrackII.stemConnections.forEach(function(connection) {
+    (NumarkMixTrackII.stemConnections || []).forEach(function(connection) {
         connection.disconnect();
     });
     NumarkMixTrackII.stemConnections = [];

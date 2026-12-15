@@ -169,6 +169,11 @@
 | Play, Cue, Sync, хоткью, лупы, FX, Beats, EQ, джоги | Как раньше | |
 | Отключить и подключить USB | Светодиоды правильные | |
 
+### Ж2. MixTrack Go
+
+Маппинг **Numark MixTrack Go** на устройстве ещё не проверялся. Таблица из 10 проверок и запуск с
+записью MIDI: раздел 6 в `docs/stems-mixtrack-go-manual-ru.md`.
+
 ### З. AAC
 
 1. В Preferences → Stems выберите **AAC (256 kbps)** и сгенерируйте стемы для нового трека.
@@ -210,6 +215,7 @@
 | Д. Load Original | |
 | Е. Кэш | |
 | Ж. Mixtrack | |
+| Ж2. MixTrack Go | |
 | З. AAC | |
 | И. quality | |
 | Можно играть вживую? | |
