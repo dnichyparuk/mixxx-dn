@@ -21,15 +21,15 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 3 | P2-3 production hot-swap | 0 and a "go" from H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
+| 4a | P2-9 export stems from the cache (order: user, 2026-12-16) | P2-4 | 1 to 1.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |
 | 7 | P2-6 stress and acceptance | all above | 3 |
 | 8 | P2-7 upstream preparation | P2-3, Q9 | 2 |
 | 9 | P2-8 suggested cue points: experiment, then code only if it passes | H1 for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
-| 10 | P2-9 export stems from the cache | P2-6 | 1 to 1.5 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 18 to 21 days in total, without P2-8 and P2-9. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 19 to 22.5 days in total, without P2-8. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
