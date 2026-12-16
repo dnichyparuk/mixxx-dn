@@ -20,15 +20,17 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 
 | Command | Output |
 |---|---|
-| `describe` | `describe {contract: {min, max}, providers: [{id, name, capabilities, auth}]}`; works without network |
+| `describe` | `describe {contract: {min, max}, providers: [{id, name, capabilities, auth, formats?}]}`; works without network |
 | `status --provider ID` | `status {state, retry_after?, account_label?}` |
 | `browse --provider ID [--node N] [--cursor C]` | `node` and `track` items, then `end {next_cursor?}` |
 | `search --provider ID [--cursor C]`, text on stdin | `track` items, then `end {next_cursor?}` |
-| `download --provider ID --id T --dir D` | `progress {bytes, total?}`, then `done {path, codec, size, expires_at?}` |
+| `download --provider ID --id T --dir D [--format F]` | `progress {bytes, total?}`, then `done {path, codec, size, bitrate?, converted?, expires_at?}` |
 | `login --provider ID` | `login {state, verification_url?, user_code?}`, then `status` |
 | `logout --provider ID` | `status` |
 
 - **Capabilities:** `browse`, `search`, `download`, `login`, `export`. Mixxx hides what is missing. `export` is no command: the connector declares with it that downloaded files may be copied out of the cache. A track can exclude itself with `"exportable": false`. Tracks of a provider without `download` are shown only.
+- **`formats`:** what the provider can deliver, for example `[{id: "flac", name: "FLAC", lossless: true}, {id: "mp3-320", name: "MP3 320", lossless: false}]`. The IDs are opaque. `"converted": true` marks a format that the connector makes by converting. `original` always exists and means the file as the source has it. It is the default.
+- A track that does not exist in the requested format gives the error `format_unavailable` with `available: [...]`. The connector never delivers another format silently.
 - **`node`:** `id`, `title`, `has_children`, `has_tracks`.
 - **`track`:** `id`, `title`, `artist`; optional `album`, `duration_ms`, `year`, `genre`, `bpm`, `key`, `downloadable`, `exportable`.
 - IDs are opaque strings. Mixxx never takes them apart and never uses them as file names without encoding.
@@ -45,7 +47,7 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 | `offline` | Downloaded tracks only |
 | `rate_limited` | Countdown from `retry_after`, no automatic retry |
 
-`error {code, message, retry_after?}` with the codes `login_needed`, `expired`, `no_access`, `offline`, `rate_limited`, `unavailable`, `not_supported`, `disk_full`, `internal`. The code counts, not the exit status. An unknown code is treated as `internal`.
+`error {code, message, retry_after?}` with the codes `login_needed`, `expired`, `no_access`, `offline`, `rate_limited`, `unavailable`, `not_supported`, `disk_full`, `format_unavailable`, `internal`. The code counts, not the exit status. An unknown code is treated as `internal`.
 
 ## Login
 

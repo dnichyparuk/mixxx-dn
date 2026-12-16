@@ -28,6 +28,8 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | MP-D17 | The agents' part in the CLI is the contract: `describe`, `status`, `browse`, `search`, login states, progress and errors. Fetching protected streams stays outside (MP-D7). A source that offers no permitted download reports no `download`, and its tracks are shown only | coordinating agent, STRONG |
 | MP-D18 | Service implementations live in submodules of their own. Only the universal adapter is published, without plugins | user |
 | MP-D19 | The submodules belong to the private side, not to the Mixxx repository and not to the public adapter, because `.gitmodules` and the history would point to them. The adapter finds installed plugins by itself and works without any | coordinating agent, STRONG |
+| MP-D20 | The target format of downloads can be configured | user |
+| MP-D21 | Default is the original file. The connector lists the formats and converts if needed, Mixxx does not. No lossy file is turned into a "lossless" one | coordinating agent, STRONG |
 | MP-D13 | Code starts after the stem work. Slice 0, the folder connector, may come earlier | coordinating agent |
 
 ## Design
@@ -42,6 +44,10 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
     - The preferences refuse a folder that is the stem cache, lies inside it or contains it, and the same for the library folders, because the scanner would add every download to the library.
     - If the folder is missing, for example on an unplugged drive, downloads are off and a message says why. Mixxx does not switch to another folder by itself.
     - Changing the folder applies to new downloads. Files in the old one stay there and stay usable, because library tracks point to them.
+- **Target format:** one setting for all sources and, if wanted, another one per source. The choices come from `formats`; a format made by conversion is marked. Below it: what to do if a track does not exist in that format, "take the original" (default) or "skip".
+    - The row of a track shows codec and bitrate after the download.
+    - A change applies to new downloads. Existing files stay as they are, because another file can shift cues and beatgrid by some milliseconds and needs new stems. "Download again in the new format" is an action of its own, with that warning, and not for tracks on a deck.
+    - Only formats that this Mixxx can play are offered.
 - **Cache database:** a small one of its own in the settings folder, so that it survives a change of the cache folder. It maps provider and ID to a file. No change to Mixxx's database. A loaded track becomes a normal library track with cues, crates and Auto DJ.
 - **Export:** "Export from Cache..." in the context menu of selected tracks and of a provider or playlist in the sidebar.
     - It copies complete files to a folder the user picks, named `Artist - Title.ext`. The originals stay in the cache. Files that are not downloaded are skipped and counted in the result, the export does not start downloads.
