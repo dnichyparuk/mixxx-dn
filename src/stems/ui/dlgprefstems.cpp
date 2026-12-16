@@ -9,6 +9,7 @@
 #include <QThread>
 
 #include "moc_dlgprefstems.cpp"
+#include "stems/engine/enginebufferstemswap.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -133,6 +134,8 @@ void DlgPrefStems::slotUpdate() {
             m_pConfig->getValue(StemService::kAutoGenerateOnPlayConfigKey, false));
     m_pUi->deckCpuJobsDuringPlayback->setChecked(
             m_pConfig->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
+    m_pUi->hotSwap->setChecked(
+            m_pConfig->getValue(EngineBufferStemSwap::kHotSwapConfigKey, false));
 
     setComboByData(m_pUi->providerCombo,
             m_pConfig->getValue(StemService::kGeneratorProviderConfigKey, kDefaultProvider)
@@ -169,6 +172,8 @@ void DlgPrefStems::slotApply() {
             StemService::kAutoGenerateOnPlayConfigKey, m_pUi->autoGenerateOnPlay->isChecked());
     m_pConfig->setValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey,
             m_pUi->deckCpuJobsDuringPlayback->isChecked());
+    m_pConfig->setValue(EngineBufferStemSwap::kHotSwapConfigKey, m_pUi->hotSwap->isChecked());
+    EngineBufferStemSwap::setOriginalsOnStemPath(m_pUi->hotSwap->isChecked());
     m_pConfig->set(StemService::kGeneratorProviderConfigKey,
             ConfigValue(m_pUi->providerCombo->currentData().toString()));
     m_pConfig->set(StemService::kGeneratorPresetConfigKey,
@@ -202,6 +207,7 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->autoWaveform->setChecked(true);
     m_pUi->autoGenerateOnPlay->setChecked(false);
     m_pUi->deckCpuJobsDuringPlayback->setChecked(false);
+    m_pUi->hotSwap->setChecked(false);
     setComboByData(m_pUi->providerCombo, kDefaultProvider);
     setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
     m_pUi->modelEdit->clear();

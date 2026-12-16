@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QSpinBox>
 
+#include "stems/engine/enginebufferstemswap.h"
 #include "stems/stemservice.h"
 #include "test/mixxxtest.h"
 
@@ -42,6 +43,7 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_EQ(StemService::kDefaultCacheQuotaGb, child<QDoubleSpinBox>(dlg, "quotaSpin")->value());
     EXPECT_FALSE(child<QCheckBox>(dlg, "autoGenerateOnPlay")->isChecked());
     EXPECT_FALSE(child<QCheckBox>(dlg, "deckCpuJobsDuringPlayback")->isChecked());
+    EXPECT_FALSE(child<QCheckBox>(dlg, "hotSwap")->isChecked());
     // ALAC and AAC are selectable.
     EXPECT_TRUE(DlgPrefStems::kAacCodecSelectable);
     EXPECT_EQ(2, child<QComboBox>(dlg, "codecCombo")->count());
@@ -53,6 +55,7 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     child<QCheckBox>(dlg, "pauseDuringPlayback")->setChecked(true);
     child<QCheckBox>(dlg, "autoGenerateOnPlay")->setChecked(true);
     child<QCheckBox>(dlg, "deckCpuJobsDuringPlayback")->setChecked(true);
+    child<QCheckBox>(dlg, "hotSwap")->setChecked(true);
     child<QComboBox>(dlg, "presetCombo")->setCurrentIndex(child<QComboBox>(dlg, "presetCombo")->findData(QStringLiteral("quality")));
     child<QComboBox>(dlg, "deviceCombo")->setCurrentIndex(child<QComboBox>(dlg, "deviceCombo")->findData(QStringLiteral("cpu")));
     child<QSpinBox>(dlg, "segmentSpin")->setValue(5);
@@ -65,6 +68,8 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_TRUE(config()->getValue(StemService::kPauseDuringPlaybackConfigKey, false));
     EXPECT_TRUE(config()->getValue(StemService::kAutoGenerateOnPlayConfigKey, false));
     EXPECT_TRUE(config()->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
+    EXPECT_TRUE(config()->getValue(ConfigKey("[Stems]", "hot_swap"), false));
+    EXPECT_TRUE(EngineBufferStemSwap::originalsOnStemPath());
     EXPECT_EQ(QStringLiteral("quality"), config()->getValueString(StemService::kGeneratorPresetConfigKey));
     EXPECT_EQ(QStringLiteral("cpu"), config()->getValueString(StemService::kGeneratorDeviceConfigKey));
     EXPECT_EQ(5, config()->getValue(StemService::kGeneratorSegmentConfigKey, 0));
@@ -87,9 +92,11 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_EQ(0, child<QSpinBox>(dlg, "segmentSpin")->value());
     EXPECT_FALSE(child<QCheckBox>(dlg, "autoGenerateOnPlay")->isChecked());
     EXPECT_FALSE(child<QCheckBox>(dlg, "deckCpuJobsDuringPlayback")->isChecked());
+    EXPECT_FALSE(child<QCheckBox>(dlg, "hotSwap")->isChecked());
     EXPECT_TRUE(child<QLineEdit>(dlg, "modelEdit")->text().isEmpty());
     dlg.slotApply();
     EXPECT_TRUE(config()->getValue(StemService::kUseCachedStemsConfigKey, false));
+    EXPECT_FALSE(EngineBufferStemSwap::originalsOnStemPath());
     EXPECT_EQ(QStringLiteral("cuda"), config()->getValueString(StemService::kGeneratorDeviceConfigKey));
     EXPECT_EQ(QStringLiteral("default"), config()->getValueString(StemService::kGeneratorPresetConfigKey));
     EXPECT_TRUE(config()->getValueString(StemService::kFfmpegPathConfigKey).isEmpty());

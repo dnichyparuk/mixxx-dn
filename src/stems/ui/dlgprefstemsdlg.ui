@@ -101,6 +101,16 @@
         </property>
        </widget>
       </item>
+      <item row="8" column="0" colspan="3">
+       <widget class="QCheckBox" name="hotSwap">
+        <property name="toolTip">
+         <string>Applies to the next track you load. Uses more memory.</string>
+        </property>
+        <property name="text">
+         <string>Prepare decks for adding stems while they play (experimental)</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
