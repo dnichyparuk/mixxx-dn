@@ -26,9 +26,10 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 7 | P2-6 stress and acceptance | all above | 3 |
 | 8 | P2-7 upstream preparation | P2-3, Q9 | 2 |
 | 9 | P2-8 suggested cue points: experiment, then code only if it passes | H1 for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
+| 10 | P2-9 export stems from the cache | P2-6 | 1 to 1.5 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 18 to 21 days in total, without P2-8. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 18 to 21 days in total, without P2-8 and P2-9. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
@@ -82,6 +83,12 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
 - **P2-8:** hotcues 2 (bass comes in) and 3 (drop after the main breakdown) for tracks with stems and without cues of the user's own, hotcue 1 stays free, with a setting. Rules, study and experiment are in [auto-cue-points.md](../ideas/auto-cue-points.md). No C++ before the experiment has passed.
+- **P2-9 (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on the branch `feat/music-providers`.
+    - Choices: the complete `.stem.mp4` file; single stems as WAV or FLAC (drums, bass, other, vocals); the instrumental, that is everything except the vocals. The folder is picked by the user.
+    - Names: `Artist - Title (Vocals).flac` and so on. Ask before overwriting. Tracks without cached stems are skipped and counted, the export does not start a generation.
+    - The job runs outside the GUI and the engine, with progress and cancel. Files appear under their final name only when they are complete. ffmpeg splits the file. Hold a lease on the cache entry, so that it is not evicted meanwhile.
+    - The instrumental must not clip. Check its level and lower it if needed.
+    - Stems were stored with loss. The export cannot restore that, and FLAC or WAV only avoids another loss.
 - **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.
 - **Acceptance (§6.5, §11.1):** "G1 to G9 repeated" now means "no worse than the variant B report in the same session against the same baseline", with the criteria of P2-D29 to P2-D31 and the accepted failures of P2-D37. The B3 run also needs seeks and hotcue jumps on a stem deck with keylock: a plain R2 seek at 48 kHz took up to 20.1 of 21.3 ms.
 - **Timing runs:** log processor speed and power state with each run. Sessions differ by a factor of two for an unknown reason.
