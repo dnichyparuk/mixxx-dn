@@ -149,6 +149,8 @@ class ControllerScriptEngineLegacyTest : public ControllerScriptEngineLegacy,
 
     void TearDown() override {
         mixxx::Time::setTestMode(false);
+        // The notation is global. Other tests in this process expect the default.
+        KeyUtils::setNotation({});
 #ifdef MIXXX_USE_QML
         m_rootItems.clear();
 #endif
