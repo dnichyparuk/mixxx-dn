@@ -90,6 +90,8 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
     - **The preferences show what is used:** each tool with its full path and where it was found, or what is missing and how to install it. The existing test button checks that Demucs really starts.
     - A choice in the preferences that is wrong gives an error. It does not fall back silently to another installation.
     - A Python environment cannot simply be copied to another place or computer. Install it there with the setup script, also from the offline archive.
+    - **Everything is optional (user, 2026-12-16).** Without Python, Demucs, ffmpeg or the wrapper, Mixxx starts and plays as usual. "Generate Stems", the deck control and the generate options are off and say what is missing; nothing tries again and again, no dialog appears by itself. Stems that are already cached, and native stem files, still play.
+    - **Tests for this:** each tool missing at the start; each tool removed while Mixxx runs and in the middle of a job; a tool that does not start, crashes, hangs, prints garbage or lacks a library; a cache folder that is missing or read-only. Each ends in a state of the track and a message, never in a crash or a blocked GUI. Run the whole app once without any of the tools.
     - The start script becomes optional. Test with an empty PATH, with spaces and non-Latin letters in the path, and with a Python without Demucs on PATH.
 - **P2-9 (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on the branch `feat/music-providers`.
     - Choices: the complete `.stem.mp4` file; single stems as WAV or FLAC (drums, bass, other, vocals); the instrumental, that is everything except the vocals. The folder is picked by the user.
@@ -703,6 +705,7 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D71 | Stems can be exported from the cache, separately from the export of the music provider cache. This comes right after P2-4 and P2-2d. | user decision, 2026-12-16 | P2-9 |
 | P2-D72 | No path of a developer's computer in code, defaults or installation. Mixxx finds Python, Demucs and ffmpeg itself: preferences, `stems-env` next to Mixxx, the user's local data folder, PATH. | user decision (no fixed paths); order: coordinating agent, STRONG | P2-2d |
 | P2-D73 | A wrong choice in the preferences is an error, there is no silent fallback to another installation. | STRONG | coordinating agent |
+| P2-D75 | Stems and their external tools are optional. A missing or broken tool never stops Mixxx, playback or stems that are already cached. | user decision, 2026-12-16 | P2-2d |
 | P2-D74 | Music providers are a separate feature on the branch `feat/music-providers`, from `main`. Code starts after the stem work. | user decision (separate branch); order: coordinating agent | `docs/providers/` on that branch |
 
 P2-D57 to P2-D69 are reserved for the P2-4 implementation.
