@@ -53,6 +53,7 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 - Never change an existing mapping. Copy it, with its own XML name and script file: upstream merges stay clean and the original remains available.
 - Stem mappings: `Numark Mixtrack 2 Stems.midi.xml`, `Numark MixTrack Go.midi.xml`.
 - Numark does not publish the MIDI codes of the MixTrack Go. Ours come from a user-made mapping, and doubtful ones are marked `CHECK` in the script.
+- Numark controllers flash in demo mode until they get a message from the program. The MixTrack Go mapping sends the identity request `F0 7E 00 06 01 F7` first in `init()`. Confirmed on the controller on 2026-12-16.
 
 ## Script traps
 

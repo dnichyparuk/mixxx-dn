@@ -2,7 +2,8 @@
 //
 // Numark MixTrack Go mapping with stem control.
 //
-// NOT YET TESTED ON HARDWARE. The MIDI numbers were read from a user-made djay
+// Only PLAY and the end of the demo mode are confirmed on the controller so far
+// (2026-12-16). The MIDI numbers were read from a user-made djay
 // mapping (https://community.algoriddim.com/t/42793) and the message formats
 // are assumed to match the MixTrack Pro FX. Points to check on the device are
 // marked CHECK. Set MixTrackGo.debug = true to print every incoming message.
@@ -34,7 +35,7 @@ MixTrackGo.LED_DIM = 0x01;
 MixTrackGo.BLINK_MS = 250;
 
 // Ends the demo light show. Standard MIDI identity request, as sent by the
-// Mixtrack Pro FX and Platinum FX mappings. CHECK: not confirmed on this model.
+// Mixtrack Pro FX and Platinum FX mappings. Confirmed on this model.
 MixTrackGo.EXIT_DEMO = [0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7];
 
 // Pad modes in the order MODE cycles them. "leds" are the mode indicators that
