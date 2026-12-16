@@ -25,9 +25,9 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 | `login --provider ID` | `login {state, verification_url?, user_code?}`, then `status` |
 | `logout --provider ID` | `status` |
 
-- **Capabilities:** `browse`, `search`, `download`, `login`. Mixxx hides what is missing. Tracks of a provider without `download` are shown only.
+- **Capabilities:** `browse`, `search`, `download`, `login`, `export`. Mixxx hides what is missing. `export` is no command: the connector declares with it that downloaded files may be copied out of the cache. A track can exclude itself with `"exportable": false`. Tracks of a provider without `download` are shown only.
 - **`node`:** `id`, `title`, `has_children`, `has_tracks`.
-- **`track`:** `id`, `title`, `artist`; optional `album`, `duration_ms`, `year`, `genre`, `bpm`, `key`, `downloadable`.
+- **`track`:** `id`, `title`, `artist`; optional `album`, `duration_ms`, `year`, `genre`, `bpm`, `key`, `downloadable`, `exportable`.
 - IDs are opaque strings. Mixxx never takes them apart and never uses them as file names without encoding.
 - **`done`** comes only after the complete file has been moved to its final name inside the given folder. The file extension matches the content. Mixxx rejects a path outside that folder.
 

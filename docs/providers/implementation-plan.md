@@ -18,6 +18,8 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | MP-D6 | The reference connector serves a local folder. Tests use a fake connector, without network or accounts | architect, STRONG |
 | MP-D7 | This project contains, bundles and documents no connector that decrypts streams or bypasses technical protection | coordinating agent, STRONG |
 | MP-D8 | The cache folder can be chosen in the preferences. By default it lies next to the stem cache, and the two are always separate folders | user |
+| MP-D9 | Downloaded tracks can be exported from the cache through a menu | user |
+| MP-D10 | Export exists only for providers that declare it, see `export` in the contract | coordinating agent, STRONG |
 
 ## Design
 
@@ -30,6 +32,11 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
     - If the folder is missing, for example on an unplugged drive, downloads are off and a message says why. Mixxx does not switch to another folder by itself.
     - Changing the folder applies to new downloads. Files in the old one stay there and stay usable, because library tracks point to them.
 - **Cache database:** a small one of its own in the settings folder, so that it survives a change of the cache folder. It maps provider and ID to a file. No change to Mixxx's database. A loaded track becomes a normal library track with cues, crates and Auto DJ.
+- **Export:** "Export from Cache..." in the context menu of selected tracks and of a provider or playlist in the sidebar.
+    - It copies complete files to a folder the user picks, named `Artist - Title.ext`. The originals stay in the cache. Files that are not downloaded are skipped and counted in the result, the export does not start downloads.
+    - Reuse `TrackExportWizard` and `TrackExportWorker`, which already copy in a thread and ask before overwriting. The worker keeps the source name, so it needs a small change for the new names.
+    - Cues stay in Mixxx unless the user has switched on writing them to file tags.
+    - Crates and playlists already have "Export Track Files" in Mixxx. Tracks whose provider does not declare `export` must be left out there too, with a message.
 - **Cleaning up:** by hand in the first version, with the size shown. Never delete tracks that are loaded, have cues or a rating, were played, or are in a crate, playlist or Auto DJ.
 - **During a set:** no dialogs. If the network, login or subscription fails, loaded and downloaded tracks go on and a status line tells why new ones are missing. Cancelling a download never touches a deck.
 
@@ -40,6 +47,7 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | `src/library/library.cpp` | Add the feature, cancel jobs at the end | 12 |
 | `src/preferences/dialog/dlgpreferences.cpp` | Page "Music providers" | 12 |
 | `CMakeLists.txt` | Include the module | 3 |
+| `src/library/export/trackexportworker.*` | File names for the copies, skipped tracks | 15 |
 | `res/mixxx.qrc` | Icon | 1 |
 
 The process tree code in `src/stems/providers/` of the stem branch has no stem logic. Move it to `src/util/` in a small commit that both branches take over.
@@ -53,6 +61,7 @@ The process tree code in `src/stems/providers/` of the stem branch has no stem l
 | 2 | Sidebar, browse, search | 900 to 1200 |
 | 3 | Download cache, loading, offline behaviour | 700 to 900 |
 | 4 | Login states, preferences page with several connectors | 400 to 600 |
+| 4a | Export from the cache | 200 to 300 |
 | 5 | Later: cache limit, hints for duplicates, covers | 500 to 700 |
 
 Slices 0 to 3 are the smallest useful version.
