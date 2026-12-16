@@ -897,19 +897,22 @@ TEST_F(StemHotSwapTest, EngineThreadAgainstGuiThread) {
     g_criticalMessages.store(0);
     g_previousHandler = qInstallMessageHandler(countingMessageHandler);
     const auto restoreHandler = qScopeGuard([] { qInstallMessageHandler(g_previousHandler); });
-    // Upstream rebuilds the active RubberBand scaler on the GUI thread if its
-    // options change, also while the engine uses it, which crashes. So only
-    // switch between SoundTouch and one RubberBand engine, slowly.
-    bool soundTouch = true;
-    const auto toggleEngine = [&soundTouch] {
-        soundTouch = !soundTouch;
+    // Cycle through all engines, also the RubberBand ones with other options:
+    // EngineBuffer sets up its scalers again under the lock of the engine.
+    std::vector<EngineBuffer::KeylockEngine> engines;
+    for (const auto engine : EngineBuffer::kKeylockEngines) {
+        if (EngineBuffer::isKeylockEngineAvailable(engine)) {
+            engines.push_back(engine);
+        }
+    }
+    std::size_t nextEngine = 0;
+    const auto toggleEngine = [&engines, &nextEngine] {
+        nextEngine = (nextEngine + 1) % engines.size();
         ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine")),
-                static_cast<double>(soundTouch
-                                ? EngineBuffer::KeylockEngine::SoundTouch
-                                : EngineBuffer::KeylockEngine::RubberBandFaster));
+                static_cast<double>(engines[nextEngine]));
     };
     ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("keylock_engine")),
-            static_cast<double>(EngineBuffer::KeylockEngine::SoundTouch));
+            static_cast<double>(engines[nextEngine]));
     ControlObject::set(ConfigKey(m_sGroup1, "rate"), getRateSliderValue(1.02));
     swap1()->setFadeMs(50, 50);
     TrackPointer pLoaded;
