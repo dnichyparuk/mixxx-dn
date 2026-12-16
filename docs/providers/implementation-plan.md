@@ -31,7 +31,7 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 - **Process client:** starts the connector in a neutral working directory, reads JSON lines, enforces timeouts and cancels. It logs the command name and the error code, never arguments or output.
 - **Finding a connector:** the user picks the program in the preferences. A relative path counts from Mixxx's folder, a bare name is looked up on PATH, and programs in the folder `connectors` next to Mixxx are offered by themselves but run only after the user has enabled them. No path of a developer's computer in code, defaults or scripts. A script needs a start file, so that Mixxx does not have to know Python. The page shows the full path in use and has a test button that runs `describe`.
 - **Optional:** without a connector in the preferences, the sidebar entry is hidden and no process is ever started. If a connector is missing, does not start, crashes, hangs or sends garbage, its providers show a message, and nothing is retried without a click. The fake connector covers each of these cases in tests.
-- **Library feature:** one sidebar entry with the providers below it. Lists go into temporary SQL tables, like the existing external library features. Follow the structure of upstream PR [#17640](https://github.com/mixxxdj/mixxx/pull/17640) (Subsonic).
+- **Library feature:** one sidebar entry with the providers below it. Lists go into temporary SQL tables, like the existing external library features. Follow the structure of upstream PR [#17640](https://github.com/mixxxdj/mixxx/pull/17640) (Subsonic), but not its downloads on selection.
 - **Loading:** a track that is not downloaded yet starts a download. When it is complete, the user loads it. Nothing loads by itself. Selecting a row must not start a download, although Mixxx already asks for the track then.
 - **Cache folder:** `[MusicProviders],cache_dir`, empty means `provider-cache` in Mixxx's settings folder, where the stem cache has `stems-cache`. One subfolder per connector and provider.
     - The preferences refuse a folder that is the stem cache, lies inside it or contains it, and the same for the library folders, because the scanner would add every download to the library.
@@ -40,9 +40,9 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 - **Cache database:** a small one of its own in the settings folder, so that it survives a change of the cache folder. It maps provider and ID to a file. No change to Mixxx's database. A loaded track becomes a normal library track with cues, crates and Auto DJ.
 - **Export:** "Export from Cache..." in the context menu of selected tracks and of a provider or playlist in the sidebar.
     - It copies complete files to a folder the user picks, named `Artist - Title.ext`. The originals stay in the cache. Files that are not downloaded are skipped and counted in the result, the export does not start downloads.
-    - Reuse `TrackExportWizard` and `TrackExportWorker`, which already copy in a thread and ask before overwriting. The worker keeps the source name, so it needs a small change for the new names.
+    - Use the file writer and the naming rules of the stem export (slice P2-9 of the stem plan), and leave `TrackExportWorker` alone.
     - Cues stay in Mixxx unless the user has switched on writing them to file tags.
-    - Crates and playlists already have "Export Track Files" in Mixxx. Tracks whose provider does not declare `export` must be left out there too, with a message.
+    - Crates and playlists already have "Export Track Files" in Mixxx. Tracks whose provider does not declare `export` must be left out there and in the Engine DJ export too, with a message. This is a courtesy to the sources, no protection: files in the cache can always be copied by hand.
 - **Cleaning up:** by hand in the first version, with the size shown. Never delete tracks that are loaded, have cues or a rating, were played, or are in a crate, playlist or Auto DJ.
 - **During a set:** no dialogs. If the network, login or subscription fails, loaded and downloaded tracks go on and a status line tells why new ones are missing. Cancelling a download never touches a deck.
 
@@ -53,16 +53,16 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | `src/library/library.cpp` | Add the feature, cancel jobs at the end | 12 |
 | `src/preferences/dialog/dlgpreferences.cpp` | Page "Music providers" | 12 |
 | `CMakeLists.txt` | Include the module | 3 |
-| `src/library/export/trackexportworker.*` | File names for the copies, skipped tracks | 15 |
-| `res/mixxx.qrc` | Icon | 1 |
+| `src/widget/wtrackmenu.cpp` | Export in the track menu | 10 |
+| Crates, playlists, Engine DJ export | Leave out tracks that may not be exported | 15 |
 
-The process tree code in `src/stems/providers/` of the stem branch has no stem logic. Move it to `src/util/` in a small commit that both branches take over.
+The process tree code in `src/stems/providers/` of the stem branch has no stem logic. Move it to `src/util/` in a small commit from `main` that both branches merge. Insert the preferences page and the CMake include at another place than the stem branch does, so that they do not conflict. Use an existing icon.
 
 ## Slices
 
 | # | Slice | Lines with tests |
 |---|---|---|
-| 0 | Contract, folder connector, fake connector. **Try it with one practice set before any C++** | 300 to 500 |
+| 0 | Contract, folder connector, fake connector. **Try it before any C++:** one practice set, two requests at once, a cancel in the middle of a download, and written sample sessions for one real source that allows downloads (Subsonic fits). Limits: `describe` under 0.5 s, first page under 1 s. Name a real source before slice 1 | 300 to 500 |
 | 1 | Process client, parser, version check | 600 to 800 |
 | 2 | Sidebar, browse, search | 900 to 1200 |
 | 3 | Download cache, loading, offline behaviour | 700 to 900 |

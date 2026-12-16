@@ -11,6 +11,9 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 - stdout: one JSON object per line, UTF-8. stderr: diagnostics for people.
 - Every object has `"v": 1` and `"type"`. Mixxx ignores unknown types and fields.
 - The last line is the result or an `error`. A process that ends without one counts as `internal`.
+- Every command gets `--contract N`, the version Mixxx speaks. An unknown command gives the error `not_supported`, unknown options are ignored.
+- Calls may overlap, for example a search during a download. The connector protects its own state, above all while it renews a login. Mixxx runs at most one download and one other request per connector.
+- Mixxx does not trust the output: lines and lists have a length limit, messages are shown as plain text, and only `https` addresses are opened.
 - Cancel: Mixxx ends the process tree. The connector must survive that at any moment.
 
 ## Commands
@@ -21,7 +24,7 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 | `status --provider ID` | `status {state, retry_after?, account_label?}` |
 | `browse --provider ID [--node N] [--cursor C]` | `node` and `track` items, then `end {next_cursor?}` |
 | `search --provider ID [--cursor C]`, text on stdin | `track` items, then `end {next_cursor?}` |
-| `download --provider ID --id T --dir D` | `progress {bytes, total?}`, then `done {path, codec, size}` |
+| `download --provider ID --id T --dir D` | `progress {bytes, total?}`, then `done {path, codec, size, expires_at?}` |
 | `login --provider ID` | `login {state, verification_url?, user_code?}`, then `status` |
 | `logout --provider ID` | `status` |
 
@@ -29,7 +32,7 @@ How Mixxx talks to an external program, the **connector**, that gives access to 
 - **`node`:** `id`, `title`, `has_children`, `has_tracks`.
 - **`track`:** `id`, `title`, `artist`; optional `album`, `duration_ms`, `year`, `genre`, `bpm`, `key`, `downloadable`, `exportable`.
 - IDs are opaque strings. Mixxx never takes them apart and never uses them as file names without encoding.
-- **`done`** comes only after the complete file has been moved to its final name inside the given folder. The file extension matches the content. Mixxx rejects a path outside that folder.
+- **`done`** comes only after the complete file has been moved to its final name inside the given folder. The file extension matches the content. Mixxx rejects a path outside that folder. `expires_at` says that the right to use the file ends. Version 1 of Mixxx does not support that and refuses such a file.
 
 ## States and errors
 
