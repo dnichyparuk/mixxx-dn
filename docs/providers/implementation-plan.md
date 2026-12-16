@@ -26,6 +26,8 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | MP-D15 | First sources: the local folder, and whatever the user's CLI offers today. Mixxx takes the list from `describe` and treats all alike. Subsonic is the proposal for the next one | user |
 | MP-D16 | After a download the user loads the track with a second press | user |
 | MP-D17 | The agents' part in the CLI is the contract: `describe`, `status`, `browse`, `search`, login states, progress and errors. Fetching protected streams stays outside (MP-D7). A source that offers no permitted download reports no `download`, and its tracks are shown only | coordinating agent, STRONG |
+| MP-D18 | Service implementations live in submodules of their own. Only the universal adapter is published, without plugins | user |
+| MP-D19 | The submodules belong to the private side, not to the Mixxx repository and not to the public adapter, because `.gitmodules` and the history would point to them. The adapter finds installed plugins by itself and works without any | coordinating agent, STRONG |
 | MP-D13 | Code starts after the stem work. Slice 0, the folder connector, may come earlier | coordinating agent |
 
 ## Design
@@ -48,6 +50,19 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
     - Crates and playlists already have "Export Track Files" in Mixxx. Tracks whose provider does not declare `export` must be left out there and in the Engine DJ export too, with a message. This is a courtesy to the sources, no protection: files in the cache can always be copied by hand.
 - **Cleaning up:** by hand in the first version, with the size shown. Never delete tracks that are loaded, have cues or a rating, were played, or are in a crate, playlist or Auto DJ.
 - **During a set:** no dialogs. If the network, login or subscription fails, loaded and downloaded tracks go on and a status line tells why new ones are missing. Cancelling a download never touches a deck.
+
+## Repositories
+
+| Repository | Content | Public |
+|---|---|---|
+| Mixxx fork | Client of the contract, fake connector for tests. No service names | yes |
+| Universal adapter | Contract, plugin interface, folder plugin as the example, contract test for plugins | yes |
+| One per service | The plugin for one service | no |
+| Private bundle | Adapter and plugins as submodules, for the user's own installation | no |
+
+- The adapter discovers plugins at run time, in Python through entry points, so adding one changes no code. Without plugins `describe` lists only the folder. A plugin that fails to load is reported and does not stop the others.
+- **Before the adapter is published:** start it with a new history. The history of the present CLI contains the service code and a secret. Taking files out of the last commit is not enough.
+- Splitting the code changes what is published. It does not change the terms of a service for whoever uses its plugin.
 
 ## Upstream code touched
 
