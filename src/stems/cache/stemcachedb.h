@@ -32,6 +32,8 @@ namespace stems {
 /// All timestamps are milliseconds since the epoch (UTC).
 class StemCacheDb final {
   public:
+    /// The column `preset` was added without a new version: builds that do not
+    /// know it can still use the database.
     static constexpr int kSchemaVersion = 1;
     static const QString kFileName;
 
@@ -91,6 +93,7 @@ class StemCacheDb final {
 
   private:
     bool createSchema(const QSqlDatabase& db);
+    bool addMissingColumns(const QSqlDatabase& db);
 
     const QString m_filePath;
     const DbConnectionPoolPtr m_pConnectionPool;

@@ -94,6 +94,8 @@ class StemService : public QObject, public IStemResolver {
     static const ConfigKey kGeneratorProviderConfigKey;
     /// string "fast" / "default" / "quality", default "default"
     static const ConfigKey kGeneratorPresetConfigKey;
+    /// The same for deck jobs (P2-D95)
+    static const ConfigKey kDeckGeneratorPresetConfigKey;
     /// string, default empty: the model of the preset
     static const ConfigKey kGeneratorModelConfigKey;
     /// string, default "cuda"; "cpu" only if set explicitly (D2)
@@ -177,7 +179,7 @@ class StemService : public QObject, public IStemResolver {
     /// overlap of the preset for the built-in CLI profiles.
     static StemGenerationSettings generationSettingsFromConfig(
             const UserSettingsPointer& pConfig);
-    /// The same for deck jobs: always the preset "default" (P2-D19), and
+    /// The same for deck jobs: they have their own preset (P2-D95), and
     /// [Stems],generator_model is ignored. Provider, device, codec and
     /// segment come from the preferences.
     static StemGenerationSettings deckGenerationSettingsFromConfig(

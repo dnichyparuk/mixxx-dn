@@ -299,6 +299,33 @@ TEST_F(StemCacheManagerTest, CommitIsAtomicAndVisibleOnlyAfterRename) {
     EXPECT_EQ(1, manager.index()->bindingCount());
 }
 
+TEST_F(StemCacheManagerTest, KeepsThePresetOfAReusedFile) {
+    StemCacheManager manager(m_cacheDir);
+    const DbConnectionPooler pooler(manager.dbConnectionPool());
+    ASSERT_TRUE(manager.open());
+    const auto original = generatedOriginal();
+    StemCacheImportOptions options;
+    options.preset = QStringLiteral("fast");
+    auto entry = manager.commitGenerated(original,
+            stagePartFile(manager, QStringLiteral("job1.stem.mp4.part")),
+            fourStems(),
+            options);
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(QStringLiteral("fast"), entry->preset);
+    EXPECT_EQ(QStringLiteral("fast"), manager.index()->status(kTrackId).preset);
+
+    // The same model, so the same key: the first file stays.
+    options.preset = QStringLiteral("default");
+    entry = manager.commitGenerated(original,
+            stagePartFile(manager, QStringLiteral("job2.stem.mp4.part")),
+            fourStems(),
+            options);
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(QStringLiteral("fast"), entry->preset);
+    ASSERT_TRUE(manager.reloadIndex());
+    EXPECT_EQ(QStringLiteral("fast"), manager.index()->status(kTrackId).preset);
+}
+
 TEST_F(StemCacheManagerTest, FailedCommitLeavesNeitherFileNorRow) {
     StemCacheManager manager(m_cacheDir);
     const DbConnectionPooler pooler(manager.dbConnectionPool());

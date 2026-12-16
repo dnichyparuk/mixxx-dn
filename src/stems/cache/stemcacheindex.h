@@ -32,6 +32,9 @@ struct StemCacheEntry {
     QString modelId;
     QString providerVersion;
     QString codecProfile;
+    /// Quality preset ("fast", "default", "quality"). Only for display: it is
+    /// not part of the cache key. Empty if it is not known.
+    QString preset;
     int stemFormatVersion = 1;
     /// Sample rate of the stem file (equals the original's).
     int sampleRate = 0;
@@ -110,6 +113,8 @@ struct StemCacheStatus {
     QString cacheKey;
     QString codecProfile;
     QString modelId;
+    /// See StemCacheEntry::preset.
+    QString preset;
     QList<StemInfo> stemInfos;
     /// For State::Cached: the preferred binding was confirmed since startup.
     bool confirmed = false;

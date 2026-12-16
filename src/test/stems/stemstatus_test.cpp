@@ -118,6 +118,7 @@ class StemStatusSnapshotTest : public MixxxTest, public ::SoundSourceProviderReg
                 m_tempDir.filePath(QStringLiteral("cache")));
         config()->setValue(StemService::kGeneratorProviderConfigKey, kProviderId);
         config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("test"));
+        config()->setValue(StemService::kGeneratorPresetConfigKey, QStringLiteral("fast"));
         config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
         m_pTrack = Track::newDummy(m_originalPath, kTrackId);
         m_pOtherTrack = Track::newDummy(m_otherPath, kOtherTrackId);
@@ -221,6 +222,9 @@ TEST_F(StemStatusSnapshotTest, TransitionsQueuedGeneratingCachedError) {
     EXPECT_EQ(QStringLiteral("test"), cached.modelId);
     EXPECT_TRUE(adapter()->statusText(kTrackId).contains(QStringLiteral("ALAC")));
     EXPECT_TRUE(adapter()->statusText(kTrackId).contains(QStringLiteral("test")));
+    EXPECT_EQ(QStringLiteral("fast"), cached.preset);
+    EXPECT_TRUE(adapter()->statusToolTip(kTrackId).contains(
+            QStringLiteral("Quality preset: fast")));
 
     // A failing job: Error with the reason in the tooltip.
     QList<State> otherStates;

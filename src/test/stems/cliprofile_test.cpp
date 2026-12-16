@@ -32,6 +32,25 @@ void touch(const QString& path) {
 
 } // namespace
 
+TEST(CliProfileTest, NamesThePresetOfGeneratedStems) {
+    const QString demucs = QStringLiteral("cli.mixxx-demucs");
+    const auto name = [&](const char* preset, const char* model) {
+        return CliProfile::presetOfStems(
+                demucs, QString::fromLatin1(preset), QString::fromLatin1(model));
+    };
+    EXPECT_EQ(QStringLiteral("fast"), name("fast", "htdemucs"));
+    EXPECT_EQ(QStringLiteral("default"), name("default", "htdemucs"));
+    EXPECT_EQ(QStringLiteral("quality"), name("quality", "htdemucs_ft_specialists"));
+    EXPECT_EQ(QStringLiteral("quality"), name("quality", ""));
+    // Unknown names behave like "default".
+    EXPECT_EQ(QStringLiteral("default"), name("", "htdemucs"));
+    EXPECT_EQ(QStringLiteral("default"), name("other", "htdemucs"));
+    // The model was overridden.
+    EXPECT_EQ(QString(), name("quality", "htdemucs"));
+    EXPECT_EQ(QStringLiteral("x"),
+            CliProfile::presetOfStems(QStringLiteral("test"), QStringLiteral("x"), QString()));
+}
+
 TEST(CliProfileTest, ExpandsPlaceholdersWithoutShellSplitting) {
     CliProfile profile;
     profile.argumentTemplate = {QStringLiteral("-i"),

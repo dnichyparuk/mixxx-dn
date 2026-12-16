@@ -25,6 +25,7 @@ StemCacheEntry makeEntry(const QString& cacheKey) {
     entry.modelId = QStringLiteral("htdemucs");
     entry.providerVersion = QStringLiteral("1");
     entry.codecProfile = QStringLiteral("alac");
+    entry.preset = QStringLiteral("fast");
     entry.stemFormatVersion = 1;
     entry.sampleRate = 44100;
     entry.frameLength = 441000;
@@ -108,6 +109,46 @@ TEST_F(StemCacheDbTest, CreatesSchemaAndEnablesForeignKeys) {
     // Initializing an existing database is a no-op.
     EXPECT_TRUE(db.initialize());
     EXPECT_EQ(StemCacheDb::kSchemaVersion, db.schemaVersion());
+}
+
+TEST_F(StemCacheDbTest, AddsThePresetColumnToAnOlderDatabase) {
+    ASSERT_TRUE(m_tempDir.isValid());
+    StemCacheDb db(dbFilePath());
+    const DbConnectionPooler pooler(db.connectionPool());
+    ASSERT_TRUE(db.initialize());
+    StemCacheEntry htdemucs = makeEntry(QStringLiteral("ab12"));
+    StemCacheEntry specialists = makeEntry(QStringLiteral("cd34"));
+    specialists.modelId = QStringLiteral("htdemucs_ft_specialists");
+    ASSERT_TRUE(db.insertEntryAndBinding(
+            htdemucs, makeBinding(htdemucs, QStringLiteral("/music/a.flac"))));
+    ASSERT_TRUE(db.insertOrReplaceEntry(specialists));
+    {
+        QSqlQuery query(db.connection());
+        ASSERT_TRUE(query.exec(QStringLiteral("ALTER TABLE stem_entries DROP COLUMN preset")));
+    }
+
+    ASSERT_TRUE(db.initialize());
+    EXPECT_EQ(StemCacheDb::kSchemaVersion, db.schemaVersion());
+    const auto entries = db.loadEntries();
+    ASSERT_EQ(2, entries.size());
+    for (const auto& entry : entries) {
+        EXPECT_EQ(entry.cacheKey == specialists.cacheKey ? QStringLiteral("quality") : QString(),
+                entry.preset);
+        EXPECT_EQ(htdemucs.fileSizeBytes, entry.fileSizeBytes);
+    }
+    EXPECT_EQ(1, db.loadBindings().size());
+
+    // Once only, and an unknown preset can be stored.
+    htdemucs.preset = QString();
+    EXPECT_TRUE(db.insertOrReplaceEntry(htdemucs));
+    specialists.preset = QStringLiteral("default");
+    EXPECT_TRUE(db.insertOrReplaceEntry(specialists));
+    EXPECT_TRUE(db.initialize());
+    int defaults = 0;
+    for (const auto& entry : db.loadEntries()) {
+        defaults += entry.preset == QStringLiteral("default");
+    }
+    EXPECT_EQ(1, defaults);
 }
 
 TEST_F(StemCacheDbTest, RejectsNewerSchemaVersion) {

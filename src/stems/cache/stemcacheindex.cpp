@@ -631,6 +631,7 @@ void StemCacheIndex::recomputeStatusLocked(TrackId trackId) {
             status.cacheKey = entry.cacheKey;
             status.codecProfile = entry.codecProfile;
             status.modelId = entry.modelId;
+            status.preset = entry.preset;
             status.stemInfos = entry.stemInfos;
             status.confirmed = binding.confirmed;
             m_status.insert(trackId, status);

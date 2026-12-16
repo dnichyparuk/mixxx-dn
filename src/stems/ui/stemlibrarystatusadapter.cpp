@@ -91,11 +91,17 @@ QString codecDisplayName(const QString& codecProfile) {
     return codecProfile.toUpper();
 }
 
+QString presetLine(const QString& preset) {
+    return preset.isEmpty()
+            ? StemLibraryStatusAdapter::tr("Quality preset: unknown")
+            : StemLibraryStatusAdapter::tr("Quality preset: %1").arg(preset);
+}
+
 } // anonymous namespace
 
 bool StemLibraryStatusAdapter::Snapshot::isSameState(const Snapshot& other) const {
     return state == other.state && codecProfile == other.codecProfile &&
-            modelId == other.modelId && errorMessage == other.errorMessage &&
+            modelId == other.modelId && preset == other.preset && errorMessage == other.errorMessage &&
             waveformState == other.waveformState && cacheEnabled == other.cacheEnabled;
 }
 
@@ -156,6 +162,7 @@ StemLibraryStatusAdapter::Snapshot StemLibraryStatusAdapter::snapshot(TrackId tr
         }
         snapshot.codecProfile = status.codecProfile;
         snapshot.modelId = status.modelId;
+        snapshot.preset = status.preset;
         snapshot.waveformState = m_pService->stemWaveformState(trackId);
         break;
     case State::Generating:
@@ -244,7 +251,11 @@ QString StemLibraryStatusAdapter::toolTipForSnapshot(const Snapshot& snapshot) {
         //: %1 is the codec (e.g. ALAC), %2 the separation model
         lines.append(tr("Cached stems: %1, %2")
                         .arg(codecDisplayName(snapshot.codecProfile), snapshot.modelId));
+        lines.append(presetLine(snapshot.preset));
         lines.append(tr("Choose \"Use Cached Stems\" to load the stems again."));
+        break;
+    case State::Cached:
+        lines.append(presetLine(snapshot.preset));
         break;
     default:
         break;

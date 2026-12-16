@@ -24,6 +24,8 @@ struct StemCacheImportOptions {
     QString modelId = QStringLiteral("unknown");
     QString providerVersion = QStringLiteral("0");
     QString codecProfile = QStringLiteral("alac");
+    /// See StemCacheEntry::preset.
+    QString preset;
     int stemFormatVersion = 1;
     /// Move instead of copy the stem file into the cache.
     bool moveFile = false;

@@ -95,12 +95,16 @@ const QString kCreateBindings = QStringLiteral(
         "REFERENCES stem_entries(cache_key) ON DELETE CASCADE,"
         "PRIMARY KEY (canonical_path, profile_id))");
 
+// Added after the first release of the schema, see addMissingColumns().
+const QString kAddPresetColumn = QStringLiteral(
+        "ALTER TABLE stem_entries ADD COLUMN preset TEXT NOT NULL DEFAULT ''");
+
 const QString kEntryColumns = QStringLiteral(
         "cache_key,audio_fingerprint,fingerprint_decoder,relative_path,"
         "file_size_bytes,provider_id,model_id,provider_version,codec_profile,"
         "stem_format_version,sample_rate,frame_length,source_channels,"
         "source_bitrate,source_frame_length,frame_offset,stem_info_json,"
-        "created_at_utc,last_accessed_utc,pinned,corrupted");
+        "created_at_utc,last_accessed_utc,pinned,corrupted,preset");
 
 const QString kBindingColumns = QStringLiteral(
         "track_id,canonical_path,profile_id,source_size_bytes,"
@@ -129,7 +133,7 @@ bool insertOrReplaceEntryImpl(const QSqlDatabase& db, const StemCacheEntry& entr
     query.prepare(QStringLiteral(
             "INSERT INTO stem_entries (%1) VALUES (%2) "
             "ON CONFLICT(cache_key) DO UPDATE SET %3")
-                    .arg(kEntryColumns, placeholders(21), updates.join(QChar(','))));
+                    .arg(kEntryColumns, placeholders(22), updates.join(QChar(','))));
     query.addBindValue(entry.cacheKey);
     query.addBindValue(entry.audioFingerprint);
     query.addBindValue(entry.fingerprintDecoder);
@@ -151,6 +155,8 @@ bool insertOrReplaceEntryImpl(const QSqlDatabase& db, const StemCacheEntry& entr
     query.addBindValue(entry.lastAccessedUtc);
     query.addBindValue(entry.pinned ? 1 : 0);
     query.addBindValue(entry.corrupted ? 1 : 0);
+    // A null string would violate NOT NULL.
+    query.addBindValue(entry.preset.isNull() ? QStringLiteral("") : entry.preset);
     return execPrepared(query);
 }
 
@@ -223,7 +229,7 @@ bool StemCacheDb::initialize() {
         return false;
     }
     if (version == kSchemaVersion) {
-        return true;
+        return addMissingColumns(db);
     }
     if (version > kSchemaVersion) {
         kLogger.warning() << "Stem cache database" << m_filePath << "has schema version"
@@ -250,6 +256,7 @@ bool StemCacheDb::createSchema(const QSqlDatabase& db) {
     }
     const QStringList statements = {
             kCreateEntries,
+            kAddPresetColumn,
             kCreateBindings,
             QStringLiteral("CREATE INDEX idx_bindings_track_id "
                            "ON track_stem_bindings(track_id, profile_id)"),
@@ -272,6 +279,20 @@ bool StemCacheDb::createSchema(const QSqlDatabase& db) {
     kLogger.info() << "Created stem cache database" << m_filePath << "with schema version"
                    << kSchemaVersion;
     return true;
+}
+
+bool StemCacheDb::addMissingColumns(const QSqlDatabase& db) {
+    if (db.record(QStringLiteral("stem_entries")).contains(QStringLiteral("preset"))) {
+        return true;
+    }
+    SqlTransaction transaction(db);
+    // Only one preset uses this model. The others share theirs, so the preset of
+    // older entries stays unknown.
+    return transaction && execSql(db, kAddPresetColumn) &&
+            execSql(db,
+                    QStringLiteral("UPDATE stem_entries SET preset = 'quality' "
+                                   "WHERE model_id = 'htdemucs_ft_specialists'")) &&
+            transaction.commit();
 }
 
 bool StemCacheDb::insertOrReplaceEntry(const StemCacheEntry& entry) {
@@ -412,6 +433,7 @@ QList<StemCacheEntry> StemCacheDb::loadEntries() const {
         entry.lastAccessedUtc = query.value(i++).toLongLong();
         entry.pinned = query.value(i++).toInt() != 0;
         entry.corrupted = query.value(i++).toInt() != 0;
+        entry.preset = query.value(i++).toString();
         result.append(entry);
     }
     return result;

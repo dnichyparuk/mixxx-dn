@@ -126,6 +126,9 @@ const ConfigKey StemService::kGeneratorProviderConfigKey =
 const ConfigKey StemService::kGeneratorPresetConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_preset"));
 // static
+const ConfigKey StemService::kDeckGeneratorPresetConfigKey =
+        ConfigKey(StemService::kConfigGroup, QStringLiteral("deck_generator_preset"));
+// static
 const ConfigKey StemService::kGeneratorModelConfigKey =
         ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_model"));
 // static
@@ -188,7 +191,10 @@ StemGenerationSettings StemService::generationSettingsFromConfig(
 // static
 StemGenerationSettings StemService::deckGenerationSettingsFromConfig(
         const UserSettingsPointer& pConfig) {
-    return settingsFromConfig(pConfig, QString(CliProfile::kPresetDefault), QString());
+    return settingsFromConfig(pConfig,
+            pConfig->getValue(kDeckGeneratorPresetConfigKey, QString(CliProfile::kPresetDefault))
+                    .trimmed(),
+            QString());
 }
 
 // static

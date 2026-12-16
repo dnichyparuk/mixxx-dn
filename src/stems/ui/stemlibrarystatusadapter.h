@@ -45,6 +45,8 @@ class StemLibraryStatusAdapter : public QObject {
         /// For Cached and Bypassed: the entry a lookup would prefer (OQ-10).
         QString codecProfile;
         QString modelId;
+        /// Quality preset, empty if it is not known.
+        QString preset;
         /// For Error: the reason reported by the job.
         QString errorMessage;
         StemService::StemWaveformState waveformState = StemService::StemWaveformState::None;

@@ -19,6 +19,7 @@
 #include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachemanager.h"
 #include "stems/cache/stemfilevalidator.h"
+#include "stems/providers/cliprofile.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "track/track.h"
 #include "util/db/dbconnectionpooler.h"
@@ -616,6 +617,8 @@ StemGenerationJobResult StemGenerationWorker::runJob(StemGenerationJob job) {
     options.providerVersion = generated.providerVersion.isEmpty() ? pProvider->version()
                                                                   : generated.providerVersion;
     options.codecProfile = settings.codec;
+    options.preset = CliProfile::presetOfStems(
+            settings.providerId, settings.preset, settings.modelId);
     const auto entry = m_pCacheManager->commitGenerated(
             original, partPath, validation.stemInfos, options);
     cleanUp();

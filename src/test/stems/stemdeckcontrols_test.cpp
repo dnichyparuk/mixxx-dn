@@ -151,7 +151,7 @@ class StemDeckControlsTest : public MixxxTest, public ::SoundSourceProviderRegis
 /// DeckJobUsesLightSettingsWhenBatchPresetIsQuality and
 /// DeckJobIgnoresModelOverride of the plan: the settings. That a deck job
 /// uses them is checked by GenerateButtonSchedulesDeckJob.
-TEST_F(StemDeckControlsTest, DeckSettingsIgnorePresetAndModel) {
+TEST_F(StemDeckControlsTest, DeckSettingsIgnoreMenuPresetAndModel) {
     config()->setValue(
             StemService::kGeneratorProviderConfigKey, QStringLiteral("cli.mixxx-demucs"));
     config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("auto"));
@@ -175,6 +175,13 @@ TEST_F(StemDeckControlsTest, DeckSettingsIgnorePresetAndModel) {
     // Without an override the preset "default" is the same job (P2-D46).
     config()->setValue(StemService::kGeneratorModelConfigKey, QString());
     config()->setValue(StemService::kGeneratorPresetConfigKey, QStringLiteral("default"));
+    EXPECT_TRUE(light == StemService::generationSettingsFromConfig(config()));
+
+    // The preset of the decks changes only the deck jobs (P2-D95).
+    config()->setValue(StemService::kDeckGeneratorPresetConfigKey, QStringLiteral("quality"));
+    const auto deck = StemService::deckGenerationSettingsFromConfig(config());
+    EXPECT_EQ(QStringLiteral("quality"), deck.preset);
+    EXPECT_EQ(QStringLiteral("htdemucs_ft_specialists"), deck.modelId);
     EXPECT_TRUE(light == StemService::generationSettingsFromConfig(config()));
 }
 

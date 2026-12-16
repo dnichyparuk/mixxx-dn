@@ -88,6 +88,13 @@ class CliProfile {
     static CliProfile stemgen();     // "cli.stemgen", pinned to 2.1.1
     static QList<CliProfile> builtInProfiles();
 
+    /// The name of the preset to record for generated stems. An unknown or empty
+    /// name means "default", like in preset(). Empty if the model was chosen
+    /// apart from the preset. Other providers: `preset` as it is.
+    static QString presetOfStems(const QString& providerId,
+            const QString& preset,
+            const QString& modelId);
+
     /// Preset by name; "default" if the name is empty or unknown; a
     /// default-constructed preset if the profile has none.
     CliPreset preset(const QString& name) const;

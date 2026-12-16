@@ -28,7 +28,7 @@
 
 Overview: [architecture/overview.md](../architecture/overview.md#deck-jobs-and-batch-jobs). All of this runs on the GUI thread; the worker thread only gets one job at a time.
 
-**Settings of a deck job:** preset `default`; `[Stems],generator_model` is ignored. Provider, device, codec and segment come from the preferences.
+**Settings of a deck job:** preset `[Stems],deck_generator_preset` (default `default`, P2-D95); `[Stems],generator_model` is ignored. Provider, device, codec and segment come from the preferences.
 
 | Event | What happens |
 |---|---|

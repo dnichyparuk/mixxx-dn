@@ -45,7 +45,12 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
                  CliProfile::kPresetDefault,
                  CliProfile::kPresetQuality}) {
         m_pUi->presetCombo->addItem(tr(preset.latin1()), QString(preset));
+        m_pUi->deckPresetCombo->addItem(tr(preset.latin1()), QString(preset));
     }
+    m_pUi->presetCombo->setToolTip(tr("For stems generated from the track menu of the library."));
+    m_pUi->deckPresetCombo->setToolTip(
+            tr("For stems generated from a deck: with a controller, or when a track starts "
+               "playing. The quality preset takes about three times as long as the default one."));
     // D2: cuda is the default; cpu and auto are only used when chosen.
     m_pUi->deviceCombo->addItem(tr("GPU (CUDA)"), QStringLiteral("cuda"));
     m_pUi->deviceCombo->addItem(tr("CPU (slow)"), QStringLiteral("cpu"));
@@ -161,6 +166,10 @@ void DlgPrefStems::slotUpdate() {
             m_pConfig->getValue(StemService::kGeneratorPresetConfigKey,
                              QString(CliProfile::kPresetDefault))
                     .trimmed());
+    setComboByData(m_pUi->deckPresetCombo,
+            m_pConfig->getValue(StemService::kDeckGeneratorPresetConfigKey,
+                             QString(CliProfile::kPresetDefault))
+                    .trimmed());
     m_pUi->modelEdit->setText(m_pConfig->getValueString(StemService::kGeneratorModelConfigKey));
     setComboByData(m_pUi->deviceCombo,
             m_pConfig->getValue(StemService::kGeneratorDeviceConfigKey, kDefaultDevice)
@@ -202,6 +211,8 @@ void DlgPrefStems::slotApply() {
             ConfigValue(m_pUi->providerCombo->currentData().toString()));
     m_pConfig->set(StemService::kGeneratorPresetConfigKey,
             ConfigValue(m_pUi->presetCombo->currentData().toString()));
+    m_pConfig->set(StemService::kDeckGeneratorPresetConfigKey,
+            ConfigValue(m_pUi->deckPresetCombo->currentData().toString()));
     m_pConfig->set(StemService::kGeneratorModelConfigKey,
             ConfigValue(m_pUi->modelEdit->text().trimmed()));
     m_pConfig->set(StemService::kGeneratorDeviceConfigKey,
@@ -237,6 +248,7 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->hotSwapAuto->setChecked(false);
     setComboByData(m_pUi->providerCombo, kDefaultProvider);
     setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
+    setComboByData(m_pUi->deckPresetCombo, QString(CliProfile::kPresetDefault));
     m_pUi->modelEdit->clear();
     setComboByData(m_pUi->deviceCombo, kDefaultDevice);
     m_pUi->segmentSpin->setValue(0);

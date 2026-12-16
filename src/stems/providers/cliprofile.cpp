@@ -284,6 +284,20 @@ QList<CliProfile> CliProfile::builtInProfiles() {
     return {mixxxDemucs(), stemgen()};
 }
 
+// static
+QString CliProfile::presetOfStems(
+        const QString& providerId, const QString& preset, const QString& modelId) {
+    const auto profiles = builtInProfiles();
+    for (const auto& profile : profiles) {
+        if (profile.id != providerId) {
+            continue;
+        }
+        const QString name = profile.presets.contains(preset) ? preset : QString(kPresetDefault);
+        return modelId.isEmpty() || modelId == profile.preset(name).model ? name : QString();
+    }
+    return preset;
+}
+
 CliPreset CliProfile::preset(const QString& name) const {
     auto it = presets.constFind(name);
     if (it == presets.constEnd()) {

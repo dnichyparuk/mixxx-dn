@@ -61,6 +61,9 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_TRUE(child<QCheckBox>(dlg, "hotSwapAuto")->isEnabled());
     child<QCheckBox>(dlg, "hotSwapAuto")->setChecked(true);
     child<QComboBox>(dlg, "presetCombo")->setCurrentIndex(child<QComboBox>(dlg, "presetCombo")->findData(QStringLiteral("quality")));
+    auto* pDeckPreset = child<QComboBox>(dlg, "deckPresetCombo");
+    EXPECT_EQ(QStringLiteral("default"), pDeckPreset->currentData().toString());
+    pDeckPreset->setCurrentIndex(pDeckPreset->findData(QStringLiteral("fast")));
     child<QComboBox>(dlg, "deviceCombo")->setCurrentIndex(child<QComboBox>(dlg, "deviceCombo")->findData(QStringLiteral("cpu")));
     child<QSpinBox>(dlg, "segmentSpin")->setValue(5);
     child<QLineEdit>(dlg, "modelEdit")->setText(QStringLiteral("htdemucs_ft"));
@@ -76,6 +79,8 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_TRUE(config()->getValue(ConfigKey("[Stems]", "hot_swap_auto"), false));
     EXPECT_TRUE(EngineBufferStemSwap::originalsOnStemPath());
     EXPECT_EQ(QStringLiteral("quality"), config()->getValueString(StemService::kGeneratorPresetConfigKey));
+    EXPECT_EQ(QStringLiteral("fast"),
+            config()->getValueString(StemService::kDeckGeneratorPresetConfigKey));
     EXPECT_EQ(QStringLiteral("cpu"), config()->getValueString(StemService::kGeneratorDeviceConfigKey));
     EXPECT_EQ(5, config()->getValue(StemService::kGeneratorSegmentConfigKey, 0));
     EXPECT_EQ(QStringLiteral("htdemucs_ft"), config()->getValueString(StemService::kGeneratorModelConfigKey));
@@ -88,12 +93,15 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
         EXPECT_FALSE(child<QCheckBox>(dlg2, "useCachedStems")->isChecked());
         EXPECT_TRUE(child<QCheckBox>(dlg2, "hotSwapAuto")->isChecked());
         EXPECT_TRUE(child<QCheckBox>(dlg2, "hotSwapAuto")->isEnabled());
+        EXPECT_EQ(QStringLiteral("fast"),
+                child<QComboBox>(dlg2, "deckPresetCombo")->currentData().toString());
         EXPECT_EQ(QStringLiteral("cpu"),
                 child<QComboBox>(dlg2, "deviceCombo")->currentData().toString());
     }
 
     // Reset to defaults changes the widgets; Apply writes them.
     dlg.slotResetToDefaults();
+    EXPECT_EQ(QStringLiteral("default"), pDeckPreset->currentData().toString());
     EXPECT_TRUE(child<QCheckBox>(dlg, "useCachedStems")->isChecked());
     EXPECT_EQ(QStringLiteral("cuda"), child<QComboBox>(dlg, "deviceCombo")->currentData().toString());
     EXPECT_EQ(0, child<QSpinBox>(dlg, "segmentSpin")->value());

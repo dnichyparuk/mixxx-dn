@@ -356,7 +356,8 @@ std::optional<StemCacheEntry> StemCacheManager::importExistingStem(TrackId track
     const QString relativePath = relativeObjectPath(cacheKey);
     const QString objectPath = absolutePath(relativePath);
     bool published = false;
-    if (QFileInfo::exists(objectPath)) {
+    const bool reusedObject = QFileInfo::exists(objectPath);
+    if (reusedObject) {
         // Same content key: the existing object is reused.
         if (options.moveFile &&
                 QFileInfo(stemFilePath).canonicalFilePath() !=
@@ -395,6 +396,12 @@ std::optional<StemCacheEntry> StemCacheManager::importExistingStem(TrackId track
     entry.frameOffset = 0;
     entry.stemInfos = stemInfos;
     const auto existing = m_pIndex->entry(cacheKey);
+    if (reusedObject) {
+        // The file was made earlier, maybe with another preset of the same model.
+        entry.preset = existing ? existing->preset : QString();
+    } else {
+        entry.preset = options.preset;
+    }
     entry.createdAtUtc = existing ? existing->createdAtUtc : now;
     entry.lastAccessedUtc = now;
     entry.pinned = options.pinned;
@@ -453,7 +460,8 @@ std::optional<StemCacheEntry> StemCacheManager::commitGenerated(
     const QString relativePath = relativeObjectPath(cacheKey);
     const QString objectPath = absolutePath(relativePath);
     bool published = false;
-    if (QFileInfo::exists(objectPath)) {
+    const bool reusedObject = QFileInfo::exists(objectPath);
+    if (reusedObject) {
         // Same content key: the existing object is reused.
         discardPart();
         // An object without an index entry is an orphan that we own now.
@@ -494,6 +502,12 @@ std::optional<StemCacheEntry> StemCacheManager::commitGenerated(
     entry.frameOffset = 0;
     entry.stemInfos = stemInfos;
     const auto existing = m_pIndex->entry(cacheKey);
+    if (reusedObject) {
+        // The file was made earlier, maybe with another preset of the same model.
+        entry.preset = existing ? existing->preset : QString();
+    } else {
+        entry.preset = options.preset;
+    }
     entry.createdAtUtc = existing ? existing->createdAtUtc : now;
     entry.lastAccessedUtc = now;
     entry.pinned = options.pinned;
