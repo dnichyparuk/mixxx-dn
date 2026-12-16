@@ -19,7 +19,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (ยง11 amendments and ย
 | 1b | P2-1 deck jobs, controls, auto-generate | 0 | **built 2026-12-15**, test in the app open, see E18 in the [experiment log](../reports/experiments.md) |
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | **built 2026-12-15**, listening open, see E19 in the [experiment log](../reports/experiments.md) |
 | 3 | P2-3 production hot-swap | 0 and a "go" from H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
-| 3a | Keylock engine crash (P2-D54) | P2-3 | 0.5 to 1 |
+| 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |

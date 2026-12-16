@@ -298,6 +298,26 @@ The scripts ran in a small JavaScript simulation, and Mixxx's mapping tests load
 
 Raw data: `p2-3-2026-12-16` in the folder below.
 
+## Keylock engine
+
+### E22. Does the rebuild under the lock fix both keylock bugs? (12-16)
+
+- **Question:** do the two bugs of the [crash report](keylock-engine-crash-report.md) show up in tests, and does solution A remove them?
+- **Setup:** development computer, real scalers in `EngineBufferE2ETest`. Each test also ran against a version with parts of the fix taken out.
+- **Result:**
+
+| | Lock test | Tempo test |
+|---|---|---|
+| Without the fix | Fails: the change did not wait | Fails: 10240 samples read instead of 10912, so the tempo had fallen back to 1.0 |
+| Lock only, parameters not marked as changed | Passes | Fails in the same way |
+| Complete fix | Passes | Passes |
+
+- **Threaded test** with changes between all keylock engines: 20 of 20 runs passed, no invalid audio.
+- **Full suites:** `build` 1649 passed, `build-nocache` 1373, each with the three known failures.
+- **Failed attempt:** the first tempo test compared the play position and passed without the fix. The position follows the tempo that `EngineBuffer` assumes, not what RubberBand reads.
+- **Decision:** kept, P2-D54.
+- **What it does not show:** the crash itself was not provoked without the fix. "Reset to Defaults" by hand, the QML interface, the sound of a change, and builds with RubberBand 2 or without RubberBand were not tried.
+
 ## Raw data
 
 Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (228 MB), not in Git. The four gigabytes of stems of the whole track were not kept, they can be generated again.

@@ -4,6 +4,8 @@
 
 Investigation of 2026-12-16 by an Opus agent. The coordinating agent checked the main claims against `main` (`9110e86d24`). **Nothing was built or run for this report.** Function names are the reference; line numbers of `main` are given where they help.
 
+**Update, the same day:** solution A is built in this fork and tested, see E22 in the [experiment log](experiments.md). The wrong speed was reproduced. The text below describes the state before the fix.
+
 ## Summary
 
 - **It is a bug in upstream Mixxx, and it can be fixed.** The stem cache did not cause it.

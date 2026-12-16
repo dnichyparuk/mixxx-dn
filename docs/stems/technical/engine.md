@@ -19,7 +19,7 @@ What we learned about the real-time path. Line numbers are in section 1 of the [
 - RubberBand runs one stereo instance per stem in a shared pool. CPU time grows about four times with four stems, wall time much less. Measure both.
 - **Two time stretchers do not mix.** Even when fed the same position, their outputs have unrelated phases and partly cancel. A 50 ms crossfade between them dipped up to 8.9 dB. Only mix signals from the same stretcher, or keep the overlap to one buffer.
 - `EngineBufferScaleLinear` returns samples instead of frames at rate 1.0. Limit the position as the read log does.
-- **Upstream problem, not fixed:** `EngineBuffer::slotKeylockEngineChanged()` rebuilds the active scaler on the GUI thread while the engine uses it. Changing the RubberBand engine during playback can crash. Apply on the Sound Hardware page is safe, because it closes the devices first; "Reset to Defaults" and the QML interface are not. See the [crash report](../reports/keylock-engine-crash-report.md).
+- **Upstream problem, fixed in this fork only:** `EngineBuffer::slotKeylockEngineChanged()` rebuilt the active scaler on the GUI thread while the engine used it, and lost the tempo. It now does so under `m_pause`. See the [crash report](../reports/keylock-engine-crash-report.md).
 - SoundTouch and linear need so little time that their ratios are mostly noise.
 
 ## Readers and position
