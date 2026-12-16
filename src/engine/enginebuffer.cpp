@@ -91,6 +91,7 @@ EngineBuffer::EngineBuffer(const QString& group,
           m_pRepeat(nullptr),
           m_startButton(nullptr),
           m_endButton(nullptr),
+          m_pScale(nullptr),
           m_bScalerOverride(false),
           m_iSeekPhaseQueued(0),
           m_iEnableSyncQueued(SYNC_REQUEST_NONE),
@@ -892,7 +893,13 @@ void EngineBuffer::slotKeylockEngineChanged(double dIndex) {
     if (m_bScalerOverride) {
         return;
     }
-    const KeylockEngine engine = static_cast<KeylockEngine>(dIndex);
+    KeylockEngine engine = static_cast<KeylockEngine>(dIndex);
+    if (!isKeylockEngineAvailable(engine)) {
+        engine = defaultKeylockEngine();
+    }
+    // The engine thread uses the scalers while it holds m_pause. Setting up
+    // the RubberBand scaler again frees and allocates its stretchers.
+    QMutexLocker locker(&m_pause);
     switch (engine) {
     case KeylockEngine::SoundTouch:
         m_pScaleKeylock = m_pScaleST;
@@ -916,9 +923,18 @@ void EngineBuffer::slotKeylockEngineChanged(double dIndex) {
         break;
 #endif
     default:
-        slotKeylockEngineChanged(static_cast<double>(defaultKeylockEngine()));
+        DEBUG_ASSERT(false);
         break;
     }
+    // Setting up RubberBand again has reset its time ratio and emptied
+    // it. Make process() apply the scale parameters again.
+#ifdef __RUBBERBAND__
+    if (m_pScale == m_pScaleRB && m_pScaleRB->getOutputSignal().isValid()) {
+        m_pScale->clear();
+    }
+#endif
+    m_bScalerChanged = true;
+    locker.unlock();
 #ifdef __STEM_CACHE__
     EngineBufferStemSwap::keylockEngineChanged(this);
 #endif
@@ -1265,17 +1281,25 @@ void EngineBuffer::process(CSAMPLE* pOutput, const std::size_t bufferSize) {
     // If the sample rate has changed, force Rubberband to reset so that
     // it doesn't reallocate when the user engages keylock during playback.
     // We do this even if rubberband is not active.
-    m_pScaleLinear->setSignal(m_sampleRate, m_channelCount);
-    m_pScaleST->setSignal(m_sampleRate, m_channelCount);
+    // setSignal() may set up the RubberBand scaler again. Do not do this while
+    // the keylock engine changes. The scalers are only valid under m_pause.
+    const bool locked = m_pause.tryLock();
+    if (locked) {
+        m_pScaleLinear->setSignal(m_sampleRate, m_channelCount);
+        m_pScaleST->setSignal(m_sampleRate, m_channelCount);
 #ifdef __RUBBERBAND__
-    m_pScaleRB->setSignal(m_sampleRate, m_channelCount);
+        m_pScaleRB->setSignal(m_sampleRate, m_channelCount);
 #endif
+    }
 
-    if (isTrackLoaded() && m_pause.tryLock()) {
+    if (locked && isTrackLoaded()) {
         processTrackLocked(pOutput, bufferSize, m_sampleRate);
         // release the pauselock
         m_pause.unlock();
     } else {
+        if (locked) {
+            m_pause.unlock();
+        }
         // We are loading a new Track
 
         // Here the old track was playing and loading the new track is in

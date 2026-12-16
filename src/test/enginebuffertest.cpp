@@ -5,7 +5,10 @@
 
 #include <QString>
 #include <QTest>
+#include <QThread>
 #include <QtDebug>
+#include <atomic>
+#include <thread>
 
 #ifdef __RUBBERBAND__
 #include <QSemaphore>
@@ -16,6 +19,7 @@
 #include "control/controlobject.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/defs_keylock.h"
+#include "engine/readaheadmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "preferences/usersettings.h"
 #include "test/mixxxtest.h"
@@ -307,6 +311,63 @@ TEST_F(EngineBufferE2ETest, SoundTouchCrashTest) {
     // Should not crash
     ProcessBuffer();
 }
+
+#ifdef __RUBBERBAND__
+TEST_F(EngineBufferE2ETest, KeylockEngineChangeWaitsForPauseLock) {
+    // Changing the keylock engine sets up the RubberBand scaler again while the
+    // engine thread may use it. It has to wait for the lock that protects the
+    // scalers during process().
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::SoundTouch));
+    EngineBuffer* pBuffer = m_pChannel1->getEngineBuffer();
+
+    pBuffer->m_pause.lock();
+    std::atomic<bool> changed{false};
+    std::thread guiThread([&] {
+        ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+                static_cast<double>(EngineBuffer::KeylockEngine::RubberBandFaster));
+        changed.store(true);
+    });
+    QThread::msleep(200);
+    EXPECT_FALSE(changed.load());
+    pBuffer->m_pause.unlock();
+    guiThread.join();
+    EXPECT_TRUE(changed.load());
+}
+
+TEST_F(EngineBufferE2ETest, KeylockEngineChangeKeepsTempo) {
+    // Setting up RubberBand again resets its time ratio to 1. The tempo must
+    // still be applied afterwards, not only when the tempo changes again.
+    // The play position does not show it, it follows the tempo that EngineBuffer
+    // assumes. So count the samples that RubberBand takes from the track.
+    constexpr int kBuffers = 10;
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::RubberBandFaster));
+    ControlObject::set(ConfigKey(m_sGroup1, "keylock"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup1, "rate"), 0.5);
+    ControlObject::set(ConfigKey(m_sGroup1, "play"), 1.0);
+    EngineBuffer* pBuffer = m_pChannel1->getEngineBuffer();
+    const auto readSamples = [&] {
+        const double start = pBuffer->m_pReadAheadManager->getPlaypos();
+        for (int i = 0; i < kBuffers; ++i) {
+            ProcessBuffer();
+        }
+        return pBuffer->m_pReadAheadManager->getPlaypos() - start;
+    };
+
+    for (int i = 0; i < kBuffers; ++i) {
+        ProcessBuffer();
+    }
+    const double expected = readSamples();
+
+    ControlObject::set(ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
+            static_cast<double>(EngineBuffer::KeylockEngine::RubberBandFaster));
+    for (int i = 0; i < kBuffers; ++i) {
+        ProcessBuffer();
+    }
+    EXPECT_NEAR(expected, readSamples(), expected * 0.01);
+}
+#endif
 
 TEST_F(EngineBufferE2ETest, BasicProcessingTest) {
     // Confirm that playing ramps from silence, pausing ramps to silence,
