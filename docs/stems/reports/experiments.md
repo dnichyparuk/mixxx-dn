@@ -254,6 +254,21 @@ Context that matters when the numbers are used again:
 
 The scripts ran in a small JavaScript simulation, and Mixxx's mapping tests loaded the files. Both passed. **Neither mapping was tried on hardware.**
 
+## Stems ready signal
+
+### E20. Does the deck show that stems are ready? (12-16, 10:12 to 10:32)
+
+- **Question:** do the label in LateNight and the running light on the Mixtrack Pro II pads appear when a deck job ends, and only then?
+- **Setup:** development computer. Full test suites in both trees; the mapping in the JavaScript simulation of E15; then Mixxx itself with a temporary profile, the 12.8 s clip on deck 1, stopped, and a real Demucs job on the GPU started through `stem_generate`.
+- **Result:** the label appeared in the full, compact and mini deck. After a new start the clip was loaded from its stems. 75 simulation checks passed. `build`: 1619 passed, the three known failures. `build-nocache`: 1371 and the same three. This was the first deck job with a real generator in the app.
+- **Failed attempts:**
+    - This time the hot-swap suite ran together with all others, and 68 of its tests crashed in the fixture. The known crash of the QML smoke tests leaves the process broken. The commit before shows the same. Six hot-swap tests passed on their own.
+    - In the first start of the app no track was loaded: the library scan and the command line added the same file at once.
+    - Pressing eject twice did not load the track again within 6 s in the script, so loading again was checked with a new start.
+- **Spoiled timing:** the user was testing in Mixxx during the build and tests (10:12 to 10:24). Underrun counts from that time do not count.
+- **Decision:** kept. The signal has its own control, because state 1 is also shown for a bypassed track.
+- **What it does not show:** the pads on the hardware, a playing deck, the palette variants of LateNight.
+
 ## Raw data
 
 Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (228 MB), not in Git. The four gigabytes of stems of the whole track were not kept, they can be generated again.

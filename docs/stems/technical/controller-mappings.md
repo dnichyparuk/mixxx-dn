@@ -27,6 +27,7 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 | `[ChannelN],stem_gen_cancel` | Push button. Cancels the deck job of the loaded track, never a batch job |
 | `[ChannelN],stem_gen_state` | Read only, see below |
 | `[ChannelN],stem_gen_progress` | Read only, 0 to 1; 0 while no percentage is known |
+| `[ChannelN],stem_gen_ready` | Read only. 1 while the deck plays the original and loading the track again would give stems |
 
 | State | Meaning | `stem_generate` |
 |---|---|---|
@@ -42,6 +43,7 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 - The first match counts, in the order 5, 3, 2, 1, 7, 6, 0. A track with usable stems shows 1, also while a batch job makes better ones.
 - `stem_generate` does nothing for a bypassed track, a native stem file, a track that is not in the library, and with the cache switched off.
 - Progress is also given in state 7.
+- `stem_gen_ready` is stricter than state 1: it is 0 for a bypassed track, with the cache switched off, and while another job of the track is queued or running. The LateNight skin shows a label on the deck for it (`decks/stems_ready.xml`); the other skins do not. The Mixtrack Pro II mapping runs a light over the pads, only if it saw a job on the loaded track.
 - The same track on two decks shows one job on both, and either deck can cancel it.
 - The controls exist until the engine closes, but after the shutdown of the stem service the buttons do nothing.
 - Known gap: in state 7 the Mixtrack Pro II mapping ignores Shift + pad. The button in the engine would promote the job.
