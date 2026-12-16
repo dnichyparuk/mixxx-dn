@@ -2,11 +2,11 @@
 
 # Phase 2 implementation plan: stems on a playing deck (gapless hot-swap), deck-initiated generation, controller layer
 
-Repo `D:\projects\mixxx-dn`, branch `feat/stems-integration`, HEAD `3f20cec960` (Phase 1 committed locally). Nothing was built or run for this plan. Every cited path, symbol and line number was read from the code at `d679e8b16b`; the one later commit changes only the per-track bypass in `src/stems/` (D33). Recommendations are marked **STRONG** (follows from verified code facts) or **WEAK** (a judgment call that the spike or the user may overturn).
+Branch `feat/stems-phase2`. The sections from §0 on were written for `feat/stems-integration` at `3f20cec960`. Nothing was built or run for this plan. Every cited path, symbol and line number was read from the code at `d679e8b16b`; the one later commit changes only the per-track bypass in `src/stems/` (D33). Recommendations are marked **STRONG** (follows from verified code facts) or **WEAK** (a judgment call that the spike or the user may overturn).
 
 Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and §12 decision log D1–D33 stay binding), `architecture/plugin-cache-architecture.md` (§9 Wave 2), `architecture/architecture-and-stems-analysis.md`. Where this plan contradicts §9 Wave 2 of the architecture document, this plan wins; §9 was updated to match.
 
-**Status, 2026-12-15:** the swap prototype (P2-0) is built and both controller mappings are written; none of it has been tried by a person. P2-1 is built and passes its automatic tests; it has not been tried in the app, on a GPU or on a controller. An architect reviewed this plan against our results. **Read §0A first. Where an older section differs from §0A or from the decision log, those win.**
+**Status, 2026-12-16:** see the order table in §0A, which is binding together with "Other slices" and the decision log. §4 to §10 are partly history. An architect reviewed the plan again on 2026-12-16 (P2-D76).
 
 ## 0A. Revision after the plan review
 
@@ -18,19 +18,19 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 1a | **H1: first session with a person and the hardware** | 0 | 0.5 for the user |
 | 1b | P2-1 deck jobs, controls, auto-generate | 0 | **built 2026-12-15**, test in the app open, see E18 in the [experiment log](../reports/experiments.md) |
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | **built 2026-12-15**, listening open, see E19 in the [experiment log](../reports/experiments.md) |
-| 3 | P2-3 production hot-swap | 0 and a "go" from H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
+| 3 | P2-3 production hot-swap | 0; only "on by default" needs H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
-| 4a | P2-2d find the stem tools without a start script (user's request, 2026-12-16) | P2-4 | 0.5 |
-| 4b | P2-9 export stems from the cache (order: user, 2026-12-16) | P2-4, P2-2d for ffmpeg | 1 to 1.5 |
+| 4a | P2-9 export stems from the cache (order: user) | P2-4 | 1.5 to 2 |
+| 4b | P2-2d find the stem tools without a start script (user) | P2-4 | 1 to 1.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |
 | 7 | P2-6 stress and acceptance | all above | 3 |
 | 8 | P2-7 upstream preparation | P2-3, Q9 | 2 |
-| 9 | P2-8 suggested cue points: experiment, then code only if it passes | H1 for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
+| 9 | P2-8 suggested cue points: experiment, then code only if it passes | the user's tracks for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 19.5 to 23 days in total, without P2-8. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 12 days remain from P2-4 on, without P2-8 and the user's sessions. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
@@ -46,7 +46,7 @@ Built as described here and in P2-D46, except point 6, which depends on G6. Choi
    - `stem_gen_state`: 0 none, 1 cached but not active, 2 queued, 3 generating, 4 pre-warming, 5 stems active, 6 failed, **7 queued or running as a batch job**. In state 7 `stem_generate` promotes the job; `stem_gen_cancel` does nothing, because it only acts on deck jobs. The mapping treats 7 like 0.
    - `stem_gen_progress`: 0 to 1; 0 while no percentage is known. No extra throttle, the scheduler already reports whole percents only.
    - State comes from `[ChannelN],stem_count` and the cache index, never from `Track::getStemInfo()`.
-   - Until the swap is finished, a press in state 1 does nothing. It must not reload the track (P2-D2).
+   - Until P2-4, a press in state 1 does nothing; with P2-4 and `[Stems],hot_swap` it starts the swap. It must not reload the track (P2-D2).
    - Controls are made for each deck in `bindToPlayers()` and live as long as the service. `shutdown()` only disconnects them, because controllers are closed later.
 5. **More rules.** Deck jobs run in order of request. A queued batch job of the same track with other settings stays in the queue (P2-D46); with equal settings it is promoted. A request for the running batch job of the same track keeps it if its settings equal the deck settings; otherwise it is cancelled and requeued. A request during a cancel is just queued. A deck job does not wait for owed maintenance (a re-verification decodes the whole track). The fingerprint step cannot be cancelled, so the acceptance needs a measured time instead of "one job-cancel time".
 6. **If G6 fails:** `[Stems],deck_jobs_during_playback`, default on. When off, deck jobs wait like batch jobs.
@@ -84,21 +84,27 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
 - **P2-8:** hotcues 2 (bass comes in) and 3 (drop after the main breakdown) for tracks with stems and without cues of the user's own, hotcue 1 stays free, with a setting. Rules, study and experiment are in [auto-cue-points.md](../ideas/auto-cue-points.md). No C++ before the experiment has passed.
-- **P2-2d, finding Python, Demucs and ffmpeg:** today Mixxx finds the wrapper script next to itself, but `python` only on PATH and ffmpeg on PATH or through `[Stems],ffmpeg_path`. Started without `start-mixxx-stems.cmd`, it finds nothing, or a Python without Demucs. No path of a developer's computer may be needed.
-    - **Search order,** one function for all tools, also used by P2-9: 1. the folder or file chosen in the preferences; 2. `stems-env` in Mixxx's folder; 3. `mixxx-stems` in the user's local data folder, where `setup_windows.ps1` installs (`QStandardPaths::GenericDataLocation`); 4. PATH. Folder 2 and 3 have the layout of the setup script, per platform.
-    - **New setting** `[Stems],tools_dir` with a folder button. A relative path counts from Mixxx's folder, so that a portable copy can move.
-    - **The preferences show what is used:** each tool with its full path and where it was found, or what is missing and how to install it. The existing test button checks that Demucs really starts.
-    - A choice in the preferences that is wrong gives an error. It does not fall back silently to another installation.
-    - A Python environment cannot simply be copied to another place or computer. Install it there with the setup script, also from the offline archive.
-    - **Everything is optional (user, 2026-12-16).** Without Python, Demucs, ffmpeg or the wrapper, Mixxx starts and plays as usual. "Generate Stems", the deck control and the generate options are off and say what is missing; nothing tries again and again, no dialog appears by itself. Stems that are already cached, and native stem files, still play.
-    - **Tests for this:** each tool missing at the start; each tool removed while Mixxx runs and in the middle of a job; a tool that does not start, crashes, hangs, prints garbage or lacks a library; a cache folder that is missing or read-only. Each ends in a state of the track and a message, never in a crash or a blocked GUI. Run the whole app once without any of the tools.
-    - The start script becomes optional. Test with an empty PATH, with spaces and non-Latin letters in the path, and with a Python without Demucs on PATH.
-- **P2-9 (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on the branch `feat/music-providers`.
-    - Choices: the complete `.stem.mp4` file; single stems as WAV or FLAC (drums, bass, other, vocals); the instrumental, that is everything except the vocals. The folder is picked by the user.
-    - Names: `Artist - Title (Vocals).flac` and so on. Ask before overwriting. Tracks without cached stems are skipped and counted, the export does not start a generation.
-    - The job runs outside the GUI and the engine, with progress and cancel. Files appear under their final name only when they are complete. ffmpeg splits the file. Hold a lease on the cache entry, so that it is not evicted meanwhile.
-    - The instrumental must not clip. Check its level and lower it if needed.
-    - By default the cache stores ALAC, so WAV and FLAC lose nothing. Entries in AAC were stored with loss, which the export cannot restore.
+- **P2-9, export stems (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on `feat/music-providers`. It needs no external tool and no upstream lines.
+    - **Choices:** the complete `.stem.mp4`; single stems as WAV or FLAC; the instrumental, that is drums + bass + other. The folder is picked by the user. The stem cache itself is refused as a target, because its startup sweep deletes unknown files.
+    - **Reading:** Mixxx's own decoder, `SoundSourceFFmpeg(url, streamIndex)`, as `StemFileValidator` does. Stream 0 is the mix, 1 to 4 are drums, bass, other, vocals. No ffmpeg program.
+    - **Writing:** libsndfile directly, with 24 bit, because ALAC is stored as `s32p`. Use a small `SF_VIRTUAL_IO` over `QSaveFile`, so that write errors are seen, a cancel leaves nothing behind and the final name appears only at the end. Not `EncoderWave`: its callback hides write errors.
+    - **Level:** first pass for the peak, second pass with one constant gain, only if the peak is above full scale. The result names the reduction. The same for AAC stems, which can overshoot.
+    - **Thread:** one export at a time, low priority, owned by `StemService` and joined in `shutdown()`. Not the generation worker, which is busy for minutes. Progress and cancel in the GUI.
+    - **Entries:** one new index function returns the preferred entry together with its lease. Take all leases at the click. `lookup()` does not fit, it refuses bypassed tracks and a disabled cache. Skip and count tracks without stems and those whose original has changed. The export never starts a generation.
+    - **Names:** `Artist - Title (Vocals).flac`, through `mixxx::filename::sanitize()`, plus control characters, trailing spaces and dots, reserved Windows names and a limit of about 120 characters. Number duplicates without regard to case. Ask about existing files once, before the start.
+    - **Codec:** by default the cache stores ALAC, so WAV and FLAC lose nothing. AAC entries were stored with loss. The copied `.stem.mp4` has no artist and title tags in version 1.
+    - **Tests:** export equals the decoded stream bit for bit; instrumental + vocals = mix on a file that does not clip; peak above full scale; write error in the middle; cancel; eviction, delete and shutdown during an export; bypassed track; difficult names; no tools installed.
+- **P2-2d, finding Python, Demucs and ffmpeg; everything optional (user's request, 2026-12-16):** today `python` is found only on PATH, ffmpeg on PATH or through `[Stems],ffmpeg_path`, and only the start script sets that PATH. No path of a developer's computer may be needed, and a missing tool may never stop Mixxx.
+    - **One `StemToolLocator`** returns a snapshot per tool: path, where it was found, or the error. It runs off the GUI thread, at the start, on Apply, on Test and after a job that found a tool missing. Menu, deck controls and preferences only read the snapshot. Today opening the track menu searches PATH on the GUI thread. The worker checks the absolute paths again before each job.
+    - **Search order per tool:** 1. its own path in the preferences; 2. `[Stems],tools_dir`, a folder, relative to Mixxx's folder if not absolute; 3. `stems-env` in Mixxx's folder, Windows only; 4. `mixxx-stems` in the user's local data folder; 5. PATH, also `python3`, on macOS also `/opt/homebrew/bin` and `/usr/local/bin`. A wrong choice in 1 or 2 is an error (P2-D73). 3 to 5 are skipped if unusable.
+    - **Layout** as `setup_windows.ps1` makes it: `venv\Scripts\python.exe` and `ffmpeg\ffmpeg.exe`; elsewhere `venv/bin/python` and `ffmpeg/ffmpeg`. A venv counts only if `pyvenv.cfg` and its `home` folder exist, otherwise "moved, run the setup again". Do not resolve symlinks of the venv's Python.
+    - **Starting:** only absolute paths, never a bare name, which Windows also looks up in the current folder. Always pass `--ffmpeg`; for `stemgen` put the ffmpeg folder first on the child's PATH. The job folder is the working directory. Searching only looks at files, it starts nothing.
+    - **Missing tools:** menu, deck button, auto-generate and batch are off and say what is missing. Today the menu ignores a missing ffmpeg, and the deck path checks nothing. A batch stops after the first job that finds a tool missing, with one message, and goes on after a new check. No dialog appears by itself. Cached and native stems still play.
+    - **Hanging tool:** today there is no time limit. Add one for "no output", proposal 10 minutes, shorter in tests, only for providers that report progress.
+    - **Preferences:** each tool with its path and source, or what is missing and how to install it. The test probes `demucs.api`, torch, soundfile and soxr, not only `demucs`.
+    - **Install:** `stems.cmake` installs the wrapper; today only the portable script copies it.
+    - **Start script:** optional. But it also selects the profile `mixxx-stems\mixxx-profile`. Started directly, Mixxx uses the normal profile, with another library and stem cache. Say so in the manual.
+    - **Tests:** each tool missing, broken, silent, with garbage output, or removed in the middle of a job; installed while Mixxx runs; symlinked and moved venv; a program in the current folder is not started; the menu touches no files; a batch of 50 gives one message; cache folder missing or read-only; path with spaces and non-Latin letters. One start of the whole app without any tool.
 - **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.
 - **Acceptance (§6.5, §11.1):** "G1 to G9 repeated" now means "no worse than the variant B report in the same session against the same baseline", with the criteria of P2-D29 to P2-D31 and the accepted failures of P2-D37. The B3 run also needs seeks and hotcue jumps on a stem deck with keylock: a plain R2 seek at 48 kHz took up to 20.1 of 21.3 ms.
 - **Timing runs:** log processor speed and power state with each run. Sessions differ by a factor of two for an unknown reason.
@@ -638,7 +644,7 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 - **Q13. CLOSED (P2-D46), recommendation accepted.** Does auto-generate also react when a track starts without a press of play (AutoDJ, deck clone, load onto a playing deck)? *Recommended: yes*, but never on cue preview.
 - **Q14. CLOSED (P2-D46), recommendation accepted.** With the device set to CPU, does a deck job wait until no deck plays? *Recommended: yes*, unless a preference allows it. It would use all cores.
 - **Q15.** Persistent generator process: build it only if a measurement shows at least 15 % less time per deck job? *Recommended: yes.*
-- **Q16.** After H1 passes, is the swap preference on by default? *Recommended:* first a checkbox for own use, default on later.
+- **Q16.** After H1 passes, is the swap preference on by default? (Off until then, P2-D70.) *Recommended:* first a checkbox for own use, default on later.
 - **Q10. CLOSED (P2-D20).** Auto-generate on load. For every primary-deck load, or only when the deck is started?
 
 ## 15. Decision log (Phase 2)
@@ -702,9 +708,11 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D55 | Suggested cue points are in the plan as P2-8: pad 2 bass entry, pad 3 main drop, pad 1 free, only on tracks without the user's own cues in Mixxx or in the Serato tags of the file, switched by a setting. | user decision, 2026-12-16 | [auto-cue-points.md](../ideas/auto-cue-points.md) |
 | P2-D56 | The setting is off by default, and deleted suggestions do not come back. None are created while Serato tag sync is on. | STRONG | coordinating agent |
 | P2-D70 | P2-4 is built before the listening test, controlled by two options, both off by default: `[Stems],hot_swap` allows the swap on request, `[Stems],hot_swap_auto` starts it as soon as stems are ready. | user decision (an option); two levels: coordinating agent, STRONG | 2026-12-16 |
-| P2-D71 | Stems can be exported from the cache, separately from the export of the music provider cache. This comes right after P2-4 and P2-2d. | user decision, 2026-12-16 | P2-9 |
+| P2-D71 | Stems can be exported from the cache, separately from the export of the music provider cache. This comes right after P2-4. | user decision, 2026-12-16 | P2-9 |
 | P2-D72 | No path of a developer's computer in code, defaults or installation. Mixxx finds Python, Demucs and ffmpeg itself: preferences, `stems-env` next to Mixxx, the user's local data folder, PATH. | user decision (no fixed paths); order: coordinating agent, STRONG | P2-2d |
 | P2-D73 | A wrong choice in the preferences is an error, there is no silent fallback to another installation. | STRONG | coordinating agent |
+| P2-D76 | Architect review of 2026-12-16 adopted: export with Mixxx's own decoder and libsndfile, before P2-2d; one tool locator with a snapshot; time limit for silent tools; batch stops on a missing tool. | STRONG; order WEAK | Opus architect, main claims checked in the code |
+| P2-D77 | The shared process code moves to `src/util/` in one commit from `main`, which both feature branches merge. Its own small CMake file with `include_guard()`. | STRONG | Opus architect |
 | P2-D75 | Stems and their external tools are optional. A missing or broken tool never stops Mixxx, playback or stems that are already cached. | user decision, 2026-12-16 | P2-2d |
 | P2-D74 | Music providers are a separate feature on the branch `feat/music-providers`, from `main`. Code starts after the stem work. | user decision (separate branch); order: coordinating agent | `docs/providers/` on that branch |
 
