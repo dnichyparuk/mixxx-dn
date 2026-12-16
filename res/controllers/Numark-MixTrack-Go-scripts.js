@@ -126,8 +126,10 @@ MixTrackGo.init = function() {
             deck.hasReadyControl = false;
         }
         if (deck.hasReadyControl) {
-            engine.makeConnection(deck.group, "stem_gen_state", function() {
-                deck.updateStemLeds();
+            ["stem_gen_state", "stem_gen_progress"].forEach(function(key) {
+                engine.makeConnection(deck.group, key, function() {
+                    deck.updateStemLeds();
+                });
             });
         }
         engine.makeConnection(deck.group, "track_loaded", function(loaded) {
@@ -489,28 +491,35 @@ MixTrackGo.Deck.prototype.cancelStems = function() {
     engine.setValue(this.group, "stem_gen_cancel", 0);
 };
 
-// With stems on the deck: vocals only. Without stems: starts making them, blinks
-// fast until they are there, then blinks slowly, and the next press gets them
-// into the deck. A second press does not cancel, only Shift + ACAPELLA does.
+// For a deck without stems: starts making them, or gets them into the deck if
+// they are ready. A second press does not cancel, only Shift does.
+MixTrackGo.Deck.prototype.getStems = function(shifted) {
+    if (this.stemsInProgress()) {
+        if (shifted) {
+            this.cancelStems();
+        }
+    } else if (this.stemsReady()) {
+        if (engine.getValue(this.group, "play")) {
+            this.generateOrAddStems();
+        } else {
+            this.reloadWithStems();
+        }
+    } else if (!shifted && engine.getValue(this.group, "track_loaded") &&
+            [MixTrackGo.GEN_NONE, MixTrackGo.GEN_FAILED, MixTrackGo.GEN_BATCH].includes(this.genState())) {
+        this.generateOrAddStems();
+    }
+};
+
+// With stems on the deck: vocals only. Without stems: blinks fast while they
+// are being made and slowly when they are ready, see getStems().
 MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed, control) {
     if (!pressed) {
         return;
     }
     if (deck.stemCount() > 0) {
         deck.toggleSelection([MixTrackGo.VOCALS]);
-    } else if (deck.stemsInProgress()) {
-        if (control === MixTrackGo.SHIFT_ACAPELLA) {
-            deck.cancelStems();
-        }
-    } else if (deck.stemsReady()) {
-        if (engine.getValue(deck.group, "play")) {
-            deck.generateOrAddStems();
-        } else {
-            deck.reloadWithStems();
-        }
-    } else if (control !== MixTrackGo.SHIFT_ACAPELLA && engine.getValue(deck.group, "track_loaded") &&
-            [MixTrackGo.GEN_NONE, MixTrackGo.GEN_FAILED, MixTrackGo.GEN_BATCH].includes(deck.genState())) {
-        deck.generateOrAddStems();
+    } else {
+        deck.getStems(control === MixTrackGo.SHIFT_ACAPELLA);
     }
 });
 
@@ -540,7 +549,9 @@ MixTrackGo.Deck.prototype.updateStemLeds = function() {
     const count = this.stemCount();
     for (let i = 0; i < 4; i++) {
         let value = 0;
-        if (i < count) {
+        if (count === 0) {
+            value = this.stemProgressLed(i);
+        } else if (i < count) {
             const audible = !engine.getValue(this.stemGroup(i), "mute");
             const blinkOff = this.selection !== null && !MixTrackGo.blinkPhase;
             value = audible && !blinkOff ? MixTrackGo.LED_ON : MixTrackGo.LED_DIM;
@@ -548,6 +559,26 @@ MixTrackGo.Deck.prototype.updateStemLeds = function() {
         this.padLed(i, value);
         this.padLed(i + 4, value);
     }
+};
+
+// The stem pads of a deck without stems. Waiting: all blink fast. Being made: one
+// more pad is lit per quarter, the next one blinks. Ready: all blink slowly.
+MixTrackGo.Deck.prototype.stemProgressLed = function(pad) {
+    const blink = MixTrackGo.blinkPhase ? MixTrackGo.LED_ON : 0;
+    switch (this.genState()) {
+    case MixTrackGo.GEN_QUEUED:
+        return blink;
+    case MixTrackGo.GEN_SWAPPING:
+        return MixTrackGo.LED_ON;
+    case MixTrackGo.GEN_RUNNING: {
+        const done = Math.floor(engine.getValue(this.group, "stem_gen_progress") * 4 + 0.001);
+        if (pad < done) {
+            return MixTrackGo.LED_ON;
+        }
+        return pad === done ? blink : 0;
+    }
+    }
+    return this.stemsReady() && MixTrackGo.blinkTicks < 2 ? MixTrackGo.LED_ON : 0;
 };
 
 // ---- pads ------------------------------------------------------------------
@@ -658,8 +689,13 @@ MixTrackGo.Deck.prototype.effectPad = function(index, shifted, pressed) {
 };
 
 // Same behaviour as the MixTrack (Pro) II Stems mapping: tap = mute,
-// Shift + pad = solo, a tap during solo only ends the solo.
+// Shift + pad = solo, a tap during solo only ends the solo. Without stems every
+// pad works like ACAPELLA.
 MixTrackGo.Deck.prototype.stemPad = function(index, shifted) {
+    if (this.stemCount() === 0) {
+        this.getStems(shifted);
+        return;
+    }
     if (index >= this.stemCount()) {
         return;
     }

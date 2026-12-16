@@ -46,7 +46,7 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 - `stem_gen_ready` is stricter than state 1: it is 0 for a bypassed track, with the cache switched off, and while another job of the track is queued or running. The LateNight skin shows a label on the deck for it (`decks/stems_ready.xml`); the other skins do not. The Mixtrack Pro II mapping runs a light over the pads, only if it saw a job on the loaded track.
 - The same track on two decks shows one job on both, and either deck can cancel it.
 - The controls exist until the engine closes, but after the shutdown of the stem service the buttons do nothing.
-- MixTrack Go: ACAPELLA starts the generation on a deck without stems (states 0 and 6) and promotes a batch job (state 7). While a job runs a second press is ignored, only Shift + ACAPELLA (note 0x47) cancels. Checked with a simulated engine, not on the controller.
+- MixTrack Go: ACAPELLA starts the generation on a deck without stems (states 0 and 6) and promotes a batch job (state 7). While a job runs a second press is ignored, only Shift + ACAPELLA (note 0x47) cancels. In the pad mode STEMS the pads of a deck without stems do the same and show `stem_gen_progress`, the next pad blinks. Checked with a simulated engine, not on the controller.
 - Known gap: in state 7 the Mixtrack Pro II mapping ignores Shift + pad. The button in the engine would promote the job.
 
 ## Files
