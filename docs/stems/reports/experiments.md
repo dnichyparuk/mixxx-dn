@@ -355,6 +355,21 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 - **Failed attempts:** the first build did not link because of a test. The first start stopped at the question for the music folder and showed nothing. The review found that a waiting queue did not go on after Apply or a new request; fixed before the build.
 - **What it does not show:** a generation started this way, a computer without the repository, macOS and Linux, and a Python environment behind a symbolic link, whose test is skipped here for lack of rights.
 
+## Decoders
+
+### E27. Why does a deck go silent after a jump in an `.m4a` file, and why are no stems added? (12-16)
+
+- **Question:** found by the user in the first test of the swap: after a click on the waveform the deck stayed silent until the track was loaded again, and ACAPELLA did nothing although the label said that stems are ready.
+- **Setup:** log of the session, then small programs that call Media Foundation directly, the user's 50 `.m4a` files, ffmpeg as the reference.
+- **Two bugs in upstream's Media Foundation source, both without any stem code:**
+    - **FLAC inside `.m4a`** (35 of the 50 files; the other 15 are AAC and fine). The decoded audio is right, but its position is reported one FLAC block, here 4608 frames or 0.1 s, too late. In about 45% of random jumps Mixxx then gave up and treated the rest of the file as unreadable. In the others the audio was 0.1 s off the beatgrid and the cues.
+    - **Number of channels.** The deck asks for up to 8 channels, and Media Foundation blew a stereo file up to 8. The swap only accepts a stereo deck, so it refused every `.m4a`.
+- **Fix:** such FLAC files are left to the FFmpeg source, with Media Foundation as the fallback. The requested number of channels is an upper limit, only mono becomes stereo.
+- **Result:** 200 jumps per file compared with reading straight through: all 50 `.m4a` and three MP3 files (constant and variable bit rate, and the test track) exact. The new test fails with the old decoder choice. The lengths do not change, so cached stems stay valid.
+- **Failed attempts:** starting further ahead of the target makes every jump succeed, but keeps the 0.1 s error, so it was dropped. The first version of the fix compared the codec name in the wrong byte order and had no effect.
+- **What it does not show:** the swap by ear on these files, and whether cues set by ear in such a file with an older build are 0.1 s off.
+- **Why our tests missed it:** the swap tests use generated files, and none was an `.m4a` read by Media Foundation.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
