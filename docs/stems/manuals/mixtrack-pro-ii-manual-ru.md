@@ -2,8 +2,8 @@
 
 # Numark Mixtrack Pro II: управление стемами в Mixxx
 
-Руководство пользователя для отдельного маппинга **Numark MixTrack (Pro) II Stems**:
-`Numark Mixtrack 2 Stems.midi.xml` + `Numark-Mixtrack-2-Stems-scripts.js` (раскладка «2 + 4», решение P2-D16 в
+Руководство пользователя для отдельного маппинга **Numark MixTrack (Pro) II with Stems**:
+`Numark Mixtrack 2 with Stems.midi.xml` + `Numark-Mixtrack-2-with-Stems-scripts.js` (раскладка «2 + 4», решение P2-D16 в
 `docs/stems/plans/phase2-implementation-plan.md`).
 
 **Статус:** документ описывает утверждённое поведение. На контроллере оно ещё
@@ -92,7 +92,7 @@ FX-кнопки и ручки, Beats, EQ, джоги, pitch и Load.
 - Загрузка нового трека возвращает пэды к стемам.
 - На треке без стемов двойной Shift ничего не делает: пэды и так сэмплеры.
 
-Отключить: в начале `Numark-Mixtrack-2-Stems-scripts.js` поставьте
+Отключить: в начале `Numark-Mixtrack-2-with-Stems-scripts.js` поставьте
 `NumarkMixTrackII.doubleShiftSwitchesPads = false`. Там же меняется время, `doubleShiftMs`.
 
 ### 2.4 Громкость и фильтр стемов

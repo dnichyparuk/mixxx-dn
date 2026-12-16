@@ -2,8 +2,8 @@
 
 # Numark MixTrack Go: управление Mixxx и стемами
 
-Руководство для маппинга **Numark MixTrack Go**: `Numark MixTrack Go.midi.xml` +
-`Numark-MixTrack-Go-scripts.js`.
+Руководство для маппинга **Numark MixTrack Go with Stems**: `Numark MixTrack Go with Stems.midi.xml` +
+`Numark-MixTrack-Go-with-Stems-scripts.js`.
 
 **Статус: на контроллере подтверждены Play и выход из демо-режима (16.12.2026), остальное ещё не
 проверено.** MIDI-коды взяты из
@@ -15,7 +15,7 @@
 
 1. Подключите контроллер по USB-C. По Bluetooth его звуковые выходы не работают.
 2. Preferences → Controllers → MixTrack Go: включите устройство и загрузите маппинг
-   **Numark MixTrack Go**.
+   **Numark MixTrack Go with Stems**.
 3. Preferences → Sound Hardware: выберите выходы контроллера для Main и Headphones.
 
 ## 2. Стемы
