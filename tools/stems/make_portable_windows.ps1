@@ -12,7 +12,7 @@ needs no internet. The ZIP file is then about 3 GB.
 With -Offline: pack PyTorch for computers without an NVIDIA card.
 
 .EXAMPLE
-tools\stems\make_portable_windows.ps1 -BuildDir build -OutputDir D:\projects\mixxx-portable
+tools\stems\make_portable_windows.ps1 -BuildDir build -OutputDir ..\mixxx-portable
 #>
 [CmdletBinding()]
 param(

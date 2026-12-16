@@ -21,7 +21,8 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 3 | P2-3 production hot-swap | 0 and a "go" from H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
 | 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
-| 4a | P2-9 export stems from the cache (order: user, 2026-12-16) | P2-4 | 1 to 1.5 |
+| 4a | P2-2d find the stem tools without a start script (user's request, 2026-12-16) | P2-4 | 0.5 |
+| 4b | P2-9 export stems from the cache (order: user, 2026-12-16) | P2-4, P2-2d for ffmpeg | 1 to 1.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |
 | 7 | P2-6 stress and acceptance | all above | 3 |
@@ -29,7 +30,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 9 | P2-8 suggested cue points: experiment, then code only if it passes | H1 for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 19 to 22.5 days in total, without P2-8. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 19.5 to 23 days in total, without P2-8. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
@@ -83,6 +84,13 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
 - **P2-8:** hotcues 2 (bass comes in) and 3 (drop after the main breakdown) for tracks with stems and without cues of the user's own, hotcue 1 stays free, with a setting. Rules, study and experiment are in [auto-cue-points.md](../ideas/auto-cue-points.md). No C++ before the experiment has passed.
+- **P2-2d, finding Python, Demucs and ffmpeg:** today Mixxx finds the wrapper script next to itself, but `python` only on PATH and ffmpeg on PATH or through `[Stems],ffmpeg_path`. Started without `start-mixxx-stems.cmd`, it finds nothing, or a Python without Demucs. No path of a developer's computer may be needed.
+    - **Search order,** one function for all tools, also used by P2-9: 1. the folder or file chosen in the preferences; 2. `stems-env` in Mixxx's folder; 3. `mixxx-stems` in the user's local data folder, where `setup_windows.ps1` installs (`QStandardPaths::GenericDataLocation`); 4. PATH. Folder 2 and 3 have the layout of the setup script, per platform.
+    - **New setting** `[Stems],tools_dir` with a folder button. A relative path counts from Mixxx's folder, so that a portable copy can move.
+    - **The preferences show what is used:** each tool with its full path and where it was found, or what is missing and how to install it. The existing test button checks that Demucs really starts.
+    - A choice in the preferences that is wrong gives an error. It does not fall back silently to another installation.
+    - A Python environment cannot simply be copied to another place or computer. Install it there with the setup script, also from the offline archive.
+    - The start script becomes optional. Test with an empty PATH, with spaces and non-Latin letters in the path, and with a Python without Demucs on PATH.
 - **P2-9 (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on the branch `feat/music-providers`.
     - Choices: the complete `.stem.mp4` file; single stems as WAV or FLAC (drums, bass, other, vocals); the instrumental, that is everything except the vocals. The folder is picked by the user.
     - Names: `Artist - Title (Vocals).flac` and so on. Ask before overwriting. Tracks without cached stems are skipped and counted, the export does not start a generation.
