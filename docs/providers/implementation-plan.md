@@ -25,6 +25,7 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 
 - **Module** `src/providers/`, CMake option `MUSIC_PROVIDERS` (default off), guard `__MUSIC_PROVIDERS__`.
 - **Process client:** starts the connector in a neutral working directory, reads JSON lines, enforces timeouts and cancels. It logs the command name and the error code, never arguments or output.
+- **Finding a connector:** the user picks the program in the preferences. A relative path counts from Mixxx's folder, a bare name is looked up on PATH, and programs in the folder `connectors` next to Mixxx are offered by themselves but run only after the user has enabled them. No path of a developer's computer in code, defaults or scripts. A script needs a start file, so that Mixxx does not have to know Python. The page shows the full path in use and has a test button that runs `describe`.
 - **Library feature:** one sidebar entry with the providers below it. Lists go into temporary SQL tables, like the existing external library features. Follow the structure of upstream PR [#17640](https://github.com/mixxxdj/mixxx/pull/17640) (Subsonic).
 - **Loading:** a track that is not downloaded yet starts a download. When it is complete, the user loads it. Nothing loads by itself. Selecting a row must not start a download, although Mixxx already asks for the track then.
 - **Cache folder:** `[MusicProviders],cache_dir`, empty means `provider-cache` in Mixxx's settings folder, where the stem cache has `stems-cache`. One subfolder per connector and provider.
