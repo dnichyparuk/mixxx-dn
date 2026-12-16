@@ -26,7 +26,27 @@ Rejected ideas are listed in [architecture/overview.md](../../docs/stems/archite
 - Split commits: module code, then one seam commit per upstream file, docs separately. Every commit builds with `STEM_CACHE` on and off.
 - Only one agent edits a given set of files. Two agents in the same engine code will collide.
 - Builds and timing runs are sequential: one build directory at a time, at most `-j 4`, and nothing heavy during a timing run.
+- The user tests with Mixxx on the same computer. Check for a running `mixxx` process before every build, test or timing run, and wait if it is not yours. Never touch the user's test build or profiles while it runs.
+- Add files to a commit by explicit path, never `git add docs`, `git add .` or `-A`, and read the file list before you commit. Private audio belongs in `docs/private/`, which Git ignores.
+- Push only when the user asks for it.
 - Put temporary files, logs and downloaded models outside the repository.
+
+## Delegating to subagents
+
+The goal is to save effort and tokens without losing quality. Agents may start subagents under the same rules.
+
+| Work | Model |
+|---|---|
+| Searches over many files, mechanical edits | Haiku |
+| Well-specified code, tests, documents | Sonnet |
+| Engine-thread code, cause analysis, design questions | Opus |
+| Design questions that Opus answers only weakly | Fable |
+
+- Delegate only when it saves effort. A small edit or a lookup is cheaper done directly. Do not restart running work just to change the model.
+- Set the model explicitly. Give a narrow brief: the goal, the files to read, what is ruled out, and the limits of this page.
+- If a smaller model gets stuck, hand the task to a larger one instead of repeating it.
+- Whoever starts a subagent checks its result. Engine-thread code is always reviewed by the agent in charge.
+- Parallel agents need separate files. Builds and timing runs stay sequential across all agents.
 
 ## Before you say it works
 
