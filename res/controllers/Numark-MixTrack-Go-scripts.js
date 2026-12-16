@@ -33,6 +33,9 @@ MixTrackGo.loopSizes = ["8", "4", "2", "1", "0.5", "0.25", "0.125", "0.0625"];
 MixTrackGo.LED_ON = 0x7F;
 MixTrackGo.LED_DIM = 0x01;
 MixTrackGo.BLINK_MS = 250;
+// Wait after a load before the old position is set, so that the jump to the
+// cue point at load comes first.
+MixTrackGo.RESTORE_MS = 200;
 
 // Ends the demo light show. Standard MIDI identity request, as sent by the
 // Mixtrack Pro FX and Platinum FX mappings. Confirmed on this model.
@@ -66,6 +69,8 @@ MixTrackGo.Deck = function(number) {
     this.selection = null;
     this.savedMutes = [0, 0, 0, 0];
     this.padConnections = [];
+    // Set while stems are being loaded: what to restore afterwards.
+    this.reloading = null;
 };
 
 MixTrackGo.init = function() {
@@ -73,6 +78,7 @@ MixTrackGo.init = function() {
     midi.sendSysexMsg(MixTrackGo.EXIT_DEMO, MixTrackGo.EXIT_DEMO.length);
 
     MixTrackGo.blinkPhase = true;
+    MixTrackGo.blinkTicks = 0;
     MixTrackGo.vinylMode = true;
     MixTrackGo.decks = [new MixTrackGo.Deck(1), new MixTrackGo.Deck(2)];
 
@@ -100,11 +106,22 @@ MixTrackGo.init = function() {
             }
             deck.updateStemLeds();
         });
-        engine.makeConnection(deck.group, "track_loaded", function() {
+        try {
+            deck.hasReadyControl = !!engine.makeConnection(deck.group, "stem_gen_ready", function() {
+                deck.updateStemLeds();
+            });
+        } catch {
+            // A build without the stem cache. Normally this is only a warning.
+            deck.hasReadyControl = false;
+        }
+        engine.makeConnection(deck.group, "track_loaded", function(loaded) {
             // A new track starts without solo/acapella. The mutes are left to
             // Mixxx ("Reset stem controls on track load").
             deck.selection = null;
             deck.updateStemLeds();
+            if (loaded && deck.reloading !== null) {
+                engine.beginTimer(MixTrackGo.RESTORE_MS, () => deck.finishStemReload(), true);
+            }
         });
         for (let i = 0; i < 4; i++) {
             engine.makeConnection(deck.stemGroup(i), "mute", function() {
@@ -117,8 +134,9 @@ MixTrackGo.init = function() {
 
     MixTrackGo.blinkTimer = engine.beginTimer(MixTrackGo.BLINK_MS, function() {
         MixTrackGo.blinkPhase = !MixTrackGo.blinkPhase;
+        MixTrackGo.blinkTicks = (MixTrackGo.blinkTicks + 1) % 4;
         MixTrackGo.decks.forEach(function(deck) {
-            if (deck.selection !== null) {
+            if (deck.selection !== null || deck.stemsReady()) {
                 deck.updateStemLeds();
             }
         });
@@ -383,8 +401,61 @@ MixTrackGo.Deck.prototype.clearSelection = function() {
     this.updateStemLeds();
 };
 
+// The deck plays the original, and loading the track again would give stems.
+MixTrackGo.Deck.prototype.stemsReady = function() {
+    return this.hasReadyControl && this.stemCount() === 0 &&
+        engine.getValue(this.group, "stem_gen_ready") > 0;
+};
+
+// Play position in seconds. The stem file can differ from the original in sample
+// rate and by a few samples in length, so fractions and samples do not match.
+MixTrackGo.Deck.prototype.seconds = function() {
+    return engine.getValue(this.group, "playposition") * this.length();
+};
+
+MixTrackGo.Deck.prototype.length = function() {
+    const rate = engine.getValue(this.group, "track_samplerate");
+    return rate > 0 ? engine.getValue(this.group, "track_samples") / 2 / rate : 0;
+};
+
+// Loads the track of the deck again, now with its stems. Never on a playing
+// deck: that would interrupt the sound.
+MixTrackGo.Deck.prototype.reloadWithStems = function() {
+    if (this.reloading !== null || engine.getValue(this.group, "play")) {
+        return;
+    }
+    this.reloading = {
+        length: this.length(),
+        seconds: this.seconds(),
+        rate: engine.getValue(this.group, "rate_ratio"),
+        pitch: engine.getValue(this.group, "pitch_adjust"),
+    };
+    engine.setValue(this.group, "LoadTrackFromDeck", this.number);
+};
+
+MixTrackGo.Deck.prototype.finishStemReload = function() {
+    const saved = this.reloading;
+    this.reloading = null;
+    // Another track was loaded, or the deck was started in the meantime.
+    const length = this.length();
+    if (saved === null || engine.getValue(this.group, "play") ||
+            length <= 0 || Math.abs(length - saved.length) > 1) {
+        return;
+    }
+    // With sync the tempo belongs to all synced decks.
+    if (!engine.getValue(this.group, "sync_enabled")) {
+        engine.setValue(this.group, "rate_ratio", saved.rate);
+    }
+    engine.setValue(this.group, "pitch_adjust", saved.pitch);
+    engine.setValue(this.group, "playposition", saved.seconds / length);
+};
+
+// Blinks while stems are ready. The first press loads them, after that the
+// button selects the vocals.
 MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed) {
-    if (pressed) {
+    if (pressed && deck.stemsReady()) {
+        deck.reloadWithStems();
+    } else if (pressed) {
         deck.toggleSelection([MixTrackGo.VOCALS]);
     }
 });
@@ -399,7 +470,12 @@ MixTrackGo.Deck.prototype.updateStemLeds = function() {
     const hasStems = this.stemCount() > 0;
     const idle = hasStems ? MixTrackGo.LED_DIM : 0;
     const status = 0x90 + this.midiChannel;
-    midi.sendShortMsg(status, 0x46, this.isSelected([MixTrackGo.VOCALS]) ? MixTrackGo.LED_ON : idle);
+    let acapella = this.isSelected([MixTrackGo.VOCALS]) ? MixTrackGo.LED_ON : idle;
+    if (this.stemsReady()) {
+        // Half the speed of the pads during a solo.
+        acapella = MixTrackGo.blinkTicks < 2 ? MixTrackGo.LED_ON : 0;
+    }
+    midi.sendShortMsg(status, 0x46, acapella);
     midi.sendShortMsg(status, 0x48, this.isSelected([0, 1, 2]) ? MixTrackGo.LED_ON : idle);
 
     if (MixTrackGo.padModes[this.mode].name !== "stems") {
