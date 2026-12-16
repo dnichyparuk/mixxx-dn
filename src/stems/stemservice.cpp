@@ -26,6 +26,7 @@
 #include "util/db/dbconnectionpooled.h"
 #include "util/db/dbconnectionpooler.h"
 #include "util/logger.h"
+#include "waveform/waveform.h"
 
 namespace mixxx {
 
@@ -248,7 +249,9 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
     connect(m_pScheduler.get(),
             &StemGenerationScheduler::stemWaveformDue,
             this,
-            &StemService::onStemWaveformDue);
+            [this](TrackId trackId) {
+                onStemWaveformDue(trackId, false);
+            });
     connect(m_pScheduler.get(),
             &StemGenerationScheduler::statusChanged,
             this,
@@ -331,8 +334,8 @@ void StemService::bindToPlayers() {
     // R18e: deferred publication while a track is loaded anywhere.
     m_pScheduler->bindToPlayerInfo(&PlayerInfo::instance());
     if (!m_pDeckControls) {
+        m_pSwapOwner = std::make_unique<StemSwapOwner>(this, m_pConfig);
         m_pDeckControls = std::make_unique<StemDeckControls>(this, m_pConfig);
-        m_pSwapOwner = std::make_unique<StemSwapOwner>();
     }
     // R9: decks only, rebuilt when the deck count changes.
     if (!m_pNumDecksProxy) {
@@ -419,7 +422,7 @@ bool StemService::isNativeStemTrack(TrackId trackId) const {
     return !bindings.isEmpty() && nonNativeTrackIds(bindings).isEmpty();
 }
 
-void StemService::onStemWaveformDue(TrackId trackId) {
+void StemService::onStemWaveformDue(TrackId trackId, bool isShown) {
     DEBUG_ASSERT(QThread::currentThread() == thread());
     if (!trackId.isValid()) {
         return;
@@ -451,7 +454,7 @@ void StemService::onStemWaveformDue(TrackId trackId) {
         return;
     }
     if (!m_stemWaveformResetPending.contains(trackId)) {
-        requestStemWaveform(trackId);
+        requestStemWaveform(trackId, isShown);
         return;
     }
     // Regenerate (R13): AnalyzerWaveform skips a track with a stored stem
@@ -459,11 +462,11 @@ void StemService::onStemWaveformDue(TrackId trackId) {
     // the worker, and the request is posted only after the deletion. Tasks
     // run in queue order, so an earlier cleanup is done by then as well.
     if (m_pWorker->queueMaintenanceTask(
-                kStemWaveformTaskPrefix + trackId.toString(), [this, trackId]() {
+                kStemWaveformTaskPrefix + trackId.toString(), [this, trackId, isShown]() {
                     cleanUpStoredWaveforms({trackId});
                     QMetaObject::invokeMethod(
                             this,
-                            [this, trackId]() {
+                            [this, trackId, isShown]() {
                                 if (m_shutDown || isTrackBypassed(trackId) ||
                                         !hasCachedStems(trackId) ||
                                         m_pScheduler->isScheduled(trackId)) {
@@ -471,7 +474,14 @@ void StemService::onStemWaveformDue(TrackId trackId) {
                                     // pending for the next stems.
                                     return;
                                 }
-                                requestStemWaveform(trackId);
+                                // An old stem waveform has to go, also if it
+                                // is shown.
+                                const TrackPointer pTrack = isShown && m_trackLookup
+                                        ? m_trackLookup(trackId)
+                                        : TrackPointer();
+                                const auto pWaveform =
+                                        pTrack ? pTrack->getWaveform() : ConstWaveformPointer();
+                                requestStemWaveform(trackId, pWaveform && !pWaveform->hasStem());
                             },
                             Qt::AutoConnection);
                 })) {
@@ -482,12 +492,30 @@ void StemService::onStemWaveformDue(TrackId trackId) {
     }
 }
 
-void StemService::requestStemWaveform(TrackId trackId) {
+void StemService::onStemsSwappedIn(const TrackPointer& pTrack) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    const TrackId trackId = pTrack->getId();
+    if (m_shutDown || !trackId.isValid()) {
+        return;
+    }
+    m_pScheduler->dropPendingPublication(trackId);
+    if (isTrackBypassed(trackId) || !hasCachedStems(trackId)) {
+        // Changed right after the engine has made the swap. The job would open
+        // the original.
+        emit statusChanged(trackId);
+        return;
+    }
+    onStemWaveformDue(trackId, true);
+}
+
+void StemService::requestStemWaveform(TrackId trackId, bool isShown) {
     DEBUG_ASSERT(QThread::currentThread() == thread());
     m_stemWaveformResetPending.remove(trackId);
-    // R13: AnalyzerWaveform checks the live waveform before the database. The
-    // track is loaded nowhere (R18e), so nothing displays it.
-    const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
+    // R13: AnalyzerWaveform checks the live waveform before the database. A deck
+    // keeps showing it after a swap, and AnalyzerWaveform replaces it, because it
+    // has no stems. Otherwise the track is loaded nowhere (R18e).
+    const TrackPointer pTrack = m_trackLookup && !isShown ? m_trackLookup(trackId)
+                                                          : TrackPointer();
     if (pTrack) {
         pTrack->setWaveform(ConstWaveformPointer());
         pTrack->setWaveformSummary(ConstWaveformPointer());
@@ -547,6 +575,9 @@ bool StemService::isEnabled() const {
 void StemService::setEnabled(bool enabled) {
     m_pConfig->setValue(kUseCachedStemsConfigKey, enabled);
     m_cacheManager.index()->setEnabled(enabled);
+    if (m_pSwapOwner) {
+        m_pSwapOwner->cancelForbiddenSwaps();
+    }
     if (m_pDeckControls) {
         m_pDeckControls->updateAll();
     }
@@ -736,7 +767,8 @@ void StemService::setTrackBypassed(TrackId trackId, bool bypassed) {
     } else if (hasCachedStems(trackId)) {
         // Publishes (deferred while loaded, R18e) and requests the stem
         // waveform like a confirmed re-verification; emits statusChanged().
-        m_pScheduler->notifyStemsReverified(trackId);
+        m_pScheduler->notifyStemsReverified(
+                trackId, StemGenerationScheduler::ReadyReason::BypassEnded);
     } else {
         emit statusChanged(trackId);
     }

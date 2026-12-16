@@ -31,11 +31,12 @@ class StemService;
 ///   next load of the track would play its cached stems. Unlike
 ///   CachedNotActive it is 0 for a bypassed track and a disabled cache.
 /// - `stem_generate` (push button): requests stems for the loaded track. In
-///   BatchJob the batch job is promoted. Does nothing while the deck has a
-///   job or cached stems, and for a bypassed track, a native stem file, a
+///   BatchJob the batch job is promoted. In CachedNotActive it asks for a
+///   swap to the stems, see StemSwapOwner::requestSwap(). Does nothing while
+///   the deck has a job, and for a bypassed track, a native stem file, a
 ///   track without id and a disabled cache.
 /// - `stem_gen_cancel` (push button): cancels the deck job of the loaded
-///   track, never a batch job.
+///   track or its swap in PreWarming, never a batch job.
 ///
 /// The controls live as long as the service: controllers are closed after
 /// disconnectAll() and may still write to them.
@@ -50,7 +51,7 @@ class StemDeckControls : public QObject {
         CachedNotActive = 1,
         Queued = 2,
         Generating = 3,
-        /// Reserved for the swap (P2-4), not used yet.
+        /// A swap to the cached stems is in flight (P2-4).
         PreWarming = 4,
         Active = 5,
         Failed = 6,

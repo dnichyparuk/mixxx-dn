@@ -243,7 +243,7 @@ TEST_F(StemDeckControlsTest, StateIsCachedNotActiveForStereoLoadedTrack) {
     ASSERT_TRUE(m_pService->importExistingStem(kTrackId, pTrack->getLocation(), stemFixture()));
     load(1, pTrack);
     EXPECT_EQ(State::CachedNotActive, state(1));
-    // Nothing to do until the swap exists (P2-4): no job, no reload.
+    // No job, no reload, and without the preference no swap.
     press(1, "stem_generate");
     EXPECT_EQ(State::CachedNotActive, state(1));
     EXPECT_EQ(TrackJob::None, scheduler()->trackJob(kTrackId));

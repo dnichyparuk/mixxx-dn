@@ -14,6 +14,7 @@
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/stemservice.h"
+#include "stems/stemswapowner.h"
 #include "stems/ui/ui_dlgprefstemsdlg.h"
 #include "util/assert.h"
 
@@ -22,6 +23,7 @@ using mixxx::stems::CliStemGeneratorProvider;
 using mixxx::stems::StemGenerationSettings;
 using mixxx::stems::StemProviderSelfTest;
 using mixxx::stems::StemService;
+using mixxx::stems::StemSwapOwner;
 
 namespace {
 
@@ -70,6 +72,8 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
             QOverload<int>::of(&QComboBox::currentIndexChanged),
             this,
             &DlgPrefStems::slotProviderChanged);
+
+    connect(m_pUi->hotSwap, &QCheckBox::toggled, m_pUi->hotSwapAuto, &QWidget::setEnabled);
 
     setScrollSafeGuardForAllInputWidgets(this);
     populateProviders();
@@ -136,6 +140,9 @@ void DlgPrefStems::slotUpdate() {
             m_pConfig->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
     m_pUi->hotSwap->setChecked(
             m_pConfig->getValue(EngineBufferStemSwap::kHotSwapConfigKey, false));
+    m_pUi->hotSwapAuto->setChecked(
+            m_pConfig->getValue(StemSwapOwner::kHotSwapAutoConfigKey, false));
+    m_pUi->hotSwapAuto->setEnabled(m_pUi->hotSwap->isChecked());
 
     setComboByData(m_pUi->providerCombo,
             m_pConfig->getValue(StemService::kGeneratorProviderConfigKey, kDefaultProvider)
@@ -173,6 +180,7 @@ void DlgPrefStems::slotApply() {
     m_pConfig->setValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey,
             m_pUi->deckCpuJobsDuringPlayback->isChecked());
     m_pConfig->setValue(EngineBufferStemSwap::kHotSwapConfigKey, m_pUi->hotSwap->isChecked());
+    m_pConfig->setValue(StemSwapOwner::kHotSwapAutoConfigKey, m_pUi->hotSwapAuto->isChecked());
     EngineBufferStemSwap::setOriginalsOnStemPath(m_pUi->hotSwap->isChecked());
     m_pConfig->set(StemService::kGeneratorProviderConfigKey,
             ConfigValue(m_pUi->providerCombo->currentData().toString()));
@@ -208,6 +216,7 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->autoGenerateOnPlay->setChecked(false);
     m_pUi->deckCpuJobsDuringPlayback->setChecked(false);
     m_pUi->hotSwap->setChecked(false);
+    m_pUi->hotSwapAuto->setChecked(false);
     setComboByData(m_pUi->providerCombo, kDefaultProvider);
     setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
     m_pUi->modelEdit->clear();

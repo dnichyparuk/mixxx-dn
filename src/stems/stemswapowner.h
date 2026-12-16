@@ -2,11 +2,15 @@
 #pragma once
 
 #include <QObject>
+#include <QString>
 #include <QTimer>
 #include <memory>
 #include <vector>
 
+#include "preferences/usersettings.h"
+#include "stems/scheduler/stemgenerationscheduler.h"
 #include "track/track_decl.h"
+#include "track/trackid.h"
 
 class ControlProxy;
 class ControlPushButton;
@@ -16,9 +20,19 @@ namespace mixxx {
 
 namespace stems {
 
-/// Looks after the swaps of the decks outside the engine (P2-3). GUI-thread
-/// object owned by StemService. The coordinator of P2-4 will replace it.
+class StemService;
+
+/// Decides about the swaps of the decks, outside the engine (P2-3, P2-4).
+/// GUI-thread object owned by StemService.
 ///
+/// - Starts a swap of the loaded track to its cached stems, only with the
+///   preference `[Stems],hot_swap` on (EngineBufferStemSwap::kHotSwapConfigKey):
+///   on request, see requestSwap(), and with `[Stems],hot_swap_auto` by itself when
+///   the stems of a loaded track get ready. The end of a bypass never starts one
+///   (D33).
+/// - Cancels a swap whose track is bypassed, whose stems are deleted, or whose
+///   preference is switched off before the deck plays the stems.
+/// - After a swap: stem colours, stem waveform and library status.
 /// - Takes back the stem info that a load into reader B has published on a track
 ///   (R5), when no swap has come of it. The stem info says that a deck plays the
 ///   stems of the track.
@@ -27,20 +41,39 @@ namespace stems {
 class StemSwapOwner : public QObject {
     Q_OBJECT
   public:
-    /// Default: developer mode as given on the command line.
-    StemSwapOwner();
+    /// bool, default false. Read at each event, has no effect without
+    /// EngineBufferStemSwap::kHotSwapConfigKey.
+    static const ConfigKey kHotSwapAutoConfigKey;
+
+    /// Developer mode as given on the command line.
+    StemSwapOwner(StemService* pService, UserSettingsPointer pConfig);
+    /// Tests: without a service nothing but the debug control starts a swap.
     explicit StemSwapOwner(bool developerMode);
     ~StemSwapOwner() override;
 
     /// Attaches the decks that exist by now, up to `[ChannelN]`.
     void setNumDecks(int numDecks);
     void attach(EngineBufferStemSwap* pSwap);
-    /// Forgets the decks and their tracks. Final. The debug controls stay,
-    /// because controllers may still write to them.
+    /// Cancels the swaps, and forgets the decks and their tracks. Final. The
+    /// debug controls stay, because controllers may still write to them.
     void disconnectAll();
+
+    /// Swaps the loaded track of the deck to its cached stems if that is
+    /// possible. Otherwise the deck stays as it is, and the reason is logged.
+    void requestSwap(const QString& group);
+    /// Cancels a swap that the engine has not made yet.
+    void cancelSwap(const QString& group);
+    /// A swap of the deck to the stems of this track is in flight.
+    bool isSwapping(const QString& group, const TrackPointer& pTrack) const;
+    /// For changes without a signal, such as the preferences.
+    void cancelForbiddenSwaps();
 
     /// Called by a timer and by the decks; tests call it directly.
     void poll();
+
+  signals:
+    /// A swap has started or ended, see isSwapping().
+    void swapStateChanged(const QString& group);
 
   private:
     struct Deck;
@@ -50,13 +83,30 @@ class StemSwapOwner : public QObject {
         TrackPointer pTrack;
     };
 
+    StemSwapOwner(StemService* pService, UserSettingsPointer pConfig, bool developerMode);
+
+    Deck* findDeck(const QString& group) const;
+    void onTrackChanged(const QString& group, const TrackPointer& pNewTrack);
+    void onStemsReady(TrackId trackId, StemGenerationScheduler::ReadyReason reason);
+    bool isAutoSwapOn() const;
+    /// Why the cached stems of the track must not be swapped in; empty if they
+    /// may. What only the deck knows is left to EngineBufferStemSwap::prepare().
+    QString refusalReason(const TrackPointer& pTrack) const;
+    /// Returns true if a swap has started. Logs a reason once per load.
+    bool trySwap(Deck* pDeck, const TrackPointer& pTrack);
+    void cancelForbiddenSwap(const Deck& deck);
+    void updateSwapState(Deck* pDeck);
+    void showStemColors(const Deck& deck, const TrackPointer& pTrack) const;
+
     void onStemLoadStarted(Deck* pDeck, const TrackPointer& pTrack);
-    void onSwapFinished(const Deck& deck, const TrackPointer& pTrack);
+    void onSwapFinished(Deck* pDeck, const TrackPointer& pTrack);
     void onSwapDestroyed(Deck* pDeck);
-    void onDebugTrigger(const Deck& deck);
+    void onDebugTrigger(Deck* pDeck);
     /// Returns false if it cannot be decided yet.
     bool release(const Published& published) const;
 
+    StemService* const m_pService;
+    const UserSettingsPointer m_pConfig;
     const bool m_developerMode;
     bool m_disconnected = false;
     std::vector<std::unique_ptr<Deck>> m_decks;

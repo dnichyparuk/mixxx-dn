@@ -72,6 +72,16 @@ class StemGenerationScheduler : public QObject {
         DeckJobRunning,
     };
 
+    /// Why the stems of a track are ready, see trackStemsReady().
+    enum class ReadyReason {
+        /// A job has put them into the cache.
+        Committed,
+        /// A re-verification has confirmed them.
+        Reverified,
+        /// The track is no longer bypassed. Never changes a loaded deck (D33).
+        BypassEnded,
+    };
+
     /// Returns the cached Track object for an id without loading it.
     using TrackLookup = std::function<TrackPointer(TrackId)>;
     /// Whether a track is loaded in any deck, sampler or preview deck.
@@ -172,11 +182,16 @@ class StemGenerationScheduler : public QObject {
     /// publication (R18e) and the live track gets the stem info when it is
     /// loaded nowhere; otherwise nothing is published and the next load (or
     /// primeStemInfo) picks the binding up.
-    void notifyStemsReverified(TrackId trackId);
+    void notifyStemsReverified(TrackId trackId, ReadyReason reason = ReadyReason::Reverified);
     /// The cached stems of the track were removed (eviction, Delete Cached
     /// Stems, dropped binding): forgets a deferred publication and emits
     /// statusChanged().
     void notifyStemsRemoved(TrackId trackId);
+    /// The stems were swapped in on a deck, which has published them: there is
+    /// nothing left to do when the track is loaded nowhere.
+    void dropPendingPublication(TrackId trackId) {
+        m_pendingPublications.remove(trackId);
+    }
 
   public slots:
     /// Holds back the next batch job (OQ-8); the running job continues, and
@@ -190,7 +205,8 @@ class StemGenerationScheduler : public QObject {
     void statusChanged(TrackId trackId);
     /// The stems of the track have been committed to the cache, or a
     /// re-verification confirmed them (see notifyStemsReverified()).
-    void trackStemsReady(TrackId trackId);
+    void trackStemsReady(
+            TrackId trackId, mixxx::stems::StemGenerationScheduler::ReadyReason reason);
     /// Track::setResolvedStemInfo() was called for the live track (possibly
     /// deferred, R18e).
     void trackStemsPublished(TrackId trackId);

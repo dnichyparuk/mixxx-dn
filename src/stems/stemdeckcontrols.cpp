@@ -11,6 +11,7 @@
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemswapowner.h"
 #include "track/track.h"
 #include "util/logger.h"
 
@@ -45,6 +46,16 @@ StemDeckControls::StemDeckControls(StemService* pService, UserSettingsPointer pC
             this,
             &StemDeckControls::onTrackChanged);
     connect(m_pService, &StemService::statusChanged, this, &StemDeckControls::onStatusChanged);
+    connect(m_pService->swapOwner(),
+            &StemSwapOwner::swapStateChanged,
+            this,
+            [this](const QString& group) {
+                for (const auto& pDeck : m_decks) {
+                    if (pDeck->group == group) {
+                        update(*pDeck);
+                    }
+                }
+            });
     const auto* pScheduler = m_pService->scheduler();
     connect(pScheduler,
             &StemGenerationScheduler::jobFailed,
@@ -135,6 +146,7 @@ void StemDeckControls::disconnectAll() {
     m_disconnected = true;
     disconnect(&PlayerInfo::instance(), nullptr, this, nullptr);
     disconnect(m_pService, nullptr, this, nullptr);
+    disconnect(m_pService->swapOwner(), nullptr, this, nullptr);
     disconnect(m_pService->scheduler(), nullptr, this, nullptr);
     for (const auto& pDeck : m_decks) {
         pDeck->pStemCount.reset();
@@ -179,7 +191,12 @@ void StemDeckControls::onGenerate(const Deck& deck) {
         return;
     }
     const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
-    if (!m_pService->canRequestDeckStems(pTrack) || stateOf(deck, pTrack) == State::Active) {
+    const State state = stateOf(deck, pTrack);
+    if (state == State::CachedNotActive) {
+        m_pService->swapOwner()->requestSwap(deck.group);
+        return;
+    }
+    if (!m_pService->canRequestDeckStems(pTrack) || state == State::Active) {
         return;
     }
     m_pService->scheduler()->scheduleDeckJob(
@@ -191,9 +208,14 @@ void StemDeckControls::onCancel(const Deck& deck) {
         return;
     }
     const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
-    if (pTrack) {
-        m_pService->scheduler()->cancelDeckJob(pTrack->getId());
+    if (!pTrack) {
+        return;
     }
+    if (stateOf(deck, pTrack) == State::PreWarming) {
+        m_pService->swapOwner()->cancelSwap(deck.group);
+        return;
+    }
+    m_pService->scheduler()->cancelDeckJob(pTrack->getId());
 }
 
 StemDeckControls::State StemDeckControls::stateOf(
@@ -204,6 +226,9 @@ StemDeckControls::State StemDeckControls::stateOf(
     // Not Track::getStemInfo(): that says what the next load will do.
     if (deck.pStemCount && deck.pStemCount->valid() && deck.pStemCount->get() > 0.0) {
         return State::Active;
+    }
+    if (m_pService->swapOwner()->isSwapping(deck.group, pTrack)) {
+        return State::PreWarming;
     }
     const TrackId trackId = pTrack->getId();
     if (!trackId.isValid()) {

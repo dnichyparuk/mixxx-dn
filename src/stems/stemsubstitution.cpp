@@ -25,28 +25,6 @@ constexpr int kRequiredStemCount = 4;
 // rounding, but nothing close to a single sample frame.
 constexpr double kMaxDurationDeltaSeconds = 1e-6;
 
-// Tells if the stream info of the original file, as stored when the
-// cache entry was committed, still matches the track's metadata.
-bool originalStreamInfoMatchesTrack(
-        const Track& track,
-        const audio::StreamInfo& originalStreamInfo) {
-    const auto originalSampleRate = originalStreamInfo.getSignalInfo().getSampleRate();
-    const double originalDuration = originalStreamInfo.getDuration().toDoubleSeconds();
-    if (!originalSampleRate.isValid() || originalDuration <= 0) {
-        return false;
-    }
-    const auto trackSampleRate = track.getSampleRate();
-    if (trackSampleRate.isValid() && trackSampleRate != originalSampleRate) {
-        return false;
-    }
-    const double trackDuration = track.getDuration();
-    if (trackDuration > 0 &&
-            std::abs(trackDuration - originalDuration) > kMaxDurationDeltaSeconds) {
-        return false;
-    }
-    return true;
-}
-
 AudioSourcePointer openStemSource(
         const ResolvedStemSource& resolved,
         const AudioSource::OpenParams& params) {
@@ -90,6 +68,26 @@ class StemSubstitutionTrackAccess {
         pTrack->updateStreamInfoFromSource(std::move(streamInfo));
     }
 };
+
+bool originalStreamInfoMatchesTrack(
+        const Track& track,
+        const audio::StreamInfo& originalStreamInfo) {
+    const auto originalSampleRate = originalStreamInfo.getSignalInfo().getSampleRate();
+    const double originalDuration = originalStreamInfo.getDuration().toDoubleSeconds();
+    if (!originalSampleRate.isValid() || originalDuration <= 0) {
+        return false;
+    }
+    const auto trackSampleRate = track.getSampleRate();
+    if (trackSampleRate.isValid() && trackSampleRate != originalSampleRate) {
+        return false;
+    }
+    const double trackDuration = track.getDuration();
+    if (trackDuration > 0 &&
+            std::abs(trackDuration - originalDuration) > kMaxDurationDeltaSeconds) {
+        return false;
+    }
+    return true;
+}
 
 bool isSubstitutionRequested(const AudioSource::OpenParams& params) {
     if (!params.stemCacheSubstitution()) {

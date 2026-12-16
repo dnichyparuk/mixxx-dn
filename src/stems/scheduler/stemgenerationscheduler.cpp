@@ -488,7 +488,7 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
     case StemGeneratorStatus::Succeeded:
         // Recomputes the status from the new binding: Cached.
         setStatus(trackId, StemCacheStatus::State::None, QString());
-        emit trackStemsReady(trackId);
+        emit trackStemsReady(trackId, ReadyReason::Committed);
         publish(trackId);
         if (!m_pendingPublications.contains(trackId)) {
             emit stemWaveformDue(trackId);
@@ -581,7 +581,7 @@ void StemGenerationScheduler::flushPendingPublications() {
     }
 }
 
-void StemGenerationScheduler::notifyStemsReverified(TrackId trackId) {
+void StemGenerationScheduler::notifyStemsReverified(TrackId trackId, ReadyReason reason) {
     if (!trackId.isValid()) {
         return;
     }
@@ -589,7 +589,7 @@ void StemGenerationScheduler::notifyStemsReverified(TrackId trackId) {
     if (isScheduled(trackId)) {
         return;
     }
-    emit trackStemsReady(trackId);
+    emit trackStemsReady(trackId, reason);
     const TrackPointer pTrack = m_trackLookup ? m_trackLookup(trackId) : TrackPointer();
     if (pTrack && isTrackLoaded(pTrack)) {
         // R18e: published and announced once it is loaded nowhere.

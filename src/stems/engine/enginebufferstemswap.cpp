@@ -1243,6 +1243,10 @@ void EngineBufferStemSwap::tryCommit(std::size_t bufferSize) {
         return;
     }
     const auto unlock = qScopeGuard([&eb] { eb.m_pause.unlock(); });
+    if (isLoading()) {
+        // The deck is about to leave this track. trackChanging() aborts the swap.
+        return;
+    }
     if (!eb.isTrackLoaded() || eb.m_channelCount != mixxx::audio::ChannelCount::stereo()) {
         return;
     }

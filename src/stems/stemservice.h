@@ -216,6 +216,15 @@ class StemService : public QObject, public IStemResolver {
     /// GUI thread: see StemWaveformState.
     StemWaveformState stemWaveformState(TrackId trackId) const;
 
+    /// The stems of the track were swapped in on a deck (P2-4): updates the
+    /// library status, and requests the stem waveform without waiting until the
+    /// track is loaded nowhere (R18e).
+    void onStemsSwappedIn(const TrackPointer& pTrack);
+
+    /// Null before bindToPlayers().
+    StemSwapOwner* swapOwner() const {
+        return m_pSwapOwner.get();
+    }
     StemGenerationScheduler* scheduler() const {
         return m_pScheduler.get();
     }
@@ -392,10 +401,11 @@ class StemService : public QObject, public IStemResolver {
     /// play state of the decks.
     void updateAutoPause();
     /// GUI thread: StemGenerationScheduler::stemWaveformDue().
-    void onStemWaveformDue(TrackId trackId);
-    /// GUI thread: clears the live waveforms and emits analyzeTracks() for
-    /// a stem waveform job, if the track still has usable cached stems.
-    void requestStemWaveform(TrackId trackId);
+    /// `isShown`: a deck shows the track, after a swap.
+    void onStemWaveformDue(TrackId trackId, bool isShown);
+    /// GUI thread: clears the live waveforms unless they are shown, and emits
+    /// analyzeTracks() for a stem waveform job.
+    void requestStemWaveform(TrackId trackId, bool isShown);
     /// The live track's location if it is alive, otherwise the paths of the
     /// track's bindings.
     bool isNativeStemTrack(TrackId trackId) const;
@@ -449,8 +459,8 @@ class StemService : public QObject, public IStemResolver {
     /// Declared last: destroyed first, while the scheduler still exists.
     std::unique_ptr<StemLibraryStatusAdapter> m_pStatusAdapter;
     /// From bindToPlayers() on.
-    std::unique_ptr<StemDeckControls> m_pDeckControls;
     std::unique_ptr<StemSwapOwner> m_pSwapOwner;
+    std::unique_ptr<StemDeckControls> m_pDeckControls;
 };
 
 } // namespace stems

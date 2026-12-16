@@ -15,6 +15,11 @@ namespace stems {
 /// stereo or for a stem mask.
 bool isSubstitutionRequested(const AudioSource::OpenParams& params);
 
+/// Tells if the stream info of the original file, as stored when the cache entry
+/// was committed, still matches the track's metadata (R4).
+bool originalStreamInfoMatchesTrack(
+        const Track& track, const audio::StreamInfo& originalStreamInfo);
+
 /// Returns an opened stem source for a non-native track if the resolver
 /// has a valid cache entry, otherwise nullptr. In the latter case the
 /// caller opens the original file as usual.

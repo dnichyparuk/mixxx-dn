@@ -111,6 +111,19 @@
         </property>
        </widget>
       </item>
+      <item row="9" column="0" colspan="3">
+       <widget class="QCheckBox" name="hotSwapAuto">
+        <property name="enabled">
+         <bool>false</bool>
+        </property>
+        <property name="toolTip">
+         <string>Without this option, the generate button of the deck or controller adds the stems.</string>
+        </property>
+        <property name="text">
+         <string>Add stems to a loaded track by itself as soon as they are ready</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

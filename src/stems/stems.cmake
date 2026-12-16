@@ -86,6 +86,7 @@ if(STEM_CACHE)
     src/test/stems/stemproviderselftest_test.cpp
     src/test/stems/stemhotswap_rtprobe.cpp
     src/test/stems/stemhotswap_test.cpp
+    src/test/stems/stemswapowner_test.cpp
     src/test/stems/stemhotswap_measure_test.cpp
   )
 

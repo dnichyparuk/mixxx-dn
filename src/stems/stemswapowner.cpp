@@ -3,15 +3,20 @@
 
 #include <algorithm>
 
+#include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
+#include "engine/channels/enginedeck.h"
 #include "engine/enginebuffer.h"
 #include "mixer/playerinfo.h"
 #include "moc_stemswapowner.cpp"
 #include "stems/engine/enginebufferstemswap.h"
+#include "stems/stemservice.h"
+#include "stems/stemsubstitution.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
 #include "util/cmdlineargs.h"
+#include "util/color/rgbcolor.h"
 #include "util/logger.h"
 
 namespace mixxx {
@@ -32,14 +37,55 @@ struct StemSwapOwner::Deck {
     QString group;
     std::unique_ptr<ControlPushButton> pDebugTrigger;
     double overloadsAtPrepare = 0.0;
+    /// As last announced by swapStateChanged().
+    bool swapping = false;
+    /// The loaded track has had its swap by itself. Only new stems allow another
+    /// one, so that a swap that always fails is not repeated forever.
+    bool autoSwapDone = false;
+    /// The last logged reason, since the track was loaded.
+    QString refusalReason;
 };
 
-StemSwapOwner::StemSwapOwner()
-        : StemSwapOwner(CmdlineArgs::Instance().getDeveloper()) {
+// static
+const ConfigKey StemSwapOwner::kHotSwapAutoConfigKey =
+        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("hot_swap_auto"));
+
+StemSwapOwner::StemSwapOwner(StemService* pService, UserSettingsPointer pConfig)
+        : StemSwapOwner(
+                  pService, std::move(pConfig), CmdlineArgs::Instance().getDeveloper()) {
+    connect(&PlayerInfo::instance(),
+            &PlayerInfo::trackChanged,
+            this,
+            [this](const QString& group,
+                    const TrackPointer& pNewTrack,
+                    const TrackPointer& pOldTrack) {
+                if (pNewTrack != pOldTrack) {
+                    onTrackChanged(group, pNewTrack);
+                }
+            });
+    connect(m_pService->scheduler(),
+            &StemGenerationScheduler::trackStemsReady,
+            this,
+            &StemSwapOwner::onStemsReady);
+    connect(m_pService, &StemService::statusChanged, this, [this](TrackId trackId) {
+        for (const auto& pDeck : m_decks) {
+            if (pDeck->swapping && pDeck->pSwap && pDeck->pSwap->swapTrack() &&
+                    pDeck->pSwap->swapTrack()->getId() == trackId) {
+                cancelForbiddenSwap(*pDeck);
+            }
+        }
+    });
 }
 
 StemSwapOwner::StemSwapOwner(bool developerMode)
-        : m_developerMode(developerMode) {
+        : StemSwapOwner(nullptr, UserSettingsPointer(), developerMode) {
+}
+
+StemSwapOwner::StemSwapOwner(
+        StemService* pService, UserSettingsPointer pConfig, bool developerMode)
+        : m_pService(pService),
+          m_pConfig(std::move(pConfig)),
+          m_developerMode(developerMode) {
     m_timer.setInterval(kPollIntervalMs);
     connect(&m_timer, &QTimer::timeout, this, &StemSwapOwner::poll);
     if (m_developerMode) {
@@ -85,9 +131,12 @@ void StemSwapOwner::attach(EngineBufferStemSwap* pSwap) {
             &EngineBufferStemSwap::swapFinished,
             this,
             [this, pDeck](const TrackPointer& pTrack) {
-                onSwapFinished(*pDeck, pTrack);
+                onSwapFinished(pDeck, pTrack);
             });
-    connect(pSwap, &EngineBufferStemSwap::swapIdle, this, &StemSwapOwner::poll);
+    connect(pSwap, &EngineBufferStemSwap::swapIdle, this, [this, pDeck]() {
+        poll();
+        updateSwapState(pDeck);
+    });
     connect(pSwap, &QObject::destroyed, this, [this, pDeck]() {
         onSwapDestroyed(pDeck);
     });
@@ -99,7 +148,7 @@ void StemSwapOwner::attach(EngineBufferStemSwap* pSwap) {
                 this,
                 [this, pDeck](double value) {
                     if (value > 0.0) {
-                        onDebugTrigger(*pDeck);
+                        onDebugTrigger(pDeck);
                     }
                 });
     }
@@ -110,13 +159,194 @@ void StemSwapOwner::disconnectAll() {
     m_disconnected = true;
     m_timer.stop();
     m_published.clear();
+    if (m_pService) {
+        disconnect(&PlayerInfo::instance(), nullptr, this, nullptr);
+        disconnect(m_pService, nullptr, this, nullptr);
+        disconnect(m_pService->scheduler(), nullptr, this, nullptr);
+    }
     for (const auto& pDeck : m_decks) {
         if (pDeck->pSwap) {
             disconnect(pDeck->pSwap, nullptr, this, nullptr);
+            pDeck->pSwap->cancel();
             pDeck->pSwap = nullptr;
         }
     }
     m_pOverloadCount.reset();
+}
+
+StemSwapOwner::Deck* StemSwapOwner::findDeck(const QString& group) const {
+    const auto it = std::find_if(m_decks.cbegin(), m_decks.cend(), [&group](const auto& pDeck) {
+        return pDeck->pSwap && pDeck->group == group;
+    });
+    return it == m_decks.cend() ? nullptr : it->get();
+}
+
+void StemSwapOwner::requestSwap(const QString& group) {
+    Deck* const pDeck = findDeck(group);
+    if (pDeck && m_pService && EngineBufferStemSwap::originalsOnStemPath()) {
+        trySwap(pDeck, PlayerInfo::instance().getTrackInfo(group));
+    }
+}
+
+void StemSwapOwner::cancelSwap(const QString& group) {
+    if (const Deck* pDeck = findDeck(group)) {
+        // The deck reports the end through swapIdle().
+        pDeck->pSwap->cancel();
+    }
+}
+
+bool StemSwapOwner::isSwapping(const QString& group, const TrackPointer& pTrack) const {
+    const Deck* const pDeck = findDeck(group);
+    return pDeck && pTrack && pDeck->pSwap->swapTrack() == pTrack;
+}
+
+void StemSwapOwner::cancelForbiddenSwaps() {
+    for (const auto& pDeck : m_decks) {
+        if (pDeck->swapping && pDeck->pSwap && pDeck->pSwap->swapTrack()) {
+            cancelForbiddenSwap(*pDeck);
+        }
+    }
+}
+
+void StemSwapOwner::cancelForbiddenSwap(const Deck& deck) {
+    if (!m_pService) {
+        return;
+    }
+    // Not the whole of refusalReason(): another job of the track may start
+    // meanwhile.
+    const TrackId trackId = deck.pSwap->swapTrack()->getId();
+    if (!EngineBufferStemSwap::originalsOnStemPath() || !m_pService->isEnabled() ||
+            m_pService->isTrackBypassed(trackId) || !m_pService->hasCachedStems(trackId)) {
+        kLogger.info() << deck.group << "Cancelling the stem swap of track" << trackId;
+        deck.pSwap->cancel();
+    }
+}
+
+void StemSwapOwner::onTrackChanged(const QString& group, const TrackPointer& pNewTrack) {
+    Deck* const pDeck = findDeck(group);
+    if (!pDeck) {
+        return;
+    }
+    pDeck->autoSwapDone = false;
+    pDeck->refusalReason.clear();
+    if (!pNewTrack || !isAutoSwapOn()) {
+        return;
+    }
+    // The stems can get ready while the original is on its way into the deck.
+    // Queued, because `stem_count` may not be up to date yet.
+    QMetaObject::invokeMethod(
+            this,
+            [this, pDeck, pNewTrack]() {
+                if (!m_disconnected && isAutoSwapOn() && pDeck->pSwap && !pDeck->autoSwapDone &&
+                        PlayerInfo::instance().getTrackInfo(pDeck->group) == pNewTrack &&
+                        m_pService->cacheStatus(pNewTrack->getId()).state ==
+                                StemCacheStatus::State::Cached) {
+                    pDeck->autoSwapDone = trySwap(pDeck, pNewTrack);
+                }
+            },
+            Qt::QueuedConnection);
+}
+
+void StemSwapOwner::onStemsReady(
+        TrackId trackId, StemGenerationScheduler::ReadyReason reason) {
+    if (reason == StemGenerationScheduler::ReadyReason::BypassEnded || !isAutoSwapOn()) {
+        return;
+    }
+    for (const auto& pDeck : m_decks) {
+        if (!pDeck->pSwap) {
+            continue;
+        }
+        const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(pDeck->group);
+        if (!pTrack || pTrack->getId() != trackId ||
+                (pDeck->autoSwapDone &&
+                        reason != StemGenerationScheduler::ReadyReason::Committed)) {
+            continue;
+        }
+        // Also if it does not start: a failed swap can ask for a re-verification,
+        // which ends here again.
+        pDeck->autoSwapDone = true;
+        trySwap(pDeck.get(), pTrack);
+    }
+}
+
+bool StemSwapOwner::isAutoSwapOn() const {
+    return m_pService && EngineBufferStemSwap::originalsOnStemPath() &&
+            m_pConfig->getValue(kHotSwapAutoConfigKey, false);
+}
+
+QString StemSwapOwner::refusalReason(const TrackPointer& pTrack) const {
+    const TrackId trackId = pTrack->getId();
+    if (!m_pService->isEnabled()) {
+        return QStringLiteral("the stem cache is disabled");
+    }
+    if (m_pService->isTrackBypassed(trackId)) {
+        return QStringLiteral("the stems of the track are bypassed");
+    }
+    if (m_pService->cacheStatus(trackId).state != StemCacheStatus::State::Cached) {
+        return QStringLiteral("no cached stems, or the track has another job");
+    }
+    // What the second reader of the deck will open, with the same checks. A hit
+    // confirms the binding.
+    const auto resolved = m_pService->resolveForTrack(*pTrack);
+    if (!resolved) {
+        return QStringLiteral("the original is not confirmed to belong to the stems");
+    }
+    if (resolved->frameOffset != 0) {
+        return QStringLiteral("the stems have a frame offset");
+    }
+    if (!originalStreamInfoMatchesTrack(*pTrack, resolved->originalStreamInfo)) {
+        return QStringLiteral("the original has changed");
+    }
+    return QString();
+}
+
+bool StemSwapOwner::trySwap(Deck* pDeck, const TrackPointer& pTrack) {
+    if (!pTrack || pDeck->pSwap->swapTrack() == pTrack ||
+            ControlObject::get(ConfigKey(pDeck->group, QStringLiteral("stem_count"))) > 0.0) {
+        // In flight, or the deck plays stems.
+        return false;
+    }
+    QString reason = refusalReason(pTrack);
+    if (reason.isEmpty()) {
+        if (pDeck->pSwap->prepare(pTrack)) {
+            updateSwapState(pDeck);
+            return true;
+        }
+        reason = QStringLiteral(
+                "the deck is not ready; a track has to be loaded while the preference is on");
+    }
+    if (pDeck->refusalReason != reason) {
+        pDeck->refusalReason = reason;
+        kLogger.info() << pDeck->group << "Not adding the stems of track" << pTrack->getId()
+                       << "while it is loaded:" << reason;
+    }
+    return false;
+}
+
+void StemSwapOwner::updateSwapState(Deck* pDeck) {
+    const bool swapping = pDeck->pSwap && pDeck->pSwap->swapTrack();
+    if (pDeck->swapping != swapping) {
+        pDeck->swapping = swapping;
+        emit swapStateChanged(pDeck->group);
+    }
+}
+
+void StemSwapOwner::showStemColors(const Deck& deck, const TrackPointer& pTrack) const {
+    if (deck.pSwap->isLoading()) {
+        // The next load sets them.
+        return;
+    }
+    // Like BaseTrackPlayerImpl::slotTrackLoaded(), which owns the controls.
+    const auto stemInfos = pTrack->getStemInfo();
+    for (int i = 0; i < stemInfos.size(); ++i) {
+        auto* const pColor = ControlObject::getControl(
+                ConfigKey(EngineDeck::getGroupForStem(deck.group, i), QStringLiteral("color")),
+                ControlFlag::NoAssertIfMissing);
+        const auto color = RgbColor::fromQColor(stemInfos.at(i).getColor());
+        if (pColor && color) {
+            pColor->forceSet(static_cast<double>(*color));
+        }
+    }
 }
 
 void StemSwapOwner::onStemLoadStarted(Deck* pDeck, const TrackPointer& pTrack) {
@@ -134,11 +364,17 @@ void StemSwapOwner::onStemLoadStarted(Deck* pDeck, const TrackPointer& pTrack) {
     m_timer.start();
 }
 
-void StemSwapOwner::onSwapFinished(const Deck& deck, const TrackPointer& pTrack) {
+void StemSwapOwner::onSwapFinished(Deck* pDeck, const TrackPointer& pTrack) {
+    const Deck& deck = *pDeck;
     // The deck plays the stems, so the track keeps its stem info.
     std::erase_if(m_published, [&](const Published& published) {
         return published.pSwap == deck.pSwap && published.pTrack == pTrack;
     });
+    showStemColors(deck, pTrack);
+    updateSwapState(pDeck);
+    if (m_pService) {
+        m_pService->onStemsSwappedIn(pTrack);
+    }
     if (!m_developerMode) {
         return;
     }
@@ -168,7 +404,8 @@ void StemSwapOwner::onSwapDestroyed(Deck* pDeck) {
     pDeck->pSwap = nullptr;
 }
 
-void StemSwapOwner::onDebugTrigger(const Deck& deck) {
+void StemSwapOwner::onDebugTrigger(Deck* pDeck) {
+    const Deck& deck = *pDeck;
     if (!deck.pSwap) {
         return;
     }
@@ -179,6 +416,7 @@ void StemSwapOwner::onDebugTrigger(const Deck& deck) {
                           << "preference on"
                           << EngineBufferStemSwap::originalsOnStemPath();
     }
+    updateSwapState(pDeck);
 }
 
 void StemSwapOwner::poll() {
