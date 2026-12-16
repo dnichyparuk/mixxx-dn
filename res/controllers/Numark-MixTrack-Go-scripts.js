@@ -33,6 +33,10 @@ MixTrackGo.LED_ON = 0x7F;
 MixTrackGo.LED_DIM = 0x01;
 MixTrackGo.BLINK_MS = 250;
 
+// Ends the demo light show. Standard MIDI identity request, as sent by the
+// Mixtrack Pro FX and Platinum FX mappings. CHECK: not confirmed on this model.
+MixTrackGo.EXIT_DEMO = [0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7];
+
 // Pad modes in the order MODE cycles them. "leds" are the mode indicators that
 // light up: 1 = CUE, 2 = LOOP, 3 = SAMPLER, 4 = STEMS (effects: LOOP + SAMPLER).
 MixTrackGo.padModes = [
@@ -64,6 +68,9 @@ MixTrackGo.Deck = function(number) {
 };
 
 MixTrackGo.init = function() {
+    // First, so that the LED messages below are not lost in demo mode.
+    midi.sendSysexMsg(MixTrackGo.EXIT_DEMO, MixTrackGo.EXIT_DEMO.length);
+
     MixTrackGo.blinkPhase = true;
     MixTrackGo.vinylMode = true;
     MixTrackGo.decks = [new MixTrackGo.Deck(1), new MixTrackGo.Deck(2)];
