@@ -134,7 +134,7 @@ Added lines, including the guards and two blank lines. Nothing was removed. All 
 - The same three existing tests fail in both trees, and failed in the Phase 1 log from before the spike (`full_on.log`): `TrackMetadataExportTest.keepWithespaceKey` and `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`.
 - Failing spike tests: G1, G2 keylock, G8. Mixed: G4/G5 (failed, then passed). `VariantBKeylockCostInformational` has no gate. The spike tests were run in groups, not in one pass.
 - These tests make a plain `mixxx-test` run red. `STEM_SPIKE_NO_GATE=1` prints the numbers without most of the gates.
-- Logs are in `C:\Users\Dzmitry\AppData\Local\Temp\claude\s\333694595841\scratchpad\` (temporary): `p20_g1b`, `p20_g2g8`, `p20_g4`, `p20_g4b`, `p20_g9`, `p20_g9b`, `p20_func`, `p20_reg_on`, `p20_reg_off`.
+- Logs are in `the developer's Temp folder` (temporary): `p20_g1b`, `p20_g2g8`, `p20_g4`, `p20_g4b`, `p20_g9`, `p20_g9b`, `p20_func`, `p20_reg_on`, `p20_reg_off`.
 
 ## 10. Manual procedures
 
