@@ -32,6 +32,13 @@ class StemProviderSelfTest {
     /// to `path`, like the decoded input WAV of a real job.
     static bool writeSineWav(const QString& path, QString* pError = nullptr);
 
+    /// The modules of the probe that cannot be imported, from its output and
+    /// exit code. "demucs" if Python itself failed.
+    static QStringList parseProbeOutput(const QByteArray& output, int exitCode);
+    /// Runs `python` once and returns the modules among demucs.api, torch,
+    /// soundfile and soxr that it cannot import. `python` is an absolute path.
+    static QStringList probePythonModules(const QString& python);
+
     /// The external tools the provider needs and cannot find: the program
     /// itself, the wrapper script, the `demucs` Python module and ffmpeg for
     /// the Mixxx wrapper, ffmpeg and sox for stemgen (11.2a). `ffmpegPath`

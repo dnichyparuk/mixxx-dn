@@ -146,6 +146,14 @@ class StemGenerationScheduler : public QObject {
     }
     TrackJob trackJob(TrackId trackId) const;
 
+    /// P2-2d: a job found the generator unavailable (a tool is missing). The
+    /// queue is held, so that a batch of 50 gives one message, until
+    /// setGeneratorHold(false) after a new check of the tools.
+    void setGeneratorHold(bool hold);
+    bool isGeneratorHeld() const {
+        return m_generatorHeld;
+    }
+
     /// User request: removes the queued jobs and cancels the running job of
     /// the track, of both origins.
     void cancelTrack(TrackId trackId);
@@ -221,6 +229,9 @@ class StemGenerationScheduler : public QObject {
     void jobCancelledByUser(TrackId trackId);
     /// The queue ran empty.
     void finished();
+    /// A job found a tool missing; the queue is held (setGeneratorHold()).
+    /// Emitted once per hold.
+    void generatorUnavailable(const QString& message);
 
   private slots:
     void slotJobStarted(quint64 jobId, TrackId trackId);
@@ -288,6 +299,7 @@ class StemGenerationScheduler : public QObject {
     bool m_suspended = false;
     DeckJobHold m_deckJobHold = DeckJobHold::None;
     bool m_stopped = false;
+    bool m_generatorHeld = false;
     QSet<TrackId> m_pendingPublications;
 };
 

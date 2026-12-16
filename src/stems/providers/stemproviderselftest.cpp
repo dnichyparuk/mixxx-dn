@@ -19,7 +19,7 @@ namespace {
 
 const Logger kLogger("StemProviderSelfTest");
 
-constexpr int kModuleProbeTimeoutMs = 20000;
+constexpr int kModuleProbeTimeoutMs = 60000;
 constexpr int kChannels = 2;
 
 void appendLe16(QByteArray* pBytes, quint16 value) {
@@ -50,6 +50,21 @@ QString programPath(const QString& program) {
     const QString found = QStandardPaths::findExecutable(program);
     return found.isEmpty() ? program : found;
 }
+
+/// Imports what the wrapper imports, so that a damaged torch or a missing
+/// soxr shows here and not in the first job.
+const QString kProbeScript = QStringLiteral(
+        "import sys\n"
+        "bad = []\n"
+        "for name in ('demucs.api', 'torch', 'soundfile', 'soxr'):\n"
+        "    try:\n"
+        "        __import__(name)\n"
+        "    except Exception:\n"
+        "        bad.append(name)\n"
+        "if bad:\n"
+        "    print('missing:' + ','.join(bad))\n"
+        "    sys.exit(3)\n");
+const QString kProbeMissingPrefix = QStringLiteral("missing:");
 
 QString statusName(StemGeneratorStatus status) {
     switch (status) {
@@ -112,10 +127,64 @@ bool StemProviderSelfTest::writeSineWav(const QString& path, QString* pError) {
 }
 
 // static
+QStringList StemProviderSelfTest::parseProbeOutput(const QByteArray& output, int exitCode) {
+    if (exitCode == 0) {
+        return {};
+    }
+    const QStringList lines = QString::fromUtf8(output).split(QLatin1Char('\n'));
+    for (const QString& rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.startsWith(kProbeMissingPrefix)) {
+            const QStringList names = line.mid(kProbeMissingPrefix.size())
+                                              .split(QLatin1Char(','), Qt::SkipEmptyParts);
+            if (!names.isEmpty()) {
+                return names;
+            }
+        }
+    }
+    // Python itself failed.
+    return {QStringLiteral("demucs")};
+}
+
+// static
+QStringList StemProviderSelfTest::probePythonModules(const QString& python) {
+    // Not in the current folder: Python would look there first.
+    QTemporaryDir workDir;
+    QProcess probe;
+    probe.setProcessChannelMode(QProcess::SeparateChannels);
+    probe.setStandardInputFile(QProcess::nullDevice());
+    if (workDir.isValid()) {
+        probe.setWorkingDirectory(workDir.path());
+    }
+    probe.start(python, {QStringLiteral("-c"), kProbeScript});
+    if (!probe.waitForFinished(kModuleProbeTimeoutMs)) {
+        probe.kill();
+        probe.waitForFinished(1000);
+        return {QStringLiteral("demucs")};
+    }
+    if (probe.exitStatus() != QProcess::NormalExit) {
+        return {QStringLiteral("demucs")};
+    }
+    return parseProbeOutput(probe.readAllStandardOutput(), probe.exitCode());
+}
+
+// static
 QStringList StemProviderSelfTest::missingTools(
         const CliStemGeneratorProvider& provider, const QString& ffmpegPath) {
     const CliProfile& profile = provider.profile();
     QStringList missing;
+    if (provider.hasBoundTools()) {
+        // The paths come from the snapshot. Only the modules are tried here.
+        missing = provider.missingTools();
+        if (provider.usesWrapper() && !provider.programPath().isEmpty() &&
+                QFileInfo(provider.programPath()).isFile()) {
+            missing.append(probePythonModules(provider.programPath()));
+        }
+        if (profile.id == CliProfile::stemgen().id && !toolFound(QStringLiteral("sox"))) {
+            missing.append(QStringLiteral("sox"));
+        }
+        return missing;
+    }
     const bool programFound = toolFound(profile.program);
     if (!programFound) {
         missing.append(profile.program);
@@ -130,19 +199,8 @@ QStringList StemProviderSelfTest::missingTools(
                             ? kStemCliWrapperRelativePath
                             : provider.wrapperPath());
         }
-        if (programFound) {
-            QProcess probe;
-            probe.setProcessChannelMode(QProcess::MergedChannels);
-            probe.setStandardInputFile(QProcess::nullDevice());
-            probe.start(programPath(profile.program),
-                    {QStringLiteral("-c"), QStringLiteral("import demucs")});
-            if (!probe.waitForFinished(kModuleProbeTimeoutMs)) {
-                probe.kill();
-                probe.waitForFinished(1000);
-                missing.append(QStringLiteral("demucs"));
-            } else if (probe.exitStatus() != QProcess::NormalExit || probe.exitCode() != 0) {
-                missing.append(QStringLiteral("demucs"));
-            }
+        if (programFound && QFileInfo(programPath(profile.program)).isAbsolute()) {
+            missing.append(probePythonModules(programPath(profile.program)));
         }
         if (!ffmpegFound()) {
             missing.append(QStringLiteral("ffmpeg"));
@@ -167,10 +225,15 @@ StemProviderSelfTest::Result StemProviderSelfTest::preflight(
     if (pCli) {
         result.missingTools = missingTools(*pCli, ffmpegPath);
         if (!result.missingTools.isEmpty()) {
-            result.message = QStringLiteral(
-                    "Missing: %1. Install the missing tools or set "
-                    "their paths, then test again.")
-                                     .arg(result.missingTools.join(QStringLiteral(", ")));
+            // The provider knows better what is wrong with a path.
+            result.message = pCli->unavailableReason().isEmpty()
+                    ? QStringLiteral(
+                              "Missing: %1. Install the missing tools or set "
+                              "their paths, then test again.")
+                              .arg(result.missingTools.join(QStringLiteral(", ")))
+                    : QStringLiteral("Missing: %1. %2")
+                              .arg(result.missingTools.join(QStringLiteral(", ")),
+                                      pCli->unavailableReason());
             return result;
         }
     }

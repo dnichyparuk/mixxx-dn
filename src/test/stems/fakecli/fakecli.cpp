@@ -13,10 +13,17 @@
 //   --spawn-grandchild <file>    start a copy of this program that writes its
 //                                pid to <file> and then sleeps for 60 s
 //   --echo-args <file>           write every argv element on its own line
+//   --echo-cwd <file>            write the current folder to <file>
+//   --garbage                    print binary junk to stdout and stderr, exit 0
+//                                without writing a result
+//   -c <script>                  acts as `python -c`: exit 0, or print
+//                                "missing:<$MIXXX_FAKECLI_PROBE_MISSING>" and
+//                                exit 3 if that variable is set
 //   --grandchild <file>          (internal) grandchild mode
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -110,13 +117,23 @@ bool copyFile(const std::string& from, const std::string& to) {
 
 int main(int argc, char** argv) {
     std::string copyFrom, outPath, outDir, outName = "result.stem.m4a";
-    std::string progress = "json", errorStatus, spawnFile, echoFile;
+    std::string progress = "json", errorStatus, spawnFile, echoFile, echoCwdFile;
+    bool garbage = false;
     int failCode = 0;
     long sleepForMs = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool hasValue = i + 1 < argc;
+        if (arg == "-c") {
+            const char* missing = std::getenv("MIXXX_FAKECLI_PROBE_MISSING");
+            if (missing && *missing) {
+                std::printf("missing:%s\n", missing);
+                std::fflush(stdout);
+                return 3;
+            }
+            return 0;
+        }
         if (arg == "--grandchild" && hasValue) {
             return runGrandchild(argv[i + 1]);
         } else if (arg == "--copy-from" && hasValue) {
@@ -139,6 +156,10 @@ int main(int argc, char** argv) {
             spawnFile = argv[++i];
         } else if (arg == "--echo-args" && hasValue) {
             echoFile = argv[++i];
+        } else if (arg == "--echo-cwd" && hasValue) {
+            echoCwdFile = argv[++i];
+        } else if (arg == "--garbage") {
+            garbage = true;
         }
     }
 
@@ -147,6 +168,17 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             out << argv[i] << "\n";
         }
+    }
+    if (!echoCwdFile.empty()) {
+        std::error_code error;
+        std::ofstream out(echoCwdFile, std::ios::trunc | std::ios::binary);
+        out << std::filesystem::current_path(error).string() << "\n";
+    }
+    if (garbage) {
+        std::printf("\xff\xfe not json {\"type\":\n\x01\x02\x03\n{\"type\":\"progress\",\"value\":\"x\"}\n");
+        std::fprintf(stderr, "\xc3\x28 garbage \x00\x7f\n");
+        std::fflush(stdout);
+        return 0;
     }
     if (!spawnFile.empty() && !spawnGrandchild(argv[0], spawnFile)) {
         std::fprintf(stderr, "fakecli: could not spawn grandchild\n");

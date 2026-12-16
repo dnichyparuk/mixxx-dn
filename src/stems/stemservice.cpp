@@ -15,6 +15,7 @@
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
+#include "stems/providers/stemtoollocator.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemdeckcontrols.h"
@@ -265,6 +266,17 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
             &StemService::statusChanged,
             Qt::QueuedConnection);
     m_pStatusAdapter = std::make_unique<StemLibraryStatusAdapter>(this);
+    m_pToolLocator = std::make_unique<StemToolLocator>([pSettings = m_pConfig]() {
+        return StemToolSearchInput::fromConfig(pSettings);
+    });
+    connect(m_pToolLocator.get(),
+            &StemToolLocator::snapshotChanged,
+            this,
+            &StemService::onToolsChanged);
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::generatorUnavailable,
+            this,
+            &StemService::onGeneratorUnavailable);
     reloadGenerationSettings();
 }
 
@@ -533,6 +545,10 @@ void StemService::requestStemWaveform(TrackId trackId, bool isShown) {
 }
 
 void StemService::reloadGenerationSettings() {
+    m_pToolLocator->refresh();
+    // Apply: settings such as the device may have changed although the tools
+    // did not, so a held queue gets another try.
+    m_pScheduler->setGeneratorHold(false);
     registerBuiltInProviders();
     const StemGenerationSettings settings = generationSettingsFromConfig(m_pConfig);
     m_pScheduler->setSettings(settings);
@@ -541,13 +557,61 @@ void StemService::reloadGenerationSettings() {
     updateAutoPause();
 }
 
+std::shared_ptr<const StemToolSnapshot> StemService::toolSnapshot() const {
+    return m_pToolLocator->snapshot();
+}
+
+bool StemService::isGeneratorAvailable() const {
+    return m_pRegistry->isAvailable(m_pScheduler->settings().providerId);
+}
+
+QString StemService::generatorUnavailableText() const {
+    const QString providerId = m_pScheduler->settings().providerId;
+    const auto pProvider = m_pRegistry->find(providerId);
+    if (!pProvider) {
+        return tr("The stem generator \"%1\" is not known.").arg(providerId);
+    }
+    if (pProvider->isAvailable()) {
+        return QString();
+    }
+    const QString reason = pProvider->unavailableReason();
+    return reason.isEmpty() ? tr("The stem generator \"%1\" is not available.")
+                                      .arg(pProvider->displayName())
+                            : reason;
+}
+
+void StemService::recheckGeneratorTools() {
+    m_pToolLocator->refresh();
+    // The user looked again: go on with a queue that was held.
+    m_pScheduler->setGeneratorHold(false);
+}
+
+void StemService::onToolsChanged() {
+    for (const QString& line : describeStemTools(*m_pToolLocator->snapshot(),
+                 {StemTool::Python, StemTool::Wrapper, StemTool::Ffmpeg})) {
+        kLogger.info() << line;
+    }
+    registerBuiltInProviders();
+    // Something else is there now: try the queue again.
+    m_pScheduler->setGeneratorHold(false);
+    if (m_pDeckControls) {
+        m_pDeckControls->updateAll();
+    }
+    emit generatorToolsChanged();
+}
+
+void StemService::onGeneratorUnavailable(const QString& message) {
+    kLogger.warning() << "Stem generation stopped:" << message;
+    // A tool may have been removed.
+    m_pToolLocator->refresh();
+}
+
 void StemService::registerBuiltInProviders() {
-    const QString wrapperPath = resolveStemCliWrapperPath(m_pConfig);
-    const QString ffmpegPath = m_pConfig->getValueString(kFfmpegPathConfigKey).trimmed();
+    const auto pSnapshot = m_pToolLocator->snapshot();
     for (const auto& profile : CliProfile::builtInProfiles()) {
         // A running job keeps its provider alive through its own reference.
         m_pRegistry->unregisterProvider(profile.id);
-        auto pProvider = std::make_shared<CliStemGeneratorProvider>(profile, wrapperPath, ffmpegPath);
+        auto pProvider = CliStemGeneratorProvider::create(profile, *pSnapshot);
         const bool available = pProvider->isAvailable();
         if (!m_pRegistry->registerProvider(std::move(pProvider))) {
             kLogger.warning() << "Failed to register stem generator provider" << profile.id;
@@ -703,7 +767,8 @@ bool StemService::canRequestDeckStems(const TrackPointer& pTrack) const {
     }
     const TrackId trackId = pTrack->getId();
     return trackId.isValid() && !isTrackBypassed(trackId) && !hasCachedStems(trackId) &&
-            !StemInfoImporter::hasStemFileExtension(pTrack->getLocation());
+            !StemInfoImporter::hasStemFileExtension(pTrack->getLocation()) &&
+            isGeneratorAvailable();
 }
 
 QList<StemInfo> StemService::primableStemInfos(TrackId trackId, const QString& location) {

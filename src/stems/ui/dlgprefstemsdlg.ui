@@ -94,14 +94,14 @@
         </property>
        </widget>
       </item>
-      <item row="7" column="0" colspan="3">
+      <item row="8" column="0" colspan="3">
        <widget class="QCheckBox" name="deckCpuJobsDuringPlayback">
         <property name="text">
          <string>With the CPU as device, start jobs from a deck also while a deck is playing</string>
         </property>
        </widget>
       </item>
-      <item row="8" column="0" colspan="3">
+      <item row="9" column="0" colspan="3">
        <widget class="QCheckBox" name="hotSwap">
         <property name="toolTip">
          <string>Applies to the next track you load. Uses more memory.</string>
@@ -111,7 +111,7 @@
         </property>
        </widget>
       </item>
-      <item row="9" column="0" colspan="3">
+      <item row="10" column="0" colspan="3">
        <widget class="QCheckBox" name="hotSwapAuto">
         <property name="enabled">
          <bool>false</bool>
@@ -208,56 +208,90 @@
        <widget class="QComboBox" name="codecCombo"/>
       </item>
       <item row="7" column="0">
-       <widget class="QLabel" name="ffmpegLabel">
+       <widget class="QLabel" name="pythonLabel">
         <property name="text">
-         <string>ffmpeg executable</string>
+         <string>Python (with Demucs)</string>
         </property>
        </widget>
       </item>
       <item row="7" column="1">
-       <widget class="QLineEdit" name="ffmpegEdit">
+       <widget class="QLineEdit" name="pythonEdit">
         <property name="placeholderText">
-         <string>Empty: look it up on PATH</string>
+         <string>Empty: find it automatically</string>
         </property>
        </widget>
       </item>
       <item row="7" column="2">
-       <widget class="QPushButton" name="ffmpegBrowse">
+       <widget class="QPushButton" name="pythonBrowse">
         <property name="text">
          <string>Browse...</string>
         </property>
        </widget>
       </item>
       <item row="8" column="0">
-       <widget class="QLabel" name="wrapperLabel">
+       <widget class="QLabel" name="ffmpegLabel">
         <property name="text">
-         <string>Generator script path</string>
+         <string>ffmpeg executable</string>
         </property>
        </widget>
       </item>
       <item row="8" column="1">
-       <widget class="QLineEdit" name="wrapperEdit">
+       <widget class="QLineEdit" name="ffmpegEdit">
         <property name="placeholderText">
-         <string>Empty: use the script shipped with Mixxx</string>
+         <string>Empty: find it automatically</string>
         </property>
        </widget>
       </item>
       <item row="8" column="2">
-       <widget class="QPushButton" name="wrapperBrowse">
+       <widget class="QPushButton" name="ffmpegBrowse">
         <property name="text">
          <string>Browse...</string>
         </property>
        </widget>
       </item>
       <item row="9" column="0">
+       <widget class="QLabel" name="wrapperLabel">
+        <property name="text">
+         <string>Generator script path</string>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="1">
+       <widget class="QLineEdit" name="wrapperEdit">
+        <property name="placeholderText">
+         <string>Empty: use the script shipped with Mixxx</string>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="2">
+       <widget class="QPushButton" name="wrapperBrowse">
+        <property name="text">
+         <string>Browse...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="10" column="0">
        <widget class="QPushButton" name="testProviderButton">
         <property name="text">
          <string>Test Provider</string>
         </property>
        </widget>
       </item>
-      <item row="9" column="1" colspan="2">
+      <item row="10" column="1" colspan="2">
        <widget class="QLabel" name="testResultLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="textInteractionFlags">
+         <set>Qt::TextSelectableByMouse</set>
+        </property>
+       </widget>
+      </item>
+      <item row="11" column="0" colspan="3">
+       <widget class="QLabel" name="toolsStatusLabel">
         <property name="text">
          <string/>
         </property>

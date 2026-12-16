@@ -101,6 +101,8 @@ bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack) {
     if (isScheduled(trackId)) {
         return false;
     }
+    // A request of the user (menu) tries again; a failure gives one message again.
+    setGeneratorHold(false);
     m_queue.append(QueuedJob{m_nextJobId++, trackId, pTrack, m_settings, JobOrigin::Batch});
     setStatus(trackId, StemCacheStatus::State::Queued, QString());
     dispatchNext();
@@ -133,6 +135,10 @@ bool StemGenerationScheduler::scheduleDeckJob(
     if (!trackId.isValid()) {
         // OQ-4
         return false;
+    }
+    if (requester == DeckRequester::User) {
+        // Not auto-generate: it must not start a failing job again and again.
+        setGeneratorHold(false);
     }
     if (m_runningJob && m_runningJob->trackId == trackId && !m_runningJob->cancelled &&
             !m_runningJob->preempted) {
@@ -357,8 +363,20 @@ int StemGenerationScheduler::nextDispatchableIndex() const {
     return !m_suspended && batchHead < m_queue.size() ? batchHead : -1;
 }
 
+void StemGenerationScheduler::setGeneratorHold(bool hold) {
+    if (m_generatorHeld == hold) {
+        return;
+    }
+    m_generatorHeld = hold;
+    dispatchNext();
+}
+
 void StemGenerationScheduler::dispatchNext() {
     if (m_stopped) {
+        return;
+    }
+    if (m_generatorHeld && !m_runningJob) {
+        m_pWorker->setMaintenanceHeld(false);
         return;
     }
     const int index = nextDispatchableIndex();
@@ -511,6 +529,11 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
             setStatus(trackId, StemCacheStatus::State::Error, result.errorMessage);
         }
         emit jobFailed(trackId, result.errorMessage);
+        if (result.status == StemGeneratorStatus::Unavailable && !m_generatorHeld) {
+            // The next job would find the same.
+            m_generatorHeld = true;
+            emit generatorUnavailable(result.errorMessage);
+        }
         break;
     }
     dispatchNext();

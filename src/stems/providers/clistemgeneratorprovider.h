@@ -3,10 +3,13 @@
 
 #include <QString>
 #include <QStringList>
+#include <chrono>
+#include <memory>
 
 #include "preferences/usersettings.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/stemgeneratorprovider.h"
+#include "stems/providers/stemtoollocator.h"
 
 namespace mixxx::stems {
 
@@ -55,14 +58,43 @@ class CliStemGeneratorProvider : public StemGeneratorProvider {
             QString wrapperPath,
             QString ffmpegPath = QString());
 
+    /// The paths a profile gets from a StemToolLocator snapshot (P2-2d).
+    struct BoundTools {
+        /// Absolute path of the program, empty if it is missing.
+        QString program;
+        QString wrapper;
+        QString ffmpeg;
+        /// Names of the missing tools: the program of the profile, the
+        /// wrapper path, "ffmpeg".
+        QStringList missing;
+        /// For the user: what is missing, or empty.
+        QString reason;
+    };
+    /// Binds a profile to the tools of a snapshot. The built-in profiles use
+    /// "python" and "stemgen" as program; another program stays as it is.
+    static BoundTools bindTools(const CliProfile& profile, const StemToolSnapshot& snapshot);
+    /// A provider that knows its tools from the snapshot: isAvailable() is a
+    /// flag, it touches no files and starts nothing.
+    static std::shared_ptr<CliStemGeneratorProvider> create(
+            const CliProfile& profile, const StemToolSnapshot& snapshot);
+
+    /// "No output" limit of a tool that reports its progress: it is stopped
+    /// and the job fails. 0 turns it off.
+    static constexpr std::chrono::milliseconds kDefaultSilenceTimeout{10 * 60 * 1000};
+    void setSilenceTimeout(std::chrono::milliseconds timeout) {
+        m_silenceTimeout = timeout;
+    }
+
     QString id() const override;
     QString displayName() const override;
     /// The profile's pinned version (may be empty).
     QString version() const override;
-    /// True if the program is found (absolute path or QStandardPaths::
-    /// findExecutable) and, for profiles that use {wrapper}, the wrapper file
-    /// exists.
+    /// With tools from a snapshot: the flag of that snapshot, no file access.
+    /// Otherwise true if the program is found (absolute path or
+    /// QStandardPaths::findExecutable) and, for profiles that use {wrapper},
+    /// the wrapper file exists.
     bool isAvailable() const override;
+    QString unavailableReason() const override;
     /// Distinct models of the profile's presets.
     QStringList supportedModels() const override;
 
@@ -86,11 +118,35 @@ class CliStemGeneratorProvider : public StemGeneratorProvider {
     }
     /// True if the argument template contains {wrapper}.
     bool usesWrapper() const;
+    /// True if the tools come from a snapshot.
+    bool hasBoundTools() const {
+        return m_bound;
+    }
+    /// Absolute program of a provider with bound tools, else empty.
+    const QString& programPath() const {
+        return m_programPath;
+    }
+    const QString& ffmpegPath() const {
+        return m_ffmpegPath;
+    }
+    /// With bound tools: names of the missing tools.
+    const QStringList& missingTools() const {
+        return m_missing;
+    }
 
   private:
+    CliStemGeneratorProvider(CliProfile profile, BoundTools tools);
+    /// Checks the files right before a job. Empty if all is well.
+    QString recheckTools() const;
+
     const CliProfile m_profile;
     const QString m_wrapperPath;
     const QString m_ffmpegPath;
+    const bool m_bound = false;
+    const QString m_programPath;
+    const QStringList m_missing;
+    const QString m_reason;
+    std::chrono::milliseconds m_silenceTimeout = kDefaultSilenceTimeout;
 };
 
 } // namespace mixxx::stems

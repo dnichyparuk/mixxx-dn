@@ -3,9 +3,11 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <deque>
 #include <optional>
@@ -223,6 +225,81 @@ CliStemGeneratorProvider::CliStemGeneratorProvider(
           m_ffmpegPath(std::move(ffmpegPath)) {
 }
 
+CliStemGeneratorProvider::CliStemGeneratorProvider(CliProfile profile, BoundTools tools)
+        : m_profile(std::move(profile)),
+          m_wrapperPath(std::move(tools.wrapper)),
+          m_ffmpegPath(std::move(tools.ffmpeg)),
+          m_bound(true),
+          m_programPath(std::move(tools.program)),
+          m_missing(std::move(tools.missing)),
+          m_reason(std::move(tools.reason)) {
+}
+
+// static
+CliStemGeneratorProvider::BoundTools CliStemGeneratorProvider::bindTools(
+        const CliProfile& profile, const StemToolSnapshot& snapshot) {
+    BoundTools tools;
+    if (!snapshot.searched) {
+        tools.missing.append(profile.program);
+        tools.reason = QCoreApplication::translate(
+                "CliStemGeneratorProvider", "Looking for the stem tools...");
+        return tools;
+    }
+    QStringList reasons;
+    const auto require = [&](StemTool tool, const QString& name, QString* pPath) {
+        const StemToolInfo& info = snapshot.tool(tool);
+        if (info.isFound()) {
+            *pPath = info.path;
+            return;
+        }
+        tools.missing.append(name);
+        reasons.append(info.error.isEmpty()
+                        ? QCoreApplication::translate(
+                                  "CliStemGeneratorProvider", "%1 was not found.")
+                                  .arg(stemToolName(tool))
+                        : info.error);
+    };
+    bool needsWrapper = false;
+    for (const QString& element : profile.argumentTemplate) {
+        needsWrapper |= element.contains(kWrapperPlaceholder);
+    }
+    const bool isPython = profile.program == QLatin1String("python");
+    const bool isStemgen = profile.program == QLatin1String("stemgen");
+    if (isPython) {
+        require(StemTool::Python, profile.program, &tools.program);
+    } else if (isStemgen) {
+        require(StemTool::Stemgen, profile.program, &tools.program);
+    } else if (QFileInfo(profile.program).isAbsolute()) {
+        tools.program = profile.program;
+    } else {
+        tools.missing.append(profile.program);
+        reasons.append(QCoreApplication::translate(
+                "CliStemGeneratorProvider", "%1 was not found.")
+                        .arg(profile.program));
+    }
+    if (needsWrapper) {
+        require(StemTool::Wrapper, kStemCliWrapperRelativePath, &tools.wrapper);
+    }
+    if (needsWrapper || isStemgen) {
+        require(StemTool::Ffmpeg, QStringLiteral("ffmpeg"), &tools.ffmpeg);
+    } else if (snapshot.ffmpeg.isFound()) {
+        tools.ffmpeg = snapshot.ffmpeg.path;
+    }
+    if (!reasons.isEmpty()) {
+        tools.reason = QCoreApplication::translate("CliStemGeneratorProvider",
+                "Stem generation is not available. %1 See Preferences > Stems.")
+                               .arg(reasons.join(QLatin1Char(' ')));
+    }
+    return tools;
+}
+
+// static
+std::shared_ptr<CliStemGeneratorProvider> CliStemGeneratorProvider::create(
+        const CliProfile& profile, const StemToolSnapshot& snapshot) {
+    return std::shared_ptr<CliStemGeneratorProvider>(
+            new CliStemGeneratorProvider(profile, bindTools(profile, snapshot)));
+}
+
 QString CliStemGeneratorProvider::id() const {
     return m_profile.id;
 }
@@ -244,7 +321,41 @@ bool CliStemGeneratorProvider::usesWrapper() const {
     return false;
 }
 
+QString CliStemGeneratorProvider::unavailableReason() const {
+    return m_bound ? m_reason : QString();
+}
+
+QString CliStemGeneratorProvider::recheckTools() const {
+    if (!m_bound) {
+        return QString();
+    }
+    if (!m_missing.isEmpty()) {
+        return m_reason;
+    }
+    const auto gone = [](const QString& path) {
+        return QCoreApplication::translate("CliStemGeneratorProvider",
+                "Stem generation is not available. %1 was removed or cannot be run. "
+                "See Preferences > Stems.")
+                .arg(QDir::toNativeSeparators(path));
+    };
+    const QFileInfo program(m_programPath);
+    if (!program.isAbsolute() || !program.isFile() || !program.isExecutable()) {
+        return gone(m_programPath);
+    }
+    if (usesWrapper() && existingFilePath(m_wrapperPath).isEmpty()) {
+        return gone(m_wrapperPath);
+    }
+    if (!m_ffmpegPath.isEmpty() && !QFileInfo(m_ffmpegPath).isFile()) {
+        return gone(m_ffmpegPath);
+    }
+    return QString();
+}
+
 bool CliStemGeneratorProvider::isAvailable() const {
+    if (m_bound) {
+        // No file access: the menu and the deck controls ask this.
+        return m_missing.isEmpty();
+    }
     if (m_profile.program.isEmpty()) {
         return false;
     }
@@ -297,6 +408,10 @@ StemGenerationResult CliStemGeneratorProvider::generate(
         return finish(StemGeneratorStatus::Failed,
                 QStringLiteral("output mode dir requires a work dir"));
     }
+    // The tools may have gone since the snapshot was made.
+    if (const QString gone = recheckTools(); !gone.isEmpty()) {
+        return finish(StemGeneratorStatus::Unavailable, gone);
+    }
     if (usesWrapper() && existingFilePath(m_wrapperPath).isEmpty()) {
         return finish(StemGeneratorStatus::Unavailable,
                 QStringLiteral("stem CLI wrapper not found: ") +
@@ -330,19 +445,31 @@ StemGenerationResult CliStemGeneratorProvider::generate(
     values.ffmpeg = QDir::toNativeSeparators(m_ffmpegPath);
     const QStringList arguments = m_profile.expandArguments(values);
 
-    QString program = m_profile.program;
+    // Only an absolute path is started. A bare name would also be looked up
+    // in the current folder on Windows.
+    QString program = m_bound ? m_programPath : m_profile.program;
     if (!QFileInfo(program).isAbsolute()) {
-        const QString found = QStandardPaths::findExecutable(program);
-        if (!found.isEmpty()) {
-            program = found;
-        }
+        program = QStandardPaths::findExecutable(program);
+    }
+    if (program.isEmpty() || !QFileInfo(program).isAbsolute()) {
+        return finish(StemGeneratorStatus::Unavailable,
+                QStringLiteral("cannot find %1").arg(m_profile.program));
     }
 
     QProcess process;
     process.setProcessChannelMode(QProcess::SeparateChannels);
     process.setStandardInputFile(QProcess::nullDevice());
-    if (dirMode) {
+    // The job folder, never the folder Mixxx happens to run in.
+    if (!request.workDir.isEmpty() && QDir(request.workDir).exists()) {
         process.setWorkingDirectory(request.workDir);
+    }
+    if (QFileInfo(m_ffmpegPath).isAbsolute()) {
+        // For tools that start ffmpeg by name (stemgen).
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("PATH"),
+                QDir::toNativeSeparators(QFileInfo(m_ffmpegPath).absolutePath()) +
+                        QDir::listSeparator() + environment.value(QStringLiteral("PATH")));
+        process.setProcessEnvironment(environment);
     }
     ProcessTree tree;
     tree.prepare(&process);
@@ -370,6 +497,7 @@ StemGenerationResult CliStemGeneratorProvider::generate(
     std::optional<CliLineInfo> doneLine;
     std::optional<CliLineInfo> errorLine;
     bool cancelRequested = false;
+    bool receivedOutput = false;
 
     auto handleLine = [&](const QString& line, bool fromStderr) {
         const CliLineInfo info = parser.parseLine(line);
@@ -392,11 +520,14 @@ StemGenerationResult CliStemGeneratorProvider::generate(
         (fromStderr ? stderrTail : stdoutTail).append(line);
     };
     auto drain = [&](bool final) {
-        const QStringList outLines = stdoutSplitter.append(process.readAllStandardOutput());
+        const QByteArray outData = process.readAllStandardOutput();
+        const QStringList outLines = stdoutSplitter.append(outData);
         for (const QString& line : outLines) {
             handleLine(line, false);
         }
-        const QStringList errLines = stderrSplitter.append(process.readAllStandardError());
+        const QByteArray errData = process.readAllStandardError();
+        receivedOutput |= !outData.isEmpty() || !errData.isEmpty();
+        const QStringList errLines = stderrSplitter.append(errData);
         for (const QString& line : errLines) {
             handleLine(line, true);
         }
@@ -410,22 +541,43 @@ StemGenerationResult CliStemGeneratorProvider::generate(
         }
     };
 
+    // A tool that reports its progress and then says nothing for a long time
+    // is stuck.
+    const bool watchSilence = m_silenceTimeout.count() > 0 &&
+            m_profile.progressMode != CliProgressMode::Indeterminate;
+    QElapsedTimer silence;
+    silence.start();
+    bool stuck = false;
     while (process.state() != QProcess::NotRunning) {
         process.waitForReadyRead(kPollIntervalMs);
+        receivedOutput = false;
         drain(false);
+        if (receivedOutput) {
+            silence.restart();
+        } else if (watchSilence && silence.elapsed() > m_silenceTimeout.count()) {
+            stuck = true;
+            break;
+        }
         if (cancelRequested || cancelFlag.load()) {
             cancelRequested = true;
             break;
         }
     }
 
-    if (cancelRequested) {
-        kLogger.info() << "Cancelling" << m_profile.id;
+    if (cancelRequested || stuck) {
+        kLogger.info() << (stuck ? "Stopping a silent" : "Cancelling") << m_profile.id;
         tree.terminate();
         if (process.state() != QProcess::NotRunning) {
             process.kill();
         }
         process.waitForFinished(kFinishTimeoutMs);
+        if (stuck) {
+            return finish(StemGeneratorStatus::Failed,
+                    QCoreApplication::translate("CliStemGeneratorProvider",
+                            "%1 printed nothing for %2 seconds and was stopped.")
+                            .arg(m_profile.displayName,
+                                    QString::number(m_silenceTimeout.count() / 1000)));
+        }
         return finish(StemGeneratorStatus::Cancelled, QString());
     }
     drain(true);

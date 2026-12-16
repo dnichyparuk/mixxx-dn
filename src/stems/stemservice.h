@@ -33,6 +33,8 @@ namespace stems {
 
 class StemGenerationScheduler;
 class StemGeneratorRegistry;
+class StemToolLocator;
+struct StemToolSnapshot;
 class StemDeckControls;
 class StemLibraryStatusAdapter;
 class StemSwapOwner;
@@ -243,10 +245,24 @@ class StemService : public QObject, public IStemResolver {
         return m_pRegistry;
     }
     /// Re-reads the generator settings for the jobs scheduled afterwards,
-    /// re-registers the built-in providers with the current wrapper and
-    /// ffmpeg paths, and re-applies the active profile and the auto-pause
-    /// preference.
+    /// searches the stem tools again (off the GUI thread), re-registers the
+    /// built-in providers with the tools found so far, and re-applies the
+    /// active profile and the auto-pause preference.
     void reloadGenerationSettings();
+
+    /// P2-2d: the tools of the generator are found by the locator and
+    /// everything is optional. These only read its snapshot.
+    StemToolLocator* toolLocator() const {
+        return m_pToolLocator.get();
+    }
+    std::shared_ptr<const StemToolSnapshot> toolSnapshot() const;
+    /// The provider of the current settings can run.
+    bool isGeneratorAvailable() const;
+    /// Why not, for the user; empty if it can.
+    QString generatorUnavailableText() const;
+    /// A new check of the tools by the user (Test, the preferences page): also
+    /// lets a queue that was held for a missing tool go on.
+    void recheckGeneratorTools();
 
     /// Replaces the lookup of live Track objects used by
     /// deleteCachedStems() and by the scheduler. Default:
@@ -407,6 +423,8 @@ class StemService : public QObject, public IStemResolver {
     void flush();
 
   signals:
+    /// The stem tools changed, see toolSnapshot(). GUI thread.
+    void generatorToolsChanged();
     /// A stem waveform job (AnalyzerTrack::Options::stemWaveformOnly) for a
     /// track whose stems are ready and that is loaded nowhere. Connected to
     /// Library::analyzeTracks by CoreServices. Never emitted for native stem
@@ -433,6 +451,10 @@ class StemService : public QObject, public IStemResolver {
     /// The live track's location if it is alive, otherwise the paths of the
     /// track's bindings.
     bool isNativeStemTrack(TrackId trackId) const;
+    /// The tools found or lost: registers the providers again.
+    void onToolsChanged();
+    /// A job found a tool missing: searches again.
+    void onGeneratorUnavailable(const QString& message);
     /// flush() without creating a connection: the calling thread must hold
     /// a DbConnectionPooler for the cache database (worker thread).
     void persistPendingState();
@@ -486,6 +508,8 @@ class StemService : public QObject, public IStemResolver {
     /// From bindToPlayers() on.
     std::unique_ptr<StemSwapOwner> m_pSwapOwner;
     std::unique_ptr<StemDeckControls> m_pDeckControls;
+    /// Destroyed first: no signal reaches the parts above afterwards.
+    std::unique_ptr<StemToolLocator> m_pToolLocator;
 };
 
 } // namespace stems

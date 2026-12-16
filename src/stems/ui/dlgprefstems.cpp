@@ -7,12 +7,14 @@
 #include <QFileDialog>
 #include <QLabel>
 #include <QThread>
+#include <optional>
 
 #include "moc_dlgprefstems.cpp"
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
+#include "stems/providers/stemtoollocator.h"
 #include "stems/stemservice.h"
 #include "stems/stemswapowner.h"
 #include "stems/ui/ui_dlgprefstemsdlg.h"
@@ -59,6 +61,7 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
 
     connect(m_pUi->cacheDirBrowse, &QPushButton::clicked, this, &DlgPrefStems::slotBrowseCacheDir);
     connect(m_pUi->ffmpegBrowse, &QPushButton::clicked, this, &DlgPrefStems::slotBrowseFfmpeg);
+    connect(m_pUi->pythonBrowse, &QPushButton::clicked, this, &DlgPrefStems::slotBrowsePython);
     connect(m_pUi->wrapperBrowse, &QPushButton::clicked, this, &DlgPrefStems::slotBrowseWrapper);
     connect(m_pUi->testProviderButton,
             &QPushButton::clicked,
@@ -74,6 +77,13 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
             &DlgPrefStems::slotProviderChanged);
 
     connect(m_pUi->hotSwap, &QCheckBox::toggled, m_pUi->hotSwapAuto, &QWidget::setEnabled);
+
+    if (auto* pService = StemService::instance()) {
+        connect(pService,
+                &StemService::generatorToolsChanged,
+                this,
+                &DlgPrefStems::slotToolsChanged);
+    }
 
     setScrollSafeGuardForAllInputWidgets(this);
     populateProviders();
@@ -160,10 +170,16 @@ void DlgPrefStems::slotUpdate() {
     setComboByData(m_pUi->codecCombo,
             m_pConfig->getValue(StemService::kGeneratorCodecConfigKey, kDefaultCodec).trimmed());
     m_pUi->ffmpegEdit->setText(m_pConfig->getValueString(StemService::kFfmpegPathConfigKey));
+    m_pUi->pythonEdit->setText(m_pConfig->getValueString(mixxx::stems::kStemPythonPathConfigKey));
     m_pUi->wrapperEdit->setText(
             m_pConfig->getValueString(mixxx::stems::kStemCliWrapperPathConfigKey));
     slotDeviceChanged();
     slotProviderChanged();
+    // A tool that was installed since the last look.
+    if (auto* pService = StemService::instance()) {
+        pService->toolLocator()->refresh();
+    }
+    showToolStatus();
 }
 
 void DlgPrefStems::slotApply() {
@@ -197,6 +213,8 @@ void DlgPrefStems::slotApply() {
             ConfigValue(m_pUi->ffmpegEdit->text().trimmed()));
     m_pConfig->set(mixxx::stems::kStemCliWrapperPathConfigKey,
             ConfigValue(m_pUi->wrapperEdit->text().trimmed()));
+    m_pConfig->set(mixxx::stems::kStemPythonPathConfigKey,
+            ConfigValue(m_pUi->pythonEdit->text().trimmed()));
 
     auto* pService = StemService::instance();
     if (pService) {
@@ -224,6 +242,7 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->segmentSpin->setValue(0);
     setComboByData(m_pUi->codecCombo, kDefaultCodec);
     m_pUi->ffmpegEdit->clear();
+    m_pUi->pythonEdit->clear();
     m_pUi->wrapperEdit->clear();
 }
 
@@ -237,6 +256,30 @@ void DlgPrefStems::slotProviderChanged() {
     m_pUi->wrapperLabel->setEnabled(usesWrapper);
     m_pUi->wrapperEdit->setEnabled(usesWrapper);
     m_pUi->wrapperBrowse->setEnabled(usesWrapper);
+    m_pUi->pythonLabel->setEnabled(usesWrapper);
+    m_pUi->pythonEdit->setEnabled(usesWrapper);
+    m_pUi->pythonBrowse->setEnabled(usesWrapper);
+    showToolStatus();
+}
+
+void DlgPrefStems::slotToolsChanged() {
+    showToolStatus();
+}
+
+void DlgPrefStems::showToolStatus() {
+    auto* pService = StemService::instance();
+    if (!pService) {
+        m_pUi->toolsStatusLabel->clear();
+        return;
+    }
+    using mixxx::stems::StemTool;
+    const bool stemgen = m_pUi->providerCombo->currentData().toString() == CliProfile::stemgen().id;
+    const QList<StemTool> tools = stemgen
+            ? QList<StemTool>{StemTool::Stemgen, StemTool::Ffmpeg}
+            : QList<StemTool>{StemTool::Python, StemTool::Wrapper, StemTool::Ffmpeg};
+    m_pUi->toolsStatusLabel->setText(
+            mixxx::stems::describeStemTools(*pService->toolSnapshot(), tools)
+                    .join(QLatin1Char('\n')));
 }
 
 void DlgPrefStems::slotBrowseCacheDir() {
@@ -255,6 +298,14 @@ void DlgPrefStems::slotBrowseFfmpeg() {
             this, tr("Choose the ffmpeg executable"), m_pUi->ffmpegEdit->text());
     if (!file.isEmpty()) {
         m_pUi->ffmpegEdit->setText(QDir::toNativeSeparators(file));
+    }
+}
+
+void DlgPrefStems::slotBrowsePython() {
+    const QString file = QFileDialog::getOpenFileName(
+            this, tr("Choose the Python executable"), m_pUi->pythonEdit->text());
+    if (!file.isEmpty()) {
+        m_pUi->pythonEdit->setText(QDir::toNativeSeparators(file));
     }
 }
 
@@ -289,28 +340,32 @@ StemGenerationSettings DlgPrefStems::settingsFromUi() const {
     return settings;
 }
 
-std::shared_ptr<mixxx::stems::StemGeneratorProvider> DlgPrefStems::providerFromUi() const {
-    const QString id = m_pUi->providerCombo->currentData().toString();
-    for (const auto& profile : CliProfile::builtInProfiles()) {
-        if (profile.id == id) {
-            // The paths currently in the dialog, applied or not.
-            const QString wrapper = mixxx::stems::resolveStemCliWrapperPath(
-                    m_pUi->wrapperEdit->text().trimmed(),
-                    m_pConfig->getResourcePath(),
-                    QCoreApplication::applicationDirPath());
-            return std::make_shared<CliStemGeneratorProvider>(
-                    profile, wrapper, m_pUi->ffmpegEdit->text().trimmed());
-        }
-    }
-    auto* pService = StemService::instance();
-    return pService ? pService->registry()->find(id) : nullptr;
+mixxx::stems::StemToolSearchInput DlgPrefStems::toolInputFromUi() const {
+    mixxx::stems::StemToolSearchInput input =
+            mixxx::stems::StemToolSearchInput::fromConfig(m_pConfig);
+    input.pythonPath = m_pUi->pythonEdit->text().trimmed();
+    input.ffmpegPath = m_pUi->ffmpegEdit->text().trimmed();
+    input.wrapperPath = m_pUi->wrapperEdit->text().trimmed();
+    return input;
 }
 
 void DlgPrefStems::slotTestProvider() {
     if (m_pTestThread) {
         return;
     }
-    const auto pProvider = providerFromUi();
+    const QString providerId = m_pUi->providerCombo->currentData().toString();
+    std::optional<CliProfile> profile;
+    for (const auto& builtIn : CliProfile::builtInProfiles()) {
+        if (builtIn.id == providerId) {
+            profile = builtIn;
+        }
+    }
+    auto* pService = StemService::instance();
+    std::shared_ptr<mixxx::stems::StemGeneratorProvider> pOtherProvider;
+    if (!profile && pService) {
+        pOtherProvider = pService->registry()->find(providerId);
+    }
+    const mixxx::stems::StemToolSearchInput toolInput = toolInputFromUi();
     const StemGenerationSettings settings = settingsFromUi();
     const QString ffmpegPath = m_pUi->ffmpegEdit->text().trimmed();
     m_pTestResult = std::make_shared<StemProviderSelfTest::Result>();
@@ -319,9 +374,17 @@ void DlgPrefStems::slotTestProvider() {
     m_pUi->testResultLabel->setText(tr("Testing, this can take a while..."));
     const auto pResult = m_pTestResult;
     const auto pCancel = m_pTestCancel;
-    m_pTestThread = QThread::create([pProvider, settings, ffmpegPath, pResult, pCancel]() {
-        *pResult = StemProviderSelfTest::run(pProvider, settings, ffmpegPath, *pCancel);
-    });
+    m_pTestThread = QThread::create(
+            [profile, pOtherProvider, toolInput, settings, ffmpegPath, pResult, pCancel]() {
+                // The paths currently in the dialog, applied or not. The search
+                // and the test run here, not on the GUI thread.
+                std::shared_ptr<mixxx::stems::StemGeneratorProvider> pProvider = pOtherProvider;
+                if (profile) {
+                    pProvider = CliStemGeneratorProvider::create(
+                            *profile, mixxx::stems::StemToolLocator::search(toolInput));
+                }
+                *pResult = StemProviderSelfTest::run(pProvider, settings, ffmpegPath, *pCancel);
+            });
     connect(m_pTestThread, &QThread::finished, this, &DlgPrefStems::slotTestFinished);
     m_pTestThread->start();
 }
@@ -334,5 +397,9 @@ void DlgPrefStems::slotTestFinished() {
     m_pUi->testProviderButton->setEnabled(true);
     m_pUi->testResultLabel->setText(
             (m_pTestResult->ok ? tr("OK: ") : tr("Failed: ")) + m_pTestResult->message);
+    // A new check of the tools that are applied.
+    if (auto* pService = StemService::instance()) {
+        pService->recheckGeneratorTools();
+    }
 }
 // AI-generated: this file was autonomously generated by an AI agent.

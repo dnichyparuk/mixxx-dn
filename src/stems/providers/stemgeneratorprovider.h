@@ -50,6 +50,10 @@ class StemGeneratorProvider {
     virtual QString displayName() const = 0;
     virtual QString version() const = 0;
     virtual bool isAvailable() const = 0;
+    /// Why isAvailable() is false, for the user. May be empty.
+    virtual QString unavailableReason() const {
+        return QString();
+    }
     virtual QStringList supportedModels() const = 0;
 
     /// Synchronous call executed on StemGenerationWorker thread.

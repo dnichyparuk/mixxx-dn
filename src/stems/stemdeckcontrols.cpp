@@ -196,6 +196,11 @@ void StemDeckControls::onGenerate(const Deck& deck) {
         m_pService->swapOwner()->requestSwap(deck.group);
         return;
     }
+    if (pTrack && state != State::Active && !m_pService->isGeneratorAvailable()) {
+        // P2-2d: off, and says why.
+        kLogger.warning() << "Not generating stems:" << m_pService->generatorUnavailableText();
+        return;
+    }
     if (!m_pService->canRequestDeckStems(pTrack) || state == State::Active) {
         return;
     }

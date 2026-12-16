@@ -477,9 +477,11 @@ StemGenerationJobResult StemGenerationWorker::runJob(StemGenerationJob job) {
                 QStringLiteral("Unknown stem generator \"%1\"").arg(settings.providerId));
     }
     if (!pProvider->isAvailable()) {
+        const QString reason = pProvider->unavailableReason();
         return finish(StemGeneratorStatus::Unavailable,
-                QStringLiteral("The stem generator \"%1\" is not available")
-                        .arg(pProvider->displayName()));
+                !reason.isEmpty() ? reason
+                                  : QStringLiteral("The stem generator \"%1\" is not available")
+                                            .arg(pProvider->displayName()));
     }
 
     // (1) Stat the original BEFORE opening it (R18b).

@@ -28,6 +28,9 @@ if(STEM_CACHE)
     src/stems/providers/clistemgeneratorprovider.cpp
     src/stems/providers/stemproviderselftest.cpp
   )
+  # P2-2d: finding the stem tools.
+  set(STEM_CACHE_TOOLS_SOURCES src/stems/providers/stemtoollocator.cpp)
+  set(STEM_CACHE_TOOLS_TEST_SOURCES src/test/stems/stemtoollocator_test.cpp)
   set(STEM_CACHE_PROCESS_SOURCES)
   if(WIN32)
     list(APPEND STEM_CACHE_PROCESS_SOURCES src/stems/providers/processtree_win.cpp)
@@ -105,8 +108,11 @@ if(STEM_CACHE)
       ${STEM_CACHE_SCHED_SOURCES}
       ${STEM_CACHE_UI_SOURCES}
   )
+  target_sources(mixxx-lib PRIVATE ${STEM_CACHE_TOOLS_SOURCES})
+  # The wrapper of the Mixxx Demucs profile, found next to the resources.
+  install(FILES tools/stems/mixxx_stem_cli.py DESTINATION "${MIXXX_INSTALL_DATADIR}/tools/stems")
   if(TARGET mixxx-test)
-    target_sources(mixxx-test PRIVATE ${STEM_CACHE_TEST_SOURCES})
+    target_sources(mixxx-test PRIVATE ${STEM_CACHE_TEST_SOURCES} ${STEM_CACHE_TOOLS_TEST_SOURCES})
     # --- fake generator CLI for tests (plain C++, no Qt) ---
     add_executable(mixxx-stem-fakecli src/test/stems/fakecli/fakecli.cpp)
     set_target_properties(mixxx-stem-fakecli PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

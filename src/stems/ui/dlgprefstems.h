@@ -8,6 +8,7 @@
 #include "preferences/dialog/dlgpreferencepage.h"
 #include "preferences/usersettings.h"
 #include "stems/providers/stemproviderselftest.h"
+#include "stems/providers/stemtoollocator.h"
 
 class QComboBox;
 class QThread;
@@ -36,6 +37,8 @@ class DlgPrefStems : public DlgPreferencePage {
   private slots:
     void slotBrowseCacheDir();
     void slotBrowseFfmpeg();
+    void slotBrowsePython();
+    void slotToolsChanged();
     void slotBrowseWrapper();
     void slotTestProvider();
     void slotTestFinished();
@@ -46,7 +49,11 @@ class DlgPrefStems : public DlgPreferencePage {
     void populateProviders();
     void setComboByData(QComboBox* pCombo, const QString& data);
     mixxx::stems::StemGenerationSettings settingsFromUi() const;
-    std::shared_ptr<mixxx::stems::StemGeneratorProvider> providerFromUi() const;
+    /// The tool paths of the page, applied or not. Touches no files.
+    mixxx::stems::StemToolSearchInput toolInputFromUi() const;
+    /// Shows the tools of the service's snapshot: path and source, or what is
+    /// missing.
+    void showToolStatus();
 
     const std::unique_ptr<Ui::DlgPrefStems> m_pUi;
     const UserSettingsPointer m_pConfig;

@@ -6,6 +6,7 @@
 
 #include "moc_stemtrackmenuadapter.cpp"
 #include "stems/providers/stemgeneratorregistry.h"
+#include "stems/providers/stemtoollocator.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
 #include "stems/ui/dlgstemexport.h"
@@ -21,6 +22,9 @@ namespace {
 
 const Logger kLogger("StemTrackMenuAdapter");
 
+/// Searches the stem tools again at most this often when one is missing.
+constexpr int kToolRecheckMillis = 5000;
+
 bool isNativeStemFile(const QString& location) {
     return StemInfoImporter::hasStemFileExtension(location);
 }
@@ -33,6 +37,8 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
           m_trackPointersProvider(std::move(trackPointersProvider)) {
     //: Submenu of the track context menu for the generated stems cache
     setTitle(tr("Stems"));
+    // Says what is missing when the generate actions are off (P2-2d).
+    setToolTipsVisible(true);
     m_pGenerateAction = make_parented<QAction>(tr("Generate Stems"), this);
     connect(m_pGenerateAction,
             &QAction::triggered,
@@ -100,11 +106,17 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     bool canUnbypass = false;
     bool canDelete = false;
     bool canExport = false;
+    QString toolsMissing;
     StemService* const pService = StemService::instance();
     if (pService) {
         const StemGenerationScheduler* const pScheduler = pService->scheduler();
         const bool providerAvailable = pScheduler && !pScheduler->isStopped() &&
                 pService->registry()->isAvailable(pScheduler->settings().providerId);
+        if (pScheduler && !providerAvailable) {
+            toolsMissing = pService->generatorUnavailableText();
+        }
+        // A tool that was installed meanwhile shows at the next opening.
+        pService->toolLocator()->refreshIfMissing(kToolRecheckMillis);
         for (const auto& trackRef : trackRefs) {
             const TrackId trackId = trackRef.getId();
             // OQ-4: no stem cache without a TrackId.
@@ -130,6 +142,8 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     }
     m_pGenerateAction->setEnabled(canGenerate);
     m_pRegenerateAction->setEnabled(canRegenerate);
+    m_pGenerateAction->setToolTip(toolsMissing);
+    m_pRegenerateAction->setToolTip(toolsMissing);
     m_pCancelAction->setEnabled(canCancel);
     m_pLoadOriginalAction->setEnabled(canBypass);
     m_pUseCachedStemsAction->setEnabled(canUnbypass);
