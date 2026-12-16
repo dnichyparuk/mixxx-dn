@@ -713,6 +713,8 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D73 | A wrong choice in the preferences is an error, there is no silent fallback to another installation. | STRONG | coordinating agent |
 | P2-D76 | Architect review of 2026-12-16 adopted: export with Mixxx's own decoder and libsndfile, before P2-2d; one tool locator with a snapshot; time limit for silent tools; batch stops on a missing tool. | STRONG; order WEAK | Opus architect, main claims checked in the code |
 | P2-D77 | The shared process code moves to `src/util/` in one commit from `main`, which both feature branches merge. Its own small CMake file with `include_guard()`. | STRONG | Opus architect |
+| P2-D78 | An exported instrumental that would clip is made quieter as a whole, and the result says so. | user decision, 2026-12-16 | P2-9 |
+| P2-D79 | Mixxx started directly uses the normal profile. The separate profile is only for tests. | user decision, 2026-12-16 | P2-2d |
 | P2-D75 | Stems and their external tools are optional. A missing or broken tool never stops Mixxx, playback or stems that are already cached. | user decision, 2026-12-16 | P2-2d |
 | P2-D74 | Music providers are a separate feature on the branch `feat/music-providers`, from `main`. Code starts after the stem work. | user decision (separate branch); order: coordinating agent | `docs/providers/` on that branch |
 
