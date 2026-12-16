@@ -20,6 +20,9 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | MP-D8 | The cache folder can be chosen in the preferences. By default it lies next to the stem cache, and the two are always separate folders | user |
 | MP-D9 | Downloaded tracks can be exported from the cache through a menu | user |
 | MP-D10 | Export exists only for providers that declare it, see `export` in the contract | coordinating agent, STRONG |
+| MP-D11 | The export of stems is separate and belongs to the stem cache | user |
+| MP-D12 | No fixed paths. A connector is chosen in the preferences, relative to Mixxx or on PATH. Programs in `connectors` next to Mixxx are offered, but run only after the user has enabled them | user (no fixed paths); details: coordinating agent, STRONG |
+| MP-D13 | Code starts after the stem work. Slice 0, the folder connector, may come earlier | coordinating agent |
 
 ## Design
 
