@@ -96,6 +96,9 @@
                   </TrackProperty>
                 </Children>
               </WidgetGroup>
+              <Template src="skins:LateNight/decks/stems_ready.xml">
+                <SetVariable name="StemsReadyText">STEMS READY, RELOAD</SetVariable>
+              </Template>
               <WidgetGroup>
                 <ObjectName>AlignRight</ObjectName>
                 <Layout>horizontal</Layout>
