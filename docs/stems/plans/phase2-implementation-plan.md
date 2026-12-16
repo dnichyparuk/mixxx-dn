@@ -513,7 +513,7 @@ The pads of a deck follow that deck's state; there is no manual layer switch.
 | No track, or the fork controls are absent | Sampler, as today | nothing | Sampler `play_indicator`, as today |
 | Track without stems (`stem_count == 0`, `stem_gen_state` 0 or 1) | Sampler, as today | Press `[ChannelN],stem_generate`: schedules a deck job, or requests the swap if stems are already cached (§7) | Sampler `play_indicator` |
 | Queued (`stem_gen_state` 2) | Sampler | nothing (no cancel on the controller, WEAK) | All four blink |
-| Generating or pre-warming (3, 4) | Sampler | nothing | Progress bar, pads 1→4 lit at 25, 50, 75 and 100 % of `stem_gen_progress` |
+| Generating or pre-warming (3, 4) | Sampler | nothing | State 3: progress bar, pads 1→4 lit at 25, 50, 75 and 100 % of `stem_gen_progress`, the next one blinks. State 4: all lit |
 | Failed (6) | Sampler | Retry | Four LEDs blink three times, then sampler indicators |
 | Stems active (`stem_count > 0`; after a load of a cached track or after the gapless swap) | Stem mode (§9.2) | Solo | Stem mode |
 

@@ -58,7 +58,8 @@
  *   Shift + pad on a deck without stems presses stem_generate (state 0, 1
  *   or 6 = failed, retry) or stem_gen_cancel (state 2 queued, 3 or 4 running).
  *   LEDs: queued = all four blink, running = progress bar at 25/50/75/100 %
- *   of stem_gen_progress (0..1), failed = three blinks.
+ *   of stem_gen_progress (0..1) and the next pad blinks, stems being added =
+ *   all lit, failed = three blinks.
  *   Stems ready (stem_gen_ready turns 1 after a job was seen on the loaded
  *   track): one light runs over the pads from left to right, twice. Then the
  *   pads are samplers; the stems appear when the track is loaded again.
@@ -753,11 +754,16 @@ NumarkMixTrackII.updatePadLeds = function(deck) {
     } else if (count === 0 && state === 2) {
         blink = true;
         lit.fill(NumarkMixTrackII.blinkPhase);
-    } else if (count === 0 && (state === 3 || state === 4)) {
-        const progress = engine.getValue(group, "stem_gen_progress");
+    } else if (count === 0 && state === 3) {
+        // One more pad is lit per quarter, the next one blinks.
+        const done = Math.floor(engine.getValue(group, "stem_gen_progress") * 4 + 0.001);
+        blink = done < 4;
         for (let i = 0; i < 4; i++) {
-            lit[i] = progress >= (i + 1) * 0.25 - 0.001;
+            lit[i] = i < done || (i === done && NumarkMixTrackII.blinkPhase);
         }
+    } else if (count === 0 && state === 4) {
+        // The stems are being added. There is no progress for this.
+        lit.fill(true);
     } else if (count === 0 && NumarkMixTrackII.readyTicks[d] > 0) {
         blink = true;
         lit[(8 - NumarkMixTrackII.readyTicks[d]) % 4] = true;
