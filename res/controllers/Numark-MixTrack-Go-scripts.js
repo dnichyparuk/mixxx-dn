@@ -110,8 +110,9 @@ MixTrackGo.init = function() {
             deck.hasReadyControl = !!engine.makeConnection(deck.group, "stem_gen_ready", function() {
                 deck.updateStemLeds();
             });
-        } catch {
+        } catch (e) {
             // A build without the stem cache. Normally this is only a warning.
+            // Keep "(e)": the script engine of Mixxx does not accept "catch {".
             deck.hasReadyControl = false;
         }
         engine.makeConnection(deck.group, "track_loaded", function(loaded) {
