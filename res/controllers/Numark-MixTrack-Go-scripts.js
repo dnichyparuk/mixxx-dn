@@ -62,8 +62,6 @@ MixTrackGo.GEN_SWAPPING = 4;
 MixTrackGo.GEN_FAILED = 6;
 MixTrackGo.GEN_BATCH = 7;
 
-MixTrackGo.SHIFT_ACAPELLA = 0x47;
-
 // ---- life cycle ------------------------------------------------------------
 
 MixTrackGo.Deck = function(number) {
@@ -510,38 +508,39 @@ MixTrackGo.Deck.prototype.getStems = function(shifted) {
     }
 };
 
-// With stems on the deck: vocals only. Without stems: blinks fast while they
-// are being made and slowly when they are ready, see getStems().
-MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed, control) {
-    if (!pressed) {
-        return;
-    }
-    if (deck.stemCount() > 0) {
-        deck.toggleSelection([MixTrackGo.VOCALS]);
-    } else {
-        deck.getStems(control === MixTrackGo.SHIFT_ACAPELLA);
-    }
-});
+// ACAPELLA and INSTRUMENTAL. With stems on the deck: only the given stems.
+// Without stems: both blink fast while they are being made and slowly when they
+// are ready, see getStems().
+MixTrackGo.stemButton = function(name, stems, shiftNote) {
+    return MixTrackGo.button(name, function(deck, pressed, control) {
+        if (!pressed) {
+            return;
+        }
+        if (deck.stemCount() > 0) {
+            deck.toggleSelection(stems);
+        } else {
+            deck.getStems(control === shiftNote);
+        }
+    });
+};
 
-MixTrackGo.instrumental = MixTrackGo.button("instrumental", function(deck, pressed) {
-    if (pressed) {
-        deck.toggleSelection([0, 1, 2]);
-    }
-});
+MixTrackGo.acapella = MixTrackGo.stemButton("acapella", [MixTrackGo.VOCALS], 0x47);
+MixTrackGo.instrumental = MixTrackGo.stemButton("instrumental", [0, 1, 2], 0x49);
 
 MixTrackGo.Deck.prototype.updateStemLeds = function() {
     const hasStems = this.stemCount() > 0;
     const idle = hasStems ? MixTrackGo.LED_DIM : 0;
     const status = 0x90 + this.midiChannel;
     let acapella = this.isSelected([MixTrackGo.VOCALS]) ? MixTrackGo.LED_ON : idle;
+    let instrumental = this.isSelected([0, 1, 2]) ? MixTrackGo.LED_ON : idle;
     if (this.stemsInProgress()) {
-        acapella = MixTrackGo.blinkPhase ? MixTrackGo.LED_ON : 0;
+        acapella = instrumental = MixTrackGo.blinkPhase ? MixTrackGo.LED_ON : 0;
     } else if (this.stemsReady()) {
         // Half the speed of the pads during a solo.
-        acapella = MixTrackGo.blinkTicks < 2 ? MixTrackGo.LED_ON : 0;
+        acapella = instrumental = MixTrackGo.blinkTicks < 2 ? MixTrackGo.LED_ON : 0;
     }
     midi.sendShortMsg(status, 0x46, acapella);
-    midi.sendShortMsg(status, 0x48, this.isSelected([0, 1, 2]) ? MixTrackGo.LED_ON : idle);
+    midi.sendShortMsg(status, 0x48, instrumental);
 
     if (MixTrackGo.padModes[this.mode].name !== "stems") {
         return;
