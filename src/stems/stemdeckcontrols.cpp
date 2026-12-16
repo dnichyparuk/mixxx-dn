@@ -8,6 +8,7 @@
 #include "control/controlpushbutton.h"
 #include "mixer/playerinfo.h"
 #include "moc_stemdeckcontrols.cpp"
+#include "stems/engine/enginebufferstemswap.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
 #include "track/track.h"
@@ -251,7 +252,14 @@ void StemDeckControls::update(const Deck& deck) {
     }
     deck.pProgress->forceSet(progress);
     deck.pState->forceSet(static_cast<double>(state));
-    deck.pReady->forceSet(isReadyForReload(state, pTrack) ? 1.0 : 0.0);
+    const bool ready = isReadyForReload(state, pTrack);
+    deck.pReady->forceSet(ready ? 1.0 : 0.0);
+    if (ready || state == State::Queued || state == State::Generating) {
+        // A swap becomes likely. Do the slow part now, not at the swap.
+        if (auto* pSwap = EngineBufferStemSwap::forGroup(deck.group)) {
+            pSwap->prepareChain();
+        }
+    }
 }
 
 void StemDeckControls::postAutoGenerate(int deckIndex) {
