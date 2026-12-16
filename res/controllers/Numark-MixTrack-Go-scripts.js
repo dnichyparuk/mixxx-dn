@@ -451,11 +451,22 @@ MixTrackGo.Deck.prototype.finishStemReload = function() {
     engine.setValue(this.group, "playposition", saved.seconds / length);
 };
 
-// Blinks while stems are ready. The first press loads them, after that the
-// button selects the vocals.
+// Asks Mixxx to add the stems while the deck plays. Nothing happens unless the
+// track was loaded with that option on (Preferences > Stems).
+MixTrackGo.Deck.prototype.addStemsWhilePlaying = function() {
+    engine.setValue(this.group, "stem_generate", 1);
+    engine.setValue(this.group, "stem_generate", 0);
+};
+
+// Blinks while stems are ready. The first press gets them into the deck, after
+// that the button selects the vocals.
 MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed) {
     if (pressed && deck.stemsReady()) {
-        deck.reloadWithStems();
+        if (engine.getValue(deck.group, "play")) {
+            deck.addStemsWhilePlaying();
+        } else {
+            deck.reloadWithStems();
+        }
     } else if (pressed) {
         deck.toggleSelection([MixTrackGo.VOCALS]);
     }
