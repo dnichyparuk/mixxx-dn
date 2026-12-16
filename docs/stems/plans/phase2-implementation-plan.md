@@ -88,7 +88,7 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
     - Names: `Artist - Title (Vocals).flac` and so on. Ask before overwriting. Tracks without cached stems are skipped and counted, the export does not start a generation.
     - The job runs outside the GUI and the engine, with progress and cancel. Files appear under their final name only when they are complete. ffmpeg splits the file. Hold a lease on the cache entry, so that it is not evicted meanwhile.
     - The instrumental must not clip. Check its level and lower it if needed.
-    - Stems were stored with loss. The export cannot restore that, and FLAC or WAV only avoids another loss.
+    - By default the cache stores ALAC, so WAV and FLAC lose nothing. Entries in AAC were stored with loss, which the export cannot restore.
 - **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.
 - **Acceptance (§6.5, §11.1):** "G1 to G9 repeated" now means "no worse than the variant B report in the same session against the same baseline", with the criteria of P2-D29 to P2-D31 and the accepted failures of P2-D37. The B3 run also needs seeks and hotcue jumps on a stem deck with keylock: a plain R2 seek at 48 kHz took up to 20.1 of 21.3 ms.
 - **Timing runs:** log processor speed and power state with each run. Sessions differ by a factor of two for an unknown reason.
