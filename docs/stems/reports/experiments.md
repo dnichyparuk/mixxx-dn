@@ -355,6 +355,37 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 - **Failed attempts:** the first build did not link because of a test. The first start stopped at the question for the music folder and showed nothing. The review found that a waiting queue did not go on after Apply or a new request; fixed before the build.
 - **What it does not show:** a generation started this way, a computer without the repository, macOS and Linux, and a Python environment behind a symbolic link, whose test is skipped here for lack of rights.
 
+## Processor or graphics card
+
+### E28. How do the presets compare on the CPU and the GPU? (12-16)
+
+- **Question:** time, load and quality of the three presets on both devices (asked by the user).
+- **Setup:** `mixxx_stem_cli.py` with Demucs 4.1.0, ALAC, segment 7, the real track (5:01, 48 kHz). MX450 with 2 GB, i7-11390H with 4 cores, mains power, no Mixxx and no build running, 45 seconds of rest between runs. One warm-up, then two runs per preset on the GPU; on the CPU two of `fast` and one each of the others. Times are whole jobs.
+
+| Preset | GPU | CPU | GPU is faster by |
+|---|---|---|---|
+| `fast` | 48.3 and 48.9 s | 159.0 and 153.4 s | 3.2 |
+| `default` | 56.4 and 58.3 s | 189.4 s | 3.3 |
+| `quality` | 153.5 and 156.0 s | 551.9 s | 3.6 |
+
+| Load | GPU | CPU |
+|---|---|---|
+| Whole processor, average | 34 to 35% | 55 to 58% |
+| Graphics card, average | 80 to 92% | 0% |
+| Graphics memory, as shown by the driver | 781 to 845 MiB | 0 |
+| Highest temperature of the graphics card | 83 C | 76 C |
+
+| Clip with reference stems, SDR in dB | Drums | Bass | Other | Vocals | Mean |
+|---|---|---|---|---|---|
+| `fast` | 12.28 | 15.78 | 2.28 | -0.02 | 7.58 |
+| `default` | 12.23 | 15.60 | 2.27 | 0.14 | 7.56 |
+| `quality` | 12.43 | 16.47 | 2.33 | -0.19 | 7.76 |
+
+- **The device does not change the quality.** The scores are equal to two decimals. On the real track the outputs differ by -135 dBFS or less on average and by -105 dBFS at the highest peak.
+- **The presets do differ on the real track**, most in bass and "other": `default` against `fast` -9.5 and -11.6 dB relative to the stem, `quality` against `default` -8.6 and -9.4 dB. This says how much changes, not which one is better.
+- **Decision:** none needed. It supports the GPU as the default and no automatic change to the CPU (D2).
+- **What it does not show:** quality on house music, vocals (they are very quiet in the clip), and whether a CPU job disturbs a playing deck. The sum of the reference stems is itself only 9.8 dB close to the mix of the clip, which limits the scores.
+
 ## Decoders
 
 ### E27. Why does a deck go silent after a jump in an `.m4a` file, and why are no stems added? (12-16)
