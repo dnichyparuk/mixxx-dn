@@ -331,6 +331,20 @@ Raw data: `p2-3-2026-12-16` in the folder below.
     - Two of 20 runs swapped the old track after another load had been requested, because the reader starts the load later. The test was first made less strict. Then the engine got a check instead (P2-D68), and the test is strict again.
 - **What it does not show:** the app with a sound device, the sound, a controller, a real generation, the waveform analysis after a swap, the CPU load of that analysis while playing. Timing was not measured again.
 
+## Stem export
+
+### E25. Are exported stems exact, and is nothing lost or replaced? (12-16)
+
+- **Question:** does P2-9 write what is in the cache, and what happens on a full disk, a cancel, a deletion or a shutdown meanwhile?
+- **Setup:** development computer, new suite `StemExport*` with 24 tests. Six of them click through the dialogs. Fixtures: `stem02` and the new `quiet`, sines whose stems add up to the mix without clipping.
+- **Result:** single ALAC stems equal the decoded cache bit by bit, as FLAC and WAV. Instrumental plus vocals equals the mix exactly with `quiet`. With `stem02` the sum exceeds full scale, and one constant gain is applied. The suite passed 5 times, the full suite of `build` 1691 without a failure. `build-nocache` passed 1376, before changes that it does not compile.
+- **Failed attempts:**
+    - The dialog crashed whenever it was opened, because a checkbox reported a change before the button existed. Fixed.
+    - "Title..." became "Title---". Fixed.
+    - Closing Mixxx during an export still opened the result box. Found by the dialog test, fixed.
+    - Three tests were wrong themselves: a bit comparison with AAC, a fixture that clips, and a missing track lookup.
+- **What it does not show:** the native folder dialog, the look on screen, long tracks, and whether an export disturbs two playing decks.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
