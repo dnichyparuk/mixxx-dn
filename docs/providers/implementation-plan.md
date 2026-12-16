@@ -17,6 +17,7 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 | MP-D5 | Branch from `main`, independent of the stem cache | architect, STRONG |
 | MP-D6 | The reference connector serves a local folder. Tests use a fake connector, without network or accounts | architect, STRONG |
 | MP-D7 | This project contains, bundles and documents no connector that decrypts streams or bypasses technical protection | coordinating agent, STRONG |
+| MP-D8 | The cache folder can be chosen in the preferences. By default it lies next to the stem cache, and the two are always separate folders | user |
 
 ## Design
 
@@ -24,7 +25,11 @@ Based on an architecture study of 2026-12-16. Nothing is built yet. Sizes are es
 - **Process client:** starts the connector in a neutral working directory, reads JSON lines, enforces timeouts and cancels. It logs the command name and the error code, never arguments or output.
 - **Library feature:** one sidebar entry with the providers below it. Lists go into temporary SQL tables, like the existing external library features. Follow the structure of upstream PR [#17640](https://github.com/mixxxdj/mixxx/pull/17640) (Subsonic).
 - **Loading:** a track that is not downloaded yet starts a download. When it is complete, the user loads it. Nothing loads by itself. Selecting a row must not start a download, although Mixxx already asks for the track then.
-- **Cache:** outside the library folders, with a small database of its own that maps provider and ID to a file. No change to Mixxx's database. A loaded track becomes a normal library track with cues, crates and Auto DJ.
+- **Cache folder:** `[MusicProviders],cache_dir`, empty means `provider-cache` in Mixxx's settings folder, where the stem cache has `stems-cache`. One subfolder per connector and provider.
+    - The preferences refuse a folder that is the stem cache, lies inside it or contains it, and the same for the library folders, because the scanner would add every download to the library.
+    - If the folder is missing, for example on an unplugged drive, downloads are off and a message says why. Mixxx does not switch to another folder by itself.
+    - Changing the folder applies to new downloads. Files in the old one stay there and stay usable, because library tracks point to them.
+- **Cache database:** a small one of its own in the settings folder, so that it survives a change of the cache folder. It maps provider and ID to a file. No change to Mixxx's database. A loaded track becomes a normal library track with cues, crates and Auto DJ.
 - **Cleaning up:** by hand in the first version, with the size shown. Never delete tracks that are loaded, have cues or a rating, were played, or are in a crate, playlist or Auto DJ.
 - **During a set:** no dialogs. If the network, login or subscription fails, loaded and downloaded tracks go on and a status line tells why new ones are missing. Cancelling a download never touches a deck.
 
