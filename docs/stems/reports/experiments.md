@@ -269,6 +269,35 @@ The scripts ran in a small JavaScript simulation, and Mixxx's mapping tests load
 - **Decision:** kept. The signal has its own control, because state 1 is also shown for a bypassed track.
 - **What it does not show:** the pads on the hardware, a playing deck, the palette variants of LateNight.
 
+## Production hot-swap
+
+### E21. Does the hot-swap hold after the rebuild for production? (12-16)
+
+- **Question:** can the slow part of `prepare()` move away from the moment of the swap, does it still need a worker thread, and are the criteria of the variant B report unchanged?
+- **Setup:** development computer, mains power, nothing else running during the timing. Measurement suite with `STEM_HOTSWAP_MEASURE=1`, full suites in both trees, and a separate build with `DEBUG_ASSERTIONS_FATAL`, removed afterwards.
+- **`prepare()` on the GUI thread, median:**
+
+| | Before | After, at each swap | After, once per deck |
+|---|---|---|---|
+| RubberBand R2 | 53 to 62 ms | about 1 ms, maximum 3.6 ms | 46 to 52 ms, maximum 73 ms |
+| RubberBand R3 | 12 to 14 ms | about 1 ms | 8 to 11 ms |
+
+- **G4 and G5 (R2):** passed twice. Median of the swap callback 4.5 ms against 7.7 ms for a seek at 44.1 kHz, 5.5 against 8.8 to 9.1 ms at 48 kHz. Latency 71 ms median, 137 ms maximum, without `prepare()`.
+- **G1:** still fails narrowly. SoundTouch 3 allocations against 2, R2 1754 waits against 1737. The fork's code outside the swap makes none.
+- **G2 with keylock:** still fails. Largest step R2 0.423 against 0.409, R3 0.262 against 0.234.
+- **G9 with assertions, 200 runs:** 156 swaps, 44 aborts, no errors.
+- **Full suites:** `build` 1647 passed before a mapping commit, and the three known failures. With the final code 1646, the fourth failure was a syntax error in the MixTrack Go mapping, fixed since. `build-nocache` 1371 and the same three.
+- **Failed attempts:**
+    - The first chain test was wrong: setting the same keylock engine again really does rebuild the scaler.
+    - The first G1 run showed 1443 allocations for R2, the repeat 1344, the old level. Noise.
+    - The build with assertions did not start at first, because the Qt plugins were missing.
+- **Upstream assertion:** `CachingReader::process()` fails in `STATE_TRACK_LOADED` when a deck is ejected while its reader still has requests, also with the preference off. A temporary patch, since removed, logged it three times for the upstream reader and never for the second one. The test fixture now waits before its last eject.
+- **Open:** `StemDeckControlsTest.GenerateButtonSchedulesDeckJob` fails an assertion over a missing `pregain` control, so that suite was not run with assertions.
+- **Decision:** no worker thread. P2-D48 to P2-D53.
+- **What it does not show:** the swap by ear, a real sound device, the checkbox in the app. G8, the QuickEffects of the stems, the cost during playback and variant A were not measured again.
+
+Raw data: `p2-3-2026-12-16` in the folder below.
+
 ## Raw data
 
 Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (228 MB), not in Git. The four gigabytes of stems of the whole track were not kept, they can be generated again.

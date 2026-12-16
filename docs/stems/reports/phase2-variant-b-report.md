@@ -187,7 +187,7 @@ Two runs of the final engine code, one swap per scaler and run:
 - Hot-swap suite, variant B: G1 and G2 keylock fail; everything else passes with default settings. The QuickEffect test fails if it is run with keylock (§4). Variant A still fails G2 keylock and G8. I did not rerun G1, G4 and the QuickEffect test for A.
 - **Two-thread test** (new): the engine runs on its own thread against loads, swaps, aborts and scaler changes on the GUI thread. In 20 s: 56 swaps, no lost load, no invalid audio.
 
-- **An upstream problem, not from this work:** changing the RubberBand engine while a deck plays can crash. `EngineBuffer::slotKeylockEngineChanged()` rebuilds the active scaler on the GUI thread while the engine thread uses it. My threaded test hit it. I did not fix it; the test now avoids that change.
+- **An upstream problem, not from this work:** changing the RubberBand engine while a deck plays can crash. `EngineBuffer::slotKeylockEngineChanged()` rebuilds the active scaler on the GUI thread while the engine thread uses it. My threaded test hit it. I did not fix it; the test now avoids that change. Later finding: Apply in the preferences is safe, see the [crash report](keylock-engine-crash-report.md).
 - **Corrections to my earlier work:**
   - The eject events of my earlier G9 runs did nothing, because the eject button is ignored while a deck plays. The runs above call the eject function directly.
   - `EngineBufferScaleLinear` returns samples instead of frames at rate 1.0. The crossfade limits its position the same way the read log does.
