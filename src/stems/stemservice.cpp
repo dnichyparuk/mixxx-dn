@@ -541,6 +541,9 @@ bool StemService::isEnabled() const {
 void StemService::setEnabled(bool enabled) {
     m_pConfig->setValue(kUseCachedStemsConfigKey, enabled);
     m_cacheManager.index()->setEnabled(enabled);
+    if (m_pDeckControls) {
+        m_pDeckControls->updateAll();
+    }
 }
 
 std::optional<ResolvedStemSource> StemService::resolveForTrack(const Track& track) {

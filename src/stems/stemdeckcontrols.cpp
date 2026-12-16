@@ -27,6 +27,7 @@ struct StemDeckControls::Deck {
     QString group;
     std::unique_ptr<ControlObject> pState;
     std::unique_ptr<ControlObject> pProgress;
+    std::unique_ptr<ControlObject> pReady;
     std::unique_ptr<ControlPushButton> pGenerate;
     std::unique_ptr<ControlPushButton> pCancel;
     std::unique_ptr<ControlProxy> pStemCount;
@@ -79,6 +80,8 @@ void StemDeckControls::setNumDecks(int numDecks) {
         pDeck->pProgress =
                 std::make_unique<ControlObject>(key(QStringLiteral("stem_gen_progress")));
         pDeck->pProgress->setReadOnly();
+        pDeck->pReady = std::make_unique<ControlObject>(key(QStringLiteral("stem_gen_ready")));
+        pDeck->pReady->setReadOnly();
         pDeck->pGenerate =
                 std::make_unique<ControlPushButton>(key(QStringLiteral("stem_generate")));
         connect(pDeck->pGenerate.get(),
@@ -111,6 +114,15 @@ void StemDeckControls::setNumDecks(int numDecks) {
             postAutoGenerate(deckIndex);
         });
         m_decks.push_back(std::move(pNewDeck));
+        update(*pDeck);
+    }
+}
+
+void StemDeckControls::updateAll() {
+    if (m_disconnected) {
+        return;
+    }
+    for (const auto& pDeck : m_decks) {
         update(*pDeck);
     }
 }
@@ -218,6 +230,17 @@ StemDeckControls::State StemDeckControls::stateOf(
             : State::None;
 }
 
+bool StemDeckControls::isReadyForReload(State state, const TrackPointer& pTrack) const {
+    if (state != State::CachedNotActive || !m_pService->isEnabled()) {
+        return false;
+    }
+    const TrackId trackId = pTrack->getId();
+    // Not Cached while another job of the track is queued or running: nothing
+    // is primed onto the track until that job ends.
+    return !m_pService->isTrackBypassed(trackId) &&
+            m_pService->cacheStatus(trackId).state == StemCacheStatus::State::Cached;
+}
+
 void StemDeckControls::update(const Deck& deck) {
     const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
     const State state = stateOf(deck, pTrack);
@@ -228,6 +251,7 @@ void StemDeckControls::update(const Deck& deck) {
     }
     deck.pProgress->forceSet(progress);
     deck.pState->forceSet(static_cast<double>(state));
+    deck.pReady->forceSet(isReadyForReload(state, pTrack) ? 1.0 : 0.0);
 }
 
 void StemDeckControls::postAutoGenerate(int deckIndex) {

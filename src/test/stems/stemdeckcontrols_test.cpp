@@ -249,6 +249,41 @@ TEST_F(StemDeckControlsTest, StateIsCachedNotActiveForStereoLoadedTrack) {
     EXPECT_EQ(TrackJob::None, scheduler()->trackJob(kTrackId));
 }
 
+TEST_F(StemDeckControlsTest, ReadyOnlyWhileAReloadWouldPlayTheStems) {
+    const auto pTrack = newTrack(kTrackId);
+    load(1, pTrack);
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+    m_pProvider->m_block.store(true);
+    press(1, "stem_generate");
+    ASSERT_TRUE(waitForState(1, State::Generating));
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+    m_pProvider->m_block.store(false);
+    ASSERT_TRUE(waitForState(1, State::CachedNotActive));
+    EXPECT_EQ(1.0, value(1, "stem_gen_ready"));
+    EXPECT_EQ(0.0, value(2, "stem_gen_ready"));
+
+    // "Load Original (Stereo)": the state stays, a reload gives no stems.
+    m_pService->setTrackBypassed(kTrackId, true);
+    EXPECT_EQ(State::CachedNotActive, state(1));
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+    m_pService->setTrackBypassed(kTrackId, false);
+    EXPECT_EQ(1.0, value(1, "stem_gen_ready"));
+
+    // The preference applies without another event.
+    m_pService->setEnabled(false);
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+    m_pService->setEnabled(true);
+    EXPECT_EQ(1.0, value(1, "stem_gen_ready"));
+
+    // The reload.
+    setValue(1, "stem_count", 4);
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+    setValue(1, "stem_count", 0);
+    EXPECT_EQ(1.0, value(1, "stem_gen_ready"));
+    load(1, TrackPointer());
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+}
+
 TEST_F(StemDeckControlsTest, StateFollowsStemCountNotStemInfo) {
     const auto pTrack = newTrack(kTrackId);
     ASSERT_TRUE(m_pService->importExistingStem(kTrackId, pTrack->getLocation(), stemFixture()));

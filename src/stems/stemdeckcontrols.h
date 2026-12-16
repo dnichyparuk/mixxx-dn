@@ -27,6 +27,9 @@ class StemService;
 /// Controls of each deck `[ChannelN]`:
 /// - `stem_gen_state` (read only): see State.
 /// - `stem_gen_progress` (read only): 0 to 1; 0 while no percentage is known.
+/// - `stem_gen_ready` (read only): 1 while the deck plays the original and the
+///   next load of the track would play its cached stems. Unlike
+///   CachedNotActive it is 0 for a bypassed track and a disabled cache.
 /// - `stem_generate` (push button): requests stems for the loaded track. In
 ///   BatchJob the batch job is promoted. Does nothing while the deck has a
 ///   job or cached stems, and for a bypassed track, a native stem file, a
@@ -61,6 +64,8 @@ class StemDeckControls : public QObject {
     /// Creates the controls for decks that do not have them yet. Decks are
     /// never removed.
     void setNumDecks(int numDecks);
+    /// For changes without a signal, such as the cache preference.
+    void updateAll();
     /// Stops following the decks and ignores the buttons. Final.
     void disconnectAll();
 
@@ -74,6 +79,7 @@ class StemDeckControls : public QObject {
     void onGenerate(const Deck& deck);
     void onCancel(const Deck& deck);
     void update(const Deck& deck);
+    bool isReadyForReload(State state, const TrackPointer& pTrack) const;
     State stateOf(const Deck& deck, const TrackPointer& pTrack) const;
     /// Evaluates auto-generate after the current change has settled: the
     /// engine sets `play_latched` shortly before `play`.
