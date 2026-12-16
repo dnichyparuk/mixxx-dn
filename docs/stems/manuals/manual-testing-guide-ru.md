@@ -69,7 +69,10 @@
    - Audio codec: `ALAC (lossless)`;
    - Pause batch stem generation while a deck is playing: выключено;
    - Generate missing stems when a track starts playing on a deck: выключено;
-   - With the CPU as device, start jobs from a deck also while a deck is playing: выключено.
+   - With the CPU as device, start jobs from a deck also while a deck is playing: выключено;
+   - Prepare decks for adding stems while they play (experimental): выключено в обычном профиле,
+     **включено** в профиле для раздела 2А. Действует со следующей загрузки трека. В сборке старше
+     16 декабря 2026 этой галочки нет.
 5. Нажмите **Test Provider**. Ждём сообщение, которое начинается с `OK:`.
 6. Дайте Mixxx проанализировать треки: нужны BPM и сетка.
 
@@ -118,7 +121,11 @@
 1. Запустите `D:\projects\mixxx-dn-djtest\start-djtest-swap.cmd`. У него свой профиль
    `D:\projects\mixxx-djtest-swap-profile`, поэтому настройки из раздела 1.2 нужно сделать ещё раз.
 2. Клавиши: **F9** меняет оригинал на стемы на деке 1, **F10** на деке 2. Окно Mixxx должно быть
-   активным, курсор не в поле поиска.
+   активным, курсор не в поле поиска. Клавиши работают только в запуске с `--developer`, этот файл
+   так и делает.
+3. В **Preferences → Stems** должна быть включена галочка **Prepare decks for adding stems while they
+   play (experimental)**. Если вы её только что включили, загрузите треки заново. В старой сборке
+   галочки нет, там подмену включает строка `upmix_originals 1` в `mixxx.cfg`.
 
 ### Как сделать одну подмену
 

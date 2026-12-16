@@ -12,16 +12,21 @@ cmake --build build --target mixxx-test mixxx -- -j 4
 
 Build one directory at a time, and run one suite at a time: both use the same test data folder, and `CoverArtCacheTest` failed once when they ran together. `git worktree` gives a clean build for a DJ test without touching the working tree; use `--settings-path` to give it its own profile.
 
-Debug assertions are compiled out of our builds. "No assertion failed" needs a build that has them.
+Debug assertions are compiled out of our builds. "No assertion failed" needs a build that has them: a third build directory outside the repository with `-DDEBUG_ASSERTIONS_FATAL=ON`. Building only `mixxx-test` there does not copy the Qt plugins, so point `QT_PLUGIN_PATH` to the ones of the build environment. Upstream fails one assertion of its own when a deck is ejected while its reader still has requests (`CachingReader::process()`, `STATE_TRACK_LOADED`), also without a swap. It ends G9 at once in such a build.
 
 ## Suites
 
 | What | Filter |
 |---|---|
-| Regression without the hot-swap suite | `--gtest_filter=-*StemHotSwapSpikeTest*` |
-| Hot-swap, slow | `--gtest_filter=*StemHotSwapSpikeTest*` |
+| Everything that must be green, with the functional hot-swap suite (about 5 minutes of it) | none |
+| Without the hot-swap suite, for a quick run | `--gtest_filter=-StemHotSwapTest.*` |
+| Functional hot-swap suite | `--gtest_filter=StemHotSwap*` |
+| Criterion G9, 200 random aborts, about 3 minutes | `STEM_SPIKE_G9_RUNS=200`, `--gtest_filter=StemHotSwapTest.G9*` |
+| Hot-swap measurements, about 30 minutes per variant | `STEM_HOTSWAP_MEASURE=1`, `--gtest_filter=*StemHotSwapMeasureTest*/B` |
 
-The hot-swap suite is red where a criterion fails, and its timing rows depend on the machine. `STEM_SPIKE_NO_GATE=1` prints most numbers without failing. The other variables are listed at the top of `stemhotswap_spike_test.cpp`.
+The measurements do not exist without `STEM_HOTSWAP_MEASURE`. They are red where a criterion fails, and their timing rows depend on the machine. `STEM_SPIKE_NO_GATE=1` prints most numbers without failing. `STEM_HOTSWAP_VARIANT=A` runs the functional suite for variant A. The other variables are listed at the top of `stemhotswap_fixture.h`.
+
+The functional suite consists of plain tests (`TEST_F`) on purpose. GoogleTest runs those before all parameterised ones, so they come before the QML smoke tests, which can crash and leave controls behind with which no deck can be created. With `--gtest_shuffle` this does not hold, and the measurements, which are parameterised, must run on their own.
 
 ### Known failures
 
@@ -30,7 +35,7 @@ These fail with and without the stem cache, and predate the hot-swap work (check
 - `TrackMetadataExportTest.keepWithespaceKey`
 - `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`
 
-In the hot-swap suite, variant B fails G1 and G2 keylock narrowly. Variant A fails G1, G2 keylock, G8 and `SwapWithStemQuickEffects`.
+In the hot-swap measurements, variant B fails G1 and G2 keylock narrowly. Variant A fails G1, G2 keylock, G8 and `SwapWithStemQuickEffects`.
 
 ## Measuring time
 

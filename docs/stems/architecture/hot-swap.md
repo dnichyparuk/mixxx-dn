@@ -2,7 +2,7 @@
 
 # Hot-swap: stems on a playing deck
 
-Status on 2026-12-15: variant B was chosen, on condition that a listening test finds no clicks. It is a prototype behind `[Stems],upmix_originals`, off by default. The seven defects of the code review are fixed (report, section 12), with the limits listed below. The listening test is still open. Numbers: [variant B report](../reports/phase2-variant-b-report.md).
+Status on 2026-12-16: variant B was chosen, on condition that a listening test finds no clicks. **Nobody has listened to it yet, so it is not accepted.** It sits behind `[Stems],hot_swap` (Preferences > Stems, "Prepare decks for adding stems while they play"), off by default. Until the coordinator (P2-4) exists, only the debug control starts a swap. The seven defects of the code review are fixed (report, section 12), with the limits listed below. Numbers: [variant B report](../reports/phase2-variant-b-report.md).
 
 ## The problem
 
@@ -19,15 +19,22 @@ Upstream plays a stereo deck and a stem deck on different paths. The channel EQ 
 ## How B works
 
 1. With the preference on, every original on a primary deck takes the stem path of `ChannelMixer` as a single sub-channel. The EQ is then in the same place before and after.
-2. `prepare()` refuses if the preference is off, because the swap would then move the EQ. Otherwise it opens the stem file in a second reader and warms up a second, 8-channel scaler set outside the engine thread.
+2. `prepare()` refuses if the preference is off, because the swap would then move the EQ. Otherwise it opens the stem file in a second reader and resets a second, 8-channel scaler set outside the engine thread. Creating both and using the scalers for the first time is the slow part, `prepareChain()`. It runs once per deck, as soon as a swap becomes likely: when a deck job is queued, and when a stereo deck has cached stems ready. Changing the keylock engine or the sample rate makes it necessary again; `prepare()` then makes up for it.
 3. The GUI thread fills the second reader around the play position. The engine swaps only when the position lies in a part that is known to be cached; playback never waits for it. The swap also waits while a slip release, a sync request, a seek or a saved jump is in progress.
 4. At the swap the engine exchanges reader and scaler pointers. With keylock off, the original fades to the filtered stems over 50 ms. With keylock on, one buffer is crossfaded, as a seek does.
 5. Controls such as `stem_count` change only after the swap. About 0.1 s later the first reader is emptied.
-6. The GUI thread adds the stem information to the track for the swap, and removes it when the swap is aborted.
+6. Loading the second reader adds the stem information to the track, as every load of cached stems does. `StemSwapOwner`, outside the engine class, removes it when the swap is aborted.
+
+The preference is read when a deck is created and when Preferences are applied. It counts from the next load, because a track that is already playing is not on the stem path.
+
+## Developer mode
+
+Only with `--developer`: the control `[ChannelN],stem_swap_debug`, which swaps the loaded track, and the log line `STEMSWAP committed` with the measured times. `latency_ms` starts when `prepare()` is done; add `prepare_us`, and `chain_setup_us` if the chain was not prepared before. Both belong to `StemSwapOwner`, which P2-4 will replace.
 
 ## Known limits
 
-- **`prepare()` still runs on the GUI thread** and can take about 0.1 s. It has to move to a worker.
+- **`prepareChain()` and `prepare()` run on the GUI thread.** Measured on the development computer: `prepareChain()` 46 to 52 ms with RubberBand R2 and 8 to 11 ms with R3 (median; maximum 73 ms), `prepare()` after it about 1 ms (maximum 3.6 ms). `prepare()` takes less than one screen frame, so there is no worker. The waveforms can stall for that time, the sound does not.
+- **Buffers below 1024 frames have no limit.** P2-D26 and P2-D31 set one for 1024 frames only. The reason is that a swap costs less than a seek with keylock, which upstream allows at any size. But at 256 frames R3 exceeded one period in 6 of 8 swaps at 48 kHz and 1 of 8 at 44.1 kHz.
 - **With keylock, stem QuickEffects begin at once.** Three gradual starts failed their limits (P2-D35, P2-D36). A 50 ms crossfade mixes two separately stretched signals with unrelated phases, so it dips. Fading the effect in on the stems alone does not dip but adds steps. A level compensation removes most dips and adds steps of its own.
 - **With keylock off** the 50 ms crossfade works, also when the stems do not sum to the mix. See [generation.md](../technical/generation.md#stem-sum).
 - **Audio of the original can end early** if another track is loaded during the 50 ms.
