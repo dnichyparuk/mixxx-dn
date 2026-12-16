@@ -234,7 +234,7 @@ TEST_F(StemTrackMenuAdapterTest, ActionsDisabledWithoutService) {
     for (const auto* pAction : pAdapter->actions()) {
         actionCount += pAction->isSeparator() ? 0 : 1;
     }
-    ASSERT_EQ(6, actionCount);
+    ASSERT_EQ(7, actionCount);
     pAdapter->updateForTracks(trackRefs());
     EXPECT_FALSE(pAdapter->isEnabled());
     EXPECT_FALSE(pAdapter->generateAction()->isEnabled());

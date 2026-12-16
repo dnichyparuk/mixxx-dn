@@ -237,6 +237,7 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
           m_trackLookup(lookupInGlobalTrackCache),
           m_pRegistry(std::make_shared<StemGeneratorRegistry>()),
           m_pWorker(std::make_unique<StemGenerationWorker>(&m_cacheManager, m_pRegistry)),
+          m_pExporter(std::make_unique<StemExporter>()),
           m_pScheduler(std::make_unique<StemGenerationScheduler>(
                   &m_cacheManager, m_pWorker.get())) {
     m_cacheManager.index()->setEnabled(m_pConfig->getValue(kUseCachedStemsConfigKey, true));
@@ -269,6 +270,7 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
 
 StemService::~StemService() {
     DEBUG_ASSERT(instance() != this);
+    m_pExporter->shutdown();
     // Joins the worker before the state used by persistPendingState() goes.
     m_pScheduler->stop();
 }
@@ -322,6 +324,8 @@ void StemService::shutdown() {
     m_deckPlayProxies.clear();
     m_pNumDecksProxy.reset();
     m_pScheduler->bindToPlayerInfo(nullptr);
+    // Cancels a running export and joins its thread.
+    m_pExporter->shutdown();
     m_pScheduler->stop();
     flush();
 }
@@ -776,6 +780,47 @@ void StemService::setTrackBypassed(TrackId trackId, bool bypassed) {
 
 bool StemService::isTrackBypassed(TrackId trackId) const {
     return trackId.isValid() && m_cacheManager.index()->isBypassed(trackId);
+}
+
+StemExportPlan StemService::planExport(const TrackPointerList& tracks) const {
+    StemExportPlan plan;
+    for (const auto& pTrack : tracks) {
+        if (!pTrack || !pTrack->getId().isValid() ||
+                StemInfoImporter::hasStemFileExtension(pTrack->getLocation())) {
+            ++plan.withoutStems;
+            continue;
+        }
+        auto lookup = m_cacheManager.lookupForExport(pTrack->getLocation());
+        if (lookup.reason == StemCacheIndex::LookupReason::Stale) {
+            ++plan.changedOriginal;
+            continue;
+        }
+        if (lookup.reason != StemCacheIndex::LookupReason::Hit) {
+            ++plan.withoutStems;
+            continue;
+        }
+        StemExportItem item;
+        item.trackId = pTrack->getId();
+        item.rawName = exportBaseName(pTrack->getArtist(),
+                pTrack->getTitle(),
+                QFileInfo(pTrack->getLocation()).completeBaseName());
+        item.stemFilePath = std::move(lookup.stemFilePath);
+        item.codecProfile = lookup.entry.codecProfile;
+        item.lease = std::move(lookup.lease);
+        plan.items.append(std::move(item));
+    }
+    return plan;
+}
+
+bool StemService::startExport(StemExportRequest request, QString* pRefused) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    if (m_shutDown) {
+        if (pRefused) {
+            *pRefused = tr("Mixxx is closing.");
+        }
+        return false;
+    }
+    return m_pExporter->start(std::move(request), m_cacheManager.cacheDir(), pRefused);
 }
 
 bool StemService::regenerateStems(const TrackPointer& pTrack) {

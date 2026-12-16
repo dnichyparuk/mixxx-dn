@@ -435,6 +435,31 @@ StemCacheIndex::LookupResult StemCacheIndex::lookup(TrackId trackId,
     return result;
 }
 
+StemCacheIndex::LookupResult StemCacheIndex::lookupForExport(const QString& canonicalPath,
+        qint64 sourceSizeBytes,
+        qint64 sourceMtimeUtc) {
+    LookupResult result;
+    const QMutexLocker locker(&m_mutex);
+    bool stale = false;
+    for (const auto& binding : orderedBindingsLocked(canonicalPath)) {
+        if (!isEntryUsableLocked(binding.cacheKey)) {
+            continue;
+        }
+        if (binding.sourceSizeBytes != sourceSizeBytes ||
+                binding.sourceMtimeUtc != sourceMtimeUtc) {
+            stale = true;
+            continue;
+        }
+        result.binding = binding;
+        result.entry = m_entries.value(binding.cacheKey);
+        result.lease = acquireLeaseLocked(binding.cacheKey);
+        result.reason = LookupReason::Hit;
+        return result;
+    }
+    result.reason = stale ? LookupReason::Stale : LookupReason::NoBinding;
+    return result;
+}
+
 StemCacheStatus StemCacheIndex::status(TrackId trackId) const {
     const QMutexLocker locker(&m_mutex);
     return m_status.value(trackId);

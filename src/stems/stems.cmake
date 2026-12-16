@@ -43,6 +43,8 @@ if(STEM_CACHE)
   )
   set(
     STEM_CACHE_UI_SOURCES
+    src/stems/export/stemexporter.cpp
+    src/stems/ui/dlgstemexport.cpp
     src/stems/ui/stemtrackmenuadapter.cpp
     src/stems/ui/stemlibrarystatusadapter.cpp
     src/stems/ui/dlgprefstems.cpp
@@ -87,6 +89,7 @@ if(STEM_CACHE)
     src/test/stems/stemhotswap_rtprobe.cpp
     src/test/stems/stemhotswap_test.cpp
     src/test/stems/stemswapowner_test.cpp
+    src/test/stems/stemexport_test.cpp
     src/test/stems/stemhotswap_measure_test.cpp
   )
 

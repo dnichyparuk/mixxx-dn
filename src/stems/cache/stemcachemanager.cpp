@@ -232,6 +232,30 @@ StemCacheManager::LookupResult StemCacheManager::lookup(
     return result;
 }
 
+StemCacheManager::ExportLookupResult StemCacheManager::lookupForExport(
+        const QString& location) const {
+    ExportLookupResult result;
+    const QFileInfo fileInfo(location);
+    const QString canonicalPath = fileInfo.canonicalFilePath();
+    if (canonicalPath.isEmpty()) {
+        return result;
+    }
+    auto indexResult = m_pIndex->lookupForExport(canonicalPath, fileInfo.size(), mtimeUtc(fileInfo));
+    result.reason = indexResult.reason;
+    if (indexResult.reason != StemCacheIndex::LookupReason::Hit) {
+        return result;
+    }
+    result.stemFilePath = absolutePath(indexResult.entry.relativePath);
+    if (!QFileInfo::exists(result.stemFilePath)) {
+        // Releases the lease.
+        result.reason = StemCacheIndex::LookupReason::Deleted;
+        return result;
+    }
+    result.entry = std::move(indexResult.entry);
+    result.lease = std::move(indexResult.lease);
+    return result;
+}
+
 bool StemCacheManager::open() {
     QDir dir;
     if (!dir.mkpath(m_cacheDir) || !dir.mkpath(objectsDir()) || !dir.mkpath(tmpDir())) {

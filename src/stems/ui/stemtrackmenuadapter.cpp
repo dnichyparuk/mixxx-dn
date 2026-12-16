@@ -2,11 +2,13 @@
 #include "stems/ui/stemtrackmenuadapter.h"
 
 #include <QAction>
+#include <QApplication>
 
 #include "moc_stemtrackmenuadapter.cpp"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/ui/dlgstemexport.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
 #include "util/logger.h"
@@ -62,6 +64,12 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
             &QAction::triggered,
             this,
             &StemTrackMenuAdapter::slotDeleteCachedStems);
+    //: Opens a dialog to copy the cached stems of the track to a folder
+    m_pExportAction = make_parented<QAction>(tr("Export Stems..."), this);
+    connect(m_pExportAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotExportStems);
     addAction(m_pGenerateAction);
     addAction(m_pRegenerateAction);
     addAction(m_pCancelAction);
@@ -69,12 +77,14 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
     addAction(m_pLoadOriginalAction);
     addAction(m_pUseCachedStemsAction);
     addSeparator();
+    addAction(m_pExportAction);
     addAction(m_pDeleteAction);
     for (QAction* pAction : {m_pGenerateAction.get(),
                  m_pRegenerateAction.get(),
                  m_pCancelAction.get(),
                  m_pLoadOriginalAction.get(),
                  m_pUseCachedStemsAction.get(),
+                 m_pExportAction.get(),
                  m_pDeleteAction.get()}) {
         pAction->setEnabled(false);
     }
@@ -89,6 +99,7 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     bool canBypass = false;
     bool canUnbypass = false;
     bool canDelete = false;
+    bool canExport = false;
     StemService* const pService = StemService::instance();
     if (pService) {
         const StemGenerationScheduler* const pScheduler = pService->scheduler();
@@ -102,11 +113,12 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
             }
             const bool bypassed = pService->isTrackBypassed(trackId);
             canUnbypass |= bypassed;
+            const bool nativeStemFile = isNativeStemFile(trackRef.getLocation());
+            canExport |= !nativeStemFile && pService->hasCachedStems(trackId);
             if (pScheduler && pScheduler->isScheduled(trackId)) {
                 canCancel = true;
                 continue;
             }
-            const bool nativeStemFile = isNativeStemFile(trackRef.getLocation());
             if (pService->hasCachedStems(trackId)) {
                 canDelete = true;
                 canBypass |= !bypassed && !nativeStemFile;
@@ -121,6 +133,7 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     m_pCancelAction->setEnabled(canCancel);
     m_pLoadOriginalAction->setEnabled(canBypass);
     m_pUseCachedStemsAction->setEnabled(canUnbypass);
+    m_pExportAction->setEnabled(canExport);
     m_pDeleteAction->setEnabled(canDelete);
     setEnabled(pService != nullptr);
 }
@@ -183,6 +196,15 @@ void StemTrackMenuAdapter::slotCancelGeneration() {
             pService->scheduler()->cancelTrack(pTrack->getId());
         }
     }
+}
+
+void StemTrackMenuAdapter::slotExportStems() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !m_trackPointersProvider) {
+        return;
+    }
+    // The leases are taken now, at the click.
+    showStemExport(QApplication::activeWindow(), pService->planExport(m_trackPointersProvider()));
 }
 
 void StemTrackMenuAdapter::slotLoadOriginal() {

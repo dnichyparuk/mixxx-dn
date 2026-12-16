@@ -47,6 +47,7 @@ class StemTrackMenuAdapter : public QMenu {
     /// - Use Cached Stems: at least one track is bypassed.
     /// - Delete Cached Stems: at least one track has cached stems and no
     ///   generation job.
+    /// - Export Stems...: at least one track has cached stems.
     void updateForTracks(const QList<TrackRef>& trackRefs);
 
     QAction* generateAction() const {
@@ -63,6 +64,9 @@ class StemTrackMenuAdapter : public QMenu {
     }
     QAction* loadOriginalAction() const {
         return m_pLoadOriginalAction.get();
+    }
+    QAction* exportAction() const {
+        return m_pExportAction.get();
     }
     QAction* useCachedStemsAction() const {
         return m_pUseCachedStemsAction.get();
@@ -93,6 +97,7 @@ class StemTrackMenuAdapter : public QMenu {
     void slotCancelGeneration();
     void slotLoadOriginal();
     void slotUseCachedStems();
+    void slotExportStems();
 
   private:
     const TrackPointersProvider m_trackPointersProvider;
@@ -102,6 +107,7 @@ class StemTrackMenuAdapter : public QMenu {
     parented_ptr<QAction> m_pCancelAction;
     parented_ptr<QAction> m_pLoadOriginalAction;
     parented_ptr<QAction> m_pUseCachedStemsAction;
+    parented_ptr<QAction> m_pExportAction;
 };
 
 } // namespace stems

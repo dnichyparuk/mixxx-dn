@@ -176,6 +176,18 @@ class StemCacheManager final {
     /// holds a lease that pins the entry while it is alive.
     LookupResult lookup(TrackId trackId, const QString& location) const;
 
+    /// Export (P2-9): stats the original and returns the preferred entry with
+    /// a lease and the path of its stem file. Reason Hit, Stale (the original
+    /// has changed) or NoBinding. Also for a bypassed track or a disabled
+    /// cache. Never changes the index except for the lease. Any thread.
+    struct ExportLookupResult {
+        StemCacheIndex::LookupReason reason = StemCacheIndex::LookupReason::NoBinding;
+        StemCacheEntry entry;
+        QString stemFilePath;
+        std::shared_ptr<StemCacheLease> lease;
+    };
+    ExportLookupResult lookupForExport(const QString& location) const;
+
     /// OQ-10: the profile id (see StemCacheImportOptions::profileId()) that
     /// a lookup prefers; when it has no valid binding for a path, the most
     /// recently created valid entry of another profile is used. Any thread.

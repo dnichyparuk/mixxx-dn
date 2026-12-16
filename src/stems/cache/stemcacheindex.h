@@ -231,6 +231,15 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
             qint64 sourceMtimeUtc,
             qint64 nowUtc);
 
+    /// Export (P2-9): the preferred valid entry of the binding that matches
+    /// the original, with a lease. Unlike lookup() it ignores the enabled
+    /// and bypass state and leaves the access time and the confirmation
+    /// alone. `entry` and `lease` are valid for Hit; Stale means that only a
+    /// binding for another size or mtime exists.
+    LookupResult lookupForExport(const QString& canonicalPath,
+            qint64 sourceSizeBytes,
+            qint64 sourceMtimeUtc);
+
     // ---- status snapshot (GUI) ----
     StemCacheStatus status(TrackId trackId) const;
     /// For transient states (Queued, Generating, Error) set by the scheduler.
