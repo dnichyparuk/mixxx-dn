@@ -752,6 +752,7 @@ P2-D69 is not used.
 | P2-D91 | With a tool missing, the track menu searches again, at most every 5 seconds | WEAK |
 | P2-D92 | FLAC in MP4 is read by the FFmpeg source, Media Foundation is only the fallback (E27). Not under `__STEM_CACHE__`: an upstream bug, offered separately in P2-7 | STRONG |
 | P2-D93 | Media Foundation treats the requested number of channels as an upper limit (E27). Also an upstream bug | STRONG |
+| P2-D94 | MixTrack Go: ACAPELLA starts the generation, a second press never cancels, Shift + ACAPELLA does (user asked for the button; the cancel rule is ours) | WEAK |
 
 ### Decisions of the P2-9 implementation
 

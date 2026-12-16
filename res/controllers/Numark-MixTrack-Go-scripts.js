@@ -54,6 +54,16 @@ MixTrackGo.padModes = [
 // Stem order in the stem files: drums, bass, other (melody), vocals.
 MixTrackGo.VOCALS = 3;
 
+// Values of [ChannelN],stem_gen_state.
+MixTrackGo.GEN_NONE = 0;
+MixTrackGo.GEN_QUEUED = 2;
+MixTrackGo.GEN_RUNNING = 3;
+MixTrackGo.GEN_SWAPPING = 4;
+MixTrackGo.GEN_FAILED = 6;
+MixTrackGo.GEN_BATCH = 7;
+
+MixTrackGo.SHIFT_ACAPELLA = 0x47;
+
 // ---- life cycle ------------------------------------------------------------
 
 MixTrackGo.Deck = function(number) {
@@ -115,6 +125,11 @@ MixTrackGo.init = function() {
             // Keep "(e)": the script engine of Mixxx does not accept "catch {".
             deck.hasReadyControl = false;
         }
+        if (deck.hasReadyControl) {
+            engine.makeConnection(deck.group, "stem_gen_state", function() {
+                deck.updateStemLeds();
+            });
+        }
         engine.makeConnection(deck.group, "track_loaded", function(loaded) {
             // A new track starts without solo/acapella. The mutes are left to
             // Mixxx ("Reset stem controls on track load").
@@ -137,7 +152,7 @@ MixTrackGo.init = function() {
         MixTrackGo.blinkPhase = !MixTrackGo.blinkPhase;
         MixTrackGo.blinkTicks = (MixTrackGo.blinkTicks + 1) % 4;
         MixTrackGo.decks.forEach(function(deck) {
-            if (deck.selection !== null || deck.stemsReady()) {
+            if (deck.selection !== null || deck.stemsReady() || deck.stemsInProgress()) {
                 deck.updateStemLeds();
             }
         });
@@ -408,6 +423,16 @@ MixTrackGo.Deck.prototype.stemsReady = function() {
         engine.getValue(this.group, "stem_gen_ready") > 0;
 };
 
+MixTrackGo.Deck.prototype.genState = function() {
+    return this.hasReadyControl ? engine.getValue(this.group, "stem_gen_state") : -1;
+};
+
+// Stems for this deck are waiting, being made or being added.
+MixTrackGo.Deck.prototype.stemsInProgress = function() {
+    return [MixTrackGo.GEN_QUEUED, MixTrackGo.GEN_RUNNING, MixTrackGo.GEN_SWAPPING]
+        .includes(this.genState());
+};
+
 // Play position in seconds. The stem file can differ from the original in sample
 // rate and by a few samples in length, so fractions and samples do not match.
 MixTrackGo.Deck.prototype.seconds = function() {
@@ -451,24 +476,41 @@ MixTrackGo.Deck.prototype.finishStemReload = function() {
     engine.setValue(this.group, "playposition", saved.seconds / length);
 };
 
-// Asks Mixxx to add the stems while the deck plays. Nothing happens unless the
-// track was loaded with that option on (Preferences > Stems).
-MixTrackGo.Deck.prototype.addStemsWhilePlaying = function() {
+// Without stems this starts making them. If they are ready, it asks Mixxx to add
+// them while the deck plays; nothing happens then unless the track was loaded
+// with that option on (Preferences > Stems).
+MixTrackGo.Deck.prototype.generateOrAddStems = function() {
     engine.setValue(this.group, "stem_generate", 1);
     engine.setValue(this.group, "stem_generate", 0);
 };
 
-// Blinks while stems are ready. The first press gets them into the deck, after
-// that the button selects the vocals.
-MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed) {
-    if (pressed && deck.stemsReady()) {
+MixTrackGo.Deck.prototype.cancelStems = function() {
+    engine.setValue(this.group, "stem_gen_cancel", 1);
+    engine.setValue(this.group, "stem_gen_cancel", 0);
+};
+
+// With stems on the deck: vocals only. Without stems: starts making them, blinks
+// fast until they are there, then blinks slowly, and the next press gets them
+// into the deck. A second press does not cancel, only Shift + ACAPELLA does.
+MixTrackGo.acapella = MixTrackGo.button("acapella", function(deck, pressed, control) {
+    if (!pressed) {
+        return;
+    }
+    if (deck.stemCount() > 0) {
+        deck.toggleSelection([MixTrackGo.VOCALS]);
+    } else if (deck.stemsInProgress()) {
+        if (control === MixTrackGo.SHIFT_ACAPELLA) {
+            deck.cancelStems();
+        }
+    } else if (deck.stemsReady()) {
         if (engine.getValue(deck.group, "play")) {
-            deck.addStemsWhilePlaying();
+            deck.generateOrAddStems();
         } else {
             deck.reloadWithStems();
         }
-    } else if (pressed) {
-        deck.toggleSelection([MixTrackGo.VOCALS]);
+    } else if (control !== MixTrackGo.SHIFT_ACAPELLA && engine.getValue(deck.group, "track_loaded") &&
+            [MixTrackGo.GEN_NONE, MixTrackGo.GEN_FAILED, MixTrackGo.GEN_BATCH].includes(deck.genState())) {
+        deck.generateOrAddStems();
     }
 });
 
@@ -483,7 +525,9 @@ MixTrackGo.Deck.prototype.updateStemLeds = function() {
     const idle = hasStems ? MixTrackGo.LED_DIM : 0;
     const status = 0x90 + this.midiChannel;
     let acapella = this.isSelected([MixTrackGo.VOCALS]) ? MixTrackGo.LED_ON : idle;
-    if (this.stemsReady()) {
+    if (this.stemsInProgress()) {
+        acapella = MixTrackGo.blinkPhase ? MixTrackGo.LED_ON : 0;
+    } else if (this.stemsReady()) {
         // Half the speed of the pads during a solo.
         acapella = MixTrackGo.blinkTicks < 2 ? MixTrackGo.LED_ON : 0;
     }
