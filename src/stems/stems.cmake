@@ -52,6 +52,7 @@ if(STEM_CACHE)
     STEM_CACHE_SERVICE_SOURCES
     src/stems/stemservice.cpp
     src/stems/stemdeckcontrols.cpp
+    src/stems/stemswapowner.cpp
     src/stems/scheduler/stemreverifier.cpp
   )
   set(
@@ -84,7 +85,8 @@ if(STEM_CACHE)
     src/test/stems/dlgprefstems_test.cpp
     src/test/stems/stemproviderselftest_test.cpp
     src/test/stems/stemhotswap_rtprobe.cpp
-    src/test/stems/stemhotswap_spike_test.cpp
+    src/test/stems/stemhotswap_test.cpp
+    src/test/stems/stemhotswap_measure_test.cpp
   )
 
   target_sources(

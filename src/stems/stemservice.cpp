@@ -18,6 +18,7 @@
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemdeckcontrols.h"
+#include "stems/stemswapowner.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "track/globaltrackcache.h"
 #include "track/steminfoimporter.h"
@@ -312,6 +313,9 @@ void StemService::shutdown() {
         // Only disconnected: controllers are closed later.
         m_pDeckControls->disconnectAll();
     }
+    if (m_pSwapOwner) {
+        m_pSwapOwner->disconnectAll();
+    }
     m_deckPlayProxies.clear();
     m_pNumDecksProxy.reset();
     m_pScheduler->bindToPlayerInfo(nullptr);
@@ -328,6 +332,7 @@ void StemService::bindToPlayers() {
     m_pScheduler->bindToPlayerInfo(&PlayerInfo::instance());
     if (!m_pDeckControls) {
         m_pDeckControls = std::make_unique<StemDeckControls>(this, m_pConfig);
+        m_pSwapOwner = std::make_unique<StemSwapOwner>();
     }
     // R9: decks only, rebuilt when the deck count changes.
     if (!m_pNumDecksProxy) {
@@ -354,6 +359,7 @@ void StemService::rebuildDeckPlayProxies() {
         });
         m_deckPlayProxies.push_back(std::move(pProxy));
     }
+    m_pSwapOwner->setNumDecks(numDecks);
     m_pDeckControls->setNumDecks(numDecks);
     updateAutoPause();
 }

@@ -34,6 +34,7 @@ class StemGenerationScheduler;
 class StemGeneratorRegistry;
 class StemDeckControls;
 class StemLibraryStatusAdapter;
+class StemSwapOwner;
 struct StemReverifyResult;
 
 /// Lifecycle owner of the generated stems cache and the IStemResolver that
@@ -449,6 +450,7 @@ class StemService : public QObject, public IStemResolver {
     std::unique_ptr<StemLibraryStatusAdapter> m_pStatusAdapter;
     /// From bindToPlayers() on.
     std::unique_ptr<StemDeckControls> m_pDeckControls;
+    std::unique_ptr<StemSwapOwner> m_pSwapOwner;
 };
 
 } // namespace stems

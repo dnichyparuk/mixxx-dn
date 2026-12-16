@@ -12,11 +12,11 @@
 
 #include "audio/types.h"
 #include "engine/cachingreader/cachingreader.h"
+#include "preferences/configobject.h"
 #include "track/track_decl.h"
 #include "util/samplebuffer.h"
 
 class ControlProxy;
-class ControlPushButton;
 class CueControl;
 class EngineBuffer;
 class EngineBufferScale;
@@ -25,14 +25,13 @@ class EngineWorkerScheduler;
 class LoopingControl;
 class ReadAheadManager;
 
-/// Spike P2-0 of the Phase 2 plan (docs/stems/plans/phase2-implementation-plan.md,
-/// sections 4 and 6.1): a second read chain for a primary deck, swapped by
+/// Hot-swap (docs/stems/architecture/hot-swap.md): a second read chain for a primary deck, swapped by
 /// pointer on the engine thread. A chain is a set of scalers with their own
 /// read-ahead manager.
 ///
 /// Threads:
-/// - GUI: install(), prepare(), cancel(), poll(), loadRequested(),
-///   keylockEngineChanged().
+/// - GUI: install(), prepareChain(), prepare(), cancel(), poll(),
+///   loadRequested(), keylockEngineChanged().
 /// - reader A worker or GUI, while EngineBuffer::m_pause is held:
 ///   trackChanging().
 /// - reader B worker: the two private slots.
@@ -59,6 +58,10 @@ class ReadAheadManager;
 ///
 /// At the swap the original keeps playing through its own chain for a short
 /// time and fades out while the stems fade in (P2-D34).
+///
+/// The stem info of the Track is not handled here. The load into reader B
+/// publishes it, as every load of cached stems does. The signals tell the owner
+/// of the swaps (StemSwapOwner) when it has to be taken back.
 class EngineBufferStemSwap : public QObject {
     Q_OBJECT
   public:
@@ -76,8 +79,14 @@ class EngineBufferStemSwap : public QObject {
         Failed = 7,
     };
 
-    /// Measurements for the spike, written by the engine thread.
+    /// Measurements. Written by the engine thread, except for the first group.
     struct Stats {
+        /// Duration of the last one-time part, see prepareChain().
+        std::atomic<qint64> chainSetupNs{0};
+        std::atomic<int> chainSetups{0};
+        /// Duration of the last prepare() without a one-time part in it.
+        std::atomic<qint64> prepareNs{0};
+        /// When the last prepare() was done.
         std::atomic<qint64> lastDeckProcessNs{0};
         std::atomic<qint64> lastHookNs{0};
         std::atomic<qint64> maxHookNs{0};
@@ -179,9 +188,11 @@ class EngineBufferStemSwap : public QObject {
     /// their crossfade dips more than a swap within one buffer (P2-D34).
     static constexpr int kDefaultKeylockFadeMs = 0;
 
-    /// The preference `[Stems],upmix_originals`, default off: originals take
-    /// the stem path (variant B). The key keeps its name from the spike. It is
-    /// read when a deck is constructed and applies to the next load.
+    /// The preference, default off (P2-D33): originals take the stem path
+    /// (variant B), so that their stems can be swapped in.
+    static const ConfigKey kHotSwapConfigKey;
+    /// Applies to the next load. Read from the preference when a deck is
+    /// constructed.
     static void setOriginalsOnStemPath(bool enabled) {
         s_originalsOnStemPath.store(enabled);
     }
@@ -198,7 +209,23 @@ class EngineBufferStemSwap : public QObject {
     EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pDeck);
     ~EngineBufferStemSwap() override;
 
-    // ---- API for the coordinator (P2-4) and the spike tests, GUI thread ----
+    // ---- API for the owner of the swaps and the tests, GUI thread ----
+
+    /// All primary decks.
+    static const std::vector<EngineBufferStemSwap*>& instances() {
+        return s_instances;
+    }
+    /// Null if there is no such primary deck.
+    static EngineBufferStemSwap* forGroup(const QString& group);
+    const QString& group() const;
+
+    /// The part of prepare() that is needed once: creates reader B and the
+    /// standby scalers and uses the scalers for the first time. Call it when a
+    /// swap is likely; prepare() makes up for it. Does nothing if it has been
+    /// done, or if the deck cannot swap. A change of the keylock engine or the
+    /// sample rate of the sound device makes it necessary again.
+    void prepareChain();
+    bool isChainPrepared() const;
 
     /// Starts a swap of the loaded stereo track to the 8 channel source that
     /// reader B opens for pStemTrack (normally the loaded track itself,
@@ -211,8 +238,7 @@ class EngineBufferStemSwap : public QObject {
     /// Called by a timer while a swap is in flight; tests call it directly.
     /// Fills reader B and hands it to the engine, finishes a committed swap
     /// (writes stem_count, unloads reader A), handles failures and the timeout.
-    /// After an abort or a revert it unloads reader B and takes back the stem
-    /// info that the load has published.
+    /// After an abort or a revert it unloads reader B.
     void poll();
 
     State state() const {
@@ -248,6 +274,27 @@ class EngineBufferStemSwap : public QObject {
     bool isFinalized() const {
         return m_finalized.load();
     }
+    /// The track of a swap in flight.
+    const TrackPointer& swapTrack() const {
+        return m_pSwapTrack;
+    }
+    /// A track is on its way into this deck.
+    bool isLoading() const;
+    /// Reader B is loading, possibly for a swap that has been aborted.
+    bool isStemLoadRunning() const {
+        return m_loadInFlight.load(std::memory_order_acquire);
+    }
+    /// The deck plays this track from stems.
+    bool playsStemsOf(const TrackPointer& pTrack) const;
+
+  signals:
+    /// Reader B starts to load the track, which publishes its stem info.
+    void stemLoadStarted(TrackPointer pTrack);
+    /// The swap is complete and the deck plays the stems of the track.
+    void swapFinished(TrackPointer pTrack);
+    /// No swap is in flight, after an abort, a revert or an aborted load. Can
+    /// come more than once.
+    void swapIdle();
 
   private slots:
     void slotReaderBLoaded(TrackPointer pTrack,
@@ -255,7 +302,6 @@ class EngineBufferStemSwap : public QObject {
             mixxx::audio::ChannelCount trackChannelCount,
             mixxx::audio::FramePos trackNumFrame);
     void slotReaderBLoadFailed(TrackPointer pTrack, const QString& reason);
-    void slotDebugTrigger(double value);
 
   private:
     struct ScalerSet {
@@ -283,9 +329,14 @@ class EngineBufferStemSwap : public QObject {
     void publishHints(const HintVector& hintList);
 
     // GUI thread
+    bool canSwap() const;
     void ensureChain();
-    void configureStandby(mixxx::audio::SampleRate sampleRate);
-    void primeStandby(EngineBufferScale* pScale);
+    /// ensureChain(), and the first use of the standby scalers unless it has
+    /// been done. With the standby set locked.
+    void setUpStandby(mixxx::audio::SampleRate sampleRate);
+    void warmUpStandby(EngineBufferScale* pScale);
+    /// With the standby set locked.
+    void resetStandby();
     void applyKeylockOptions(EngineBufferScale* pRB) const;
     void storeKeylockKind();
     bool lockStandbyForGui();
@@ -300,11 +351,6 @@ class EngineBufferStemSwap : public QObject {
     /// Reader A after a swap. Returns false while it still has to be unloaded.
     bool retireReaderA();
     void finalize();
-    bool isLoading() const;
-    /// Decides what happens to the stem info that the load into reader B has
-    /// published on the track, when no swap has come of it. Returns false if
-    /// that cannot be decided yet.
-    bool releaseStemTrack();
 
     // any thread
     /// Returns true if this call has aborted a swap.
@@ -412,20 +458,17 @@ class EngineBufferStemSwap : public QObject {
     std::atomic<bool> m_finalized{false};
 
     // GUI thread
+    // The 8 channel set that setUpStandby() has used, and its sample rate.
+    ScalerSet m_warmSet;
+    mixxx::audio::SampleRate m_warmSampleRate;
     TrackPointer m_pSwapTrack;
-    // The last track that went to reader B, until the swap is finished or the
-    // stem info is taken back.
-    TrackPointer m_pStemTrack;
     bool m_loadStarted = false;
     bool m_readerBOccupied = false;
     qint64 m_retireSinceNs = 0;
     // 0: nothing to unload.
     qint64 m_retireReaderASinceNs = 0;
     int m_timeoutMs = 10000;
-    double m_overloadAtPrepare = 0.0;
     QTimer m_pollTimer;
-    std::unique_ptr<ControlPushButton> m_pDebugTrigger;
-    std::unique_ptr<ControlProxy> m_pOverloadCount;
     std::unique_ptr<ControlProxy> m_pSampleRate;
     std::unique_ptr<ControlProxy> m_pKeylockEngine;
 

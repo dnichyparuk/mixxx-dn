@@ -9,7 +9,6 @@
 #include <numbers>
 
 #include "control/controlproxy.h"
-#include "control/controlpushbutton.h"
 #include "engine/bufferscalers/enginebufferscalelinear.h"
 #include "engine/bufferscalers/enginebufferscalest.h"
 #include "engine/cachingreader/cachingreaderchunk.h"
@@ -20,7 +19,6 @@
 #include "engine/readaheadmanager.h"
 #include "engine/sync/syncable.h"
 #include "moc_enginebufferstemswap.cpp"
-#include "track/steminfoimporter.h"
 #include "track/track.h"
 #include "util/defs.h"
 #include "util/logger.h"
@@ -204,6 +202,23 @@ class EngineBufferStemSwap::SwapReadAheadManager : public ReadAheadManager {
 // ---------------------------------------------------------------------------
 
 // static
+const ConfigKey EngineBufferStemSwap::kHotSwapConfigKey =
+        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("hot_swap"));
+
+// static
+EngineBufferStemSwap* EngineBufferStemSwap::forGroup(const QString& group) {
+    const auto it = std::find_if(
+            s_instances.begin(), s_instances.end(), [&group](const auto* pSwap) {
+                return pSwap->group() == group;
+            });
+    return it == s_instances.end() ? nullptr : *it;
+}
+
+const QString& EngineBufferStemSwap::group() const {
+    return m_pBuffer->m_group;
+}
+
+// static
 void EngineBufferStemSwap::install(EngineBuffer* pBuffer, EngineDeck* pDeck) {
     VERIFY_OR_DEBUG_ASSERT(pBuffer && pDeck && !pBuffer->m_pStemSwap) {
         return;
@@ -215,8 +230,7 @@ void EngineBufferStemSwap::install(EngineBuffer* pBuffer, EngineDeck* pDeck) {
         pDeck->m_stemBuffer.clear();
     }
     pBuffer->m_pStemSwap = std::make_unique<EngineBufferStemSwap>(pBuffer, pDeck);
-    setOriginalsOnStemPath(pDeck->m_pConfig->getValue(
-            ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("upmix_originals")), false));
+    setOriginalsOnStemPath(pDeck->m_pConfig->getValue(kHotSwapConfigKey, false));
 }
 
 // static
@@ -405,7 +419,13 @@ bool EngineBufferStemSwap::hint(EngineBuffer* pBuffer, const HintVector& hintLis
 // static
 void EngineBufferStemSwap::keylockEngineChanged(EngineBuffer* pBuffer) {
     EngineBufferStemSwap* pSwap = pBuffer->m_pStemSwap.get();
-    if (!pSwap || !pSwap->m_chainReady.load() || pBuffer->m_bScalerOverride) {
+    if (!pSwap) {
+        return;
+    }
+    // EngineBuffer has set up the RubberBand scaler of the active set again,
+    // which may be the one with 8 channels.
+    pSwap->m_warmSet = {};
+    if (!pSwap->m_chainReady.load() || pBuffer->m_bScalerOverride) {
         return;
     }
     pSwap->storeKeylockKind();
@@ -482,17 +502,6 @@ EngineBufferStemSwap::EngineBufferStemSwap(EngineBuffer* pBuffer, EngineDeck* pD
     m_pollTimer.setInterval(kPollIntervalMs);
     connect(&m_pollTimer, &QTimer::timeout, this, &EngineBufferStemSwap::poll);
 
-    // Spike debug trigger for the manual test on the real setup: pressing
-    // it prepares a swap of the loaded track (see the spike report).
-    m_pDebugTrigger = std::make_unique<ControlPushButton>(
-            ConfigKey(pBuffer->m_group, QStringLiteral("stem_swap_debug")));
-    connect(m_pDebugTrigger.get(),
-            &ControlObject::valueChanged,
-            this,
-            &EngineBufferStemSwap::slotDebugTrigger);
-
-    m_pOverloadCount = std::make_unique<ControlProxy>(
-            QStringLiteral("[App]"), QStringLiteral("audio_latency_overload_count"), this);
     m_pSampleRate = std::make_unique<ControlProxy>(
             QStringLiteral("[App]"), QStringLiteral("samplerate"), this);
     m_pKeylockEngine = std::make_unique<ControlProxy>(
@@ -586,50 +595,91 @@ void EngineBufferStemSwap::storeKeylockKind() {
             EngineBuffer::KeylockEngine::SoundTouch);
 }
 
-void EngineBufferStemSwap::configureStandby(mixxx::audio::SampleRate sampleRate) {
-    applyKeylockOptions(m_standby.pRB);
+bool EngineBufferStemSwap::isChainPrepared() const {
+    const auto isWarm = [this](const EngineBufferScale* pScale, const EngineBufferScale* pWarm) {
+        return pScale == pWarm &&
+                (!pScale ||
+                        (pScale->getOutputSignal().getChannelCount() ==
+                                        mixxx::audio::ChannelCount::stem() &&
+                                pScale->getOutputSignal().getSampleRate() == m_warmSampleRate));
+    };
+    return m_chainReady.load() && m_warmSet.pLinear &&
+            m_warmSampleRate == mixxx::audio::SampleRate::fromDouble(m_pSampleRate->get()) &&
+            isWarm(m_standby.pLinear, m_warmSet.pLinear) &&
+            isWarm(m_standby.pST, m_warmSet.pST) && isWarm(m_standby.pRB, m_warmSet.pRB);
+}
+
+void EngineBufferStemSwap::prepareChain() {
+    if (isChainPrepared() || state() != State::Idle || isLoading() || !canSwap() ||
+            !lockStandbyForGui()) {
+        return;
+    }
+    // Only the GUI thread leaves Idle in the direction of a swap, and the engine
+    // does not exchange the sets while they are locked.
+    setUpStandby(mixxx::audio::SampleRate::fromDouble(m_pSampleRate->get()));
+    unlockStandbyForGui();
+}
+
+void EngineBufferStemSwap::setUpStandby(mixxx::audio::SampleRate sampleRate) {
+    if (isChainPrepared()) {
+        return;
+    }
+    const qint64 start = nowNs();
+    ensureChain();
     const auto stem = mixxx::audio::ChannelCount::stem();
+    // Sets RubberBand up again, also if the options have not changed.
+    applyKeylockOptions(m_standby.pRB);
     m_standby.pLinear->setSignal(sampleRate, stem);
     m_standby.pST->setSignal(sampleRate, stem);
     if (m_standby.pRB) {
         m_standby.pRB->setSignal(sampleRate, stem);
     }
-    // Reset the standby set here, off the engine thread: a RubberBand reset
-    // starts and waits for its worker pool and R3 allocates (G1). The set
-    // is not used by the engine until the commit.
-    m_standby.pLinear->clear();
+    warmUpStandby(m_standby.pST);
+    if (m_standby.pRB) {
+        warmUpStandby(m_standby.pRB);
+    }
+    m_warmSet = m_standby;
+    m_warmSampleRate = sampleRate;
+    m_stats.chainSetupNs.store(nowNs() - start);
+    m_stats.chainSetups.fetch_add(1);
+}
+
+void EngineBufferStemSwap::warmUpStandby(EngineBufferScale* pScale) {
+    // Render some silence: R3 sets up its transforms and SoundTouch grows its
+    // buffers when they are used for the first time.
+    constexpr SINT kWarmUpFrames = 4096;
+    const SINT samples = kWarmUpFrames * mixxx::audio::ChannelCount::stem();
+    mixxx::SampleBuffer warmUp(samples);
+    double tempo = 1.04;
+    double pitch = 0.98;
+    pScale->setScaleParameters(1.0, &tempo, &pitch);
+    m_pStandbyReadAhead->setSilence(true);
+    pScale->scaleBuffer(warmUp.data(), samples);
+    m_pStandbyReadAhead->setSilence(false);
+}
+
+void EngineBufferStemSwap::resetStandby() {
+    // Here, off the engine thread: a RubberBand reset starts and waits for its
+    // worker pool and R3 allocates (G1). The set is not used by the engine until
+    // the commit.
     m_primedParameters.baseRate.store(m_engineParameters.baseRate.load());
     m_primedParameters.tempo.store(m_engineParameters.tempo.load());
     m_primedParameters.pitch.store(m_engineParameters.pitch.load());
-    primeStandby(m_standby.pST);
-    if (m_standby.pRB) {
-        primeStandby(m_standby.pRB);
+    m_standby.pLinear->clear();
+    for (EngineBufferScale* const pScale : {m_standby.pST, m_standby.pRB}) {
+        if (!pScale) {
+            continue;
+        }
+        // The padding that clear() feeds depends on the parameters. With those
+        // of the deck the set is in the state that a seek would leave.
+        double tempo = m_primedParameters.tempo.load();
+        double pitch = m_primedParameters.pitch.load();
+        const double baseRate = m_primedParameters.baseRate.load();
+        if (baseRate > 0 && pitch != 0.0) {
+            pScale->setScaleParameters(baseRate, &tempo, &pitch);
+        }
+        pScale->clear();
     }
-}
-
-void EngineBufferStemSwap::primeStandby(EngineBufferScale* pScale) {
-    {
-        // Render some silence first: R3 sets up its transforms and SoundTouch
-        // grows its buffers when they are used for the first time.
-        constexpr SINT kWarmUpFrames = 4096;
-        const SINT samples = kWarmUpFrames * mixxx::audio::ChannelCount::stem();
-        mixxx::SampleBuffer warmUp(samples);
-        double tempo = 1.04;
-        double pitch = 0.98;
-        pScale->setScaleParameters(1.0, &tempo, &pitch);
-        m_pStandbyReadAhead->setSilence(true);
-        pScale->scaleBuffer(warmUp.data(), samples);
-        m_pStandbyReadAhead->setSilence(false);
-    }
-    // The padding that clear() feeds depends on the parameters. With those of
-    // the deck the set is in the state that a seek would leave.
-    double tempo = m_primedParameters.tempo.load();
-    double pitch = m_primedParameters.pitch.load();
-    const double baseRate = m_primedParameters.baseRate.load();
-    if (baseRate > 0 && pitch != 0.0) {
-        pScale->setScaleParameters(baseRate, &tempo, &pitch);
-    }
-    pScale->clear();
 }
 
 bool EngineBufferStemSwap::lockStandbyForGui() {
@@ -675,9 +725,6 @@ void EngineBufferStemSwap::startLoad() {
         // An aborted load is still running. poll() tries again.
         return;
     }
-    if (m_pStemTrack != m_pSwapTrack && !releaseStemTrack()) {
-        return;
-    }
     // Take the status messages of the last track before the state of the
     // reader changes.
     m_pReaderB->process();
@@ -685,7 +732,8 @@ void EngineBufferStemSwap::startLoad() {
     m_loadStarted = true;
     m_readerBOccupied = true;
     m_retireSinceNs = 0;
-    m_pStemTrack = m_pSwapTrack;
+    // Before the worker can publish the stem info.
+    emit stemLoadStarted(m_pSwapTrack);
     m_pReaderB->newTrack(m_pSwapTrack);
 }
 
@@ -693,32 +741,9 @@ bool EngineBufferStemSwap::isLoading() const {
     return m_loadRequested.load() || m_pBuffer->m_iTrackLoading.loadAcquire() != 0;
 }
 
-bool EngineBufferStemSwap::releaseStemTrack() {
-    if (!m_pStemTrack) {
-        return true;
-    }
-    if (m_loadInFlight.load(std::memory_order_acquire) ||
-            std::any_of(s_instances.begin(), s_instances.end(), [](const auto* pSwap) {
-                return pSwap->isLoading();
-            })) {
-        // The load publishes the stem info. If it is one into a deck, it may be
-        // of the same track and play its stems, which shows only at its end.
-        return false;
-    }
-    // Two decks can have the same track. This deck can as well, if the track has
-    // been loaded again and plays its stems now.
-    const bool inUse = std::any_of(
-            s_instances.begin(), s_instances.end(), [this](const auto* pSwap) {
-                return (pSwap != this && pSwap->m_pStemTrack == m_pStemTrack) ||
-                        (pSwap->m_pBuffer->m_channelCount == mixxx::audio::ChannelCount::stem() &&
-                                pSwap->m_pBuffer->getLoadedTrack() == m_pStemTrack);
-            });
-    if (!inUse && !mixxx::StemInfoImporter::hasStemFileExtension(m_pStemTrack->getLocation())) {
-        // R5: the deck still plays stereo.
-        m_pStemTrack->setResolvedStemInfo({});
-    }
-    m_pStemTrack.reset();
-    return true;
+bool EngineBufferStemSwap::playsStemsOf(const TrackPointer& pTrack) const {
+    return m_pBuffer->m_channelCount == mixxx::audio::ChannelCount::stem() &&
+            m_pBuffer->getLoadedTrack() == pTrack;
 }
 
 bool EngineBufferStemSwap::retireReaderA() {
@@ -827,17 +852,18 @@ void EngineBufferStemSwap::prewarm() {
 // GUI API
 // ---------------------------------------------------------------------------
 
+bool EngineBufferStemSwap::canSwap() const {
+    return !m_pBuffer->m_bScalerOverride && m_pScheduler && m_pBuffer->isTrackLoaded() &&
+            m_pBuffer->m_channelCount == mixxx::audio::ChannelCount::stereo() &&
+            (m_originalOnStemPath.load() || s_swapOffStemPathAllowed.load());
+}
+
 bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
     EngineBuffer& eb = *m_pBuffer;
-    if (!pStemTrack || eb.m_bScalerOverride || !m_pScheduler) {
+    if (!pStemTrack || !canSwap()) {
         return false;
     }
-    if (!eb.isTrackLoaded() || eb.m_channelCount != mixxx::audio::ChannelCount::stereo()) {
-        return false;
-    }
-    if (!m_originalOnStemPath.load() && !s_swapOffStemPathAllowed.load()) {
-        return false;
-    }
+    const qint64 start = nowNs();
     // Leave Idle or Failed. The engine may hold EngineBusy for a moment
     // while it reselects the scalers.
     bool entered = false;
@@ -855,19 +881,25 @@ bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
     if (!entered) {
         return false;
     }
-    const auto sampleRate = mixxx::audio::SampleRate::fromDouble(m_pSampleRate->get());
-    ensureChain();
     // The engine does not touch the standby set outside Idle and
-    // RevertRequested, so it can be (re)configured here without the
-    // handshake. Allocations are allowed on this thread.
-    configureStandby(sampleRate);
+    // RevertRequested. But a load that starts now aborts the swap, and then the
+    // engine may exchange the sets.
+    if (!lockStandbyForGui()) {
+        abortPending();
+        return false;
+    }
+    const int setupsBefore = m_stats.chainSetups.load();
+    setUpStandby(mixxx::audio::SampleRate::fromDouble(m_pSampleRate->get()));
+    resetStandby();
+    unlockStandbyForGui();
+    const qint64 setupNs =
+            m_stats.chainSetups.load() != setupsBefore ? m_stats.chainSetupNs.load() : 0;
     resetStemControlsIfConfigured();
 
     m_expectedSampleRate.store(eb.m_pTrackSampleRate->get());
     m_expectedFrames.store(eb.getTrackEndPosition().value());
     m_pSwapTrack = pStemTrack;
     m_finalized.store(false);
-    m_overloadAtPrepare = m_pOverloadCount->get();
     m_stats.prepareTimeNs.store(nowNs());
     m_stats.prewarmTimeNs.store(0);
     m_stats.swapTimeNs.store(0);
@@ -875,6 +907,7 @@ bool EngineBufferStemSwap::prepare(const TrackPointer& pStemTrack) {
     m_loadStarted = false;
     startLoad();
     m_pollTimer.start();
+    m_stats.prepareNs.store(nowNs() - start - setupNs);
     kLogger.info() << eb.m_group << "stem swap prepared for" << pStemTrack->getLocation();
     return true;
 }
@@ -887,7 +920,7 @@ bool EngineBufferStemSwap::abortPending() {
         }
         if (m_state.testAndSetOrdered(static_cast<int>(state), static_cast<int>(State::Idle))) {
             m_stats.aborts.fetch_add(1);
-            // The GUI thread unloads reader B and takes back the stem info.
+            // The GUI thread unloads reader B.
             QMetaObject::invokeMethod(
                     this, &EngineBufferStemSwap::poll, Qt::QueuedConnection);
             return true;
@@ -938,12 +971,12 @@ void EngineBufferStemSwap::poll() {
         // still plays it.
         m_retireReaderASinceNs = 0;
         m_pSwapTrack.reset();
-        const bool released = releaseStemTrack();
-        if (retireReaderB() && released) {
+        if (retireReaderB()) {
             m_pollTimer.stop();
         } else if (!m_pollTimer.isActive()) {
             m_pollTimer.start();
         }
+        emit swapIdle();
         return;
     }
     }
@@ -986,9 +1019,8 @@ void EngineBufferStemSwap::poll() {
 
 void EngineBufferStemSwap::finalize() {
     m_finalized.store(true);
-    // The deck plays the stems, so the track keeps its stem info.
+    const TrackPointer pTrack = std::move(m_pSwapTrack);
     m_pSwapTrack.reset();
-    m_pStemTrack.reset();
     // The engine does not hint reader A any more, see hint().
     m_retireReaderASinceNs = nowNs();
     if (m_pDeck->m_pStemCount) {
@@ -999,34 +1031,7 @@ void EngineBufferStemSwap::finalize() {
         applyKeylockOptions(m_standby.pRB);
         unlockStandbyForGui();
     }
-    const qint64 latencyMs =
-            (m_stats.swapTimeNs.load() - m_stats.prepareTimeNs.load()) / 1000000;
-    // Spike measurement line for the manual test (G4, G5).
-    kLogger.info() << m_pBuffer->m_group << "STEMSWAP committed:"
-                   << "latency_ms" << latencyMs
-                   << "commit_us" << m_stats.commitNs.load() / 1000
-                   << "swap_callback_us" << m_stats.swapCallbackNs.load() / 1000
-                   << "max_hook_us" << m_stats.maxHookNs.load() / 1000
-                   << "fade_callbacks" << m_stats.fadeCallbacks.load()
-                   << "fades_cut_short" << m_stats.fadesCutShort.load()
-                   << "trial_reads" << m_stats.trialReads.load()
-                   << "trial_misses" << m_stats.trialMisses.load()
-                   << "overload_count_at_prepare" << m_overloadAtPrepare
-                   << "overload_count_now" << m_pOverloadCount->get();
-}
-
-void EngineBufferStemSwap::slotDebugTrigger(double value) {
-    if (value <= 0) {
-        return;
-    }
-    const TrackPointer pTrack = m_pBuffer->getLoadedTrack();
-    if (!prepare(pTrack)) {
-        kLogger.warning() << m_pBuffer->m_group
-                          << "STEMSWAP debug trigger: swap cannot start in state"
-                          << static_cast<int>(state())
-                          << "original on the stem path"
-                          << m_originalOnStemPath.load();
-    }
+    emit swapFinished(pTrack);
 }
 
 // ---------------------------------------------------------------------------
