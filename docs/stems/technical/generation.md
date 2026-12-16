@@ -11,7 +11,18 @@
 - **Versions are fixed, and have to stay so.** An unfixed package (beartype) already broke one of our installations. demucs itself always loads the newest model files, so `MODEL_REVISIONS` in the wrapper fixes them. Otherwise two computers could make different stems from the same track without any notice. It also saves a request to Hugging Face in every job.
 - To update: change the versions in `setup_windows.ps1`, `requirements-windows.txt` or `MODEL_REVISIONS`, run the setup into an empty folder, compare the stems of a track, and record it in the [experiment log](../reports/experiments.md). Existing stems do not change.
 - Demucs works at 44.1 kHz. The wrapper resamples back and fits the result to the exact frame count of the input.
-- Mixxx starts the wrapper with `python` from `PATH`, so the Demucs environment and ffmpeg must be on `PATH`.
+- **Finding the tools:** `StemToolLocator` looks for Python, ffmpeg, the wrapper and stemgen off the GUI thread and keeps the result. First match wins:
+    1. the path in Preferences (`[Stems],python_path`, `ffmpeg_path`, wrapper);
+    2. `[Stems],tools_dir`, a folder with `venv` and `ffmpeg`, also relative to the Mixxx program;
+    3. `stems-env` beside Mixxx (Windows only);
+    4. `mixxx-stems` in the local data folder, where the setup script installs;
+    5. `PATH`, without relative entries and without the Windows Store alias.
+- A wrong path in 1 or 2 is an error and does not fall through. A `venv` counts only if `pyvenv.cfg` names an existing `home`.
+- It searches at start, on Apply, after Test, when Preferences or the track menu open with a tool missing, and after a job that missed one. The log shows the result in lines of `StemService`.
+- Only absolute programs are started. The files are checked again before each job.
+- **Nothing is required.** Without the tools, generation is off and says why in the menu tooltip and in Preferences. Cached stems, the swap and the export still work.
+- **If a job finds a tool missing,** its track gets the error with the reason and the queue waits. Apply, Test, changed tools or a new request of the user go on with it, auto-generate does not.
+- A tool that reports progress and then prints nothing for 10 minutes is stopped, and the job fails.
 
 ## Jobs
 

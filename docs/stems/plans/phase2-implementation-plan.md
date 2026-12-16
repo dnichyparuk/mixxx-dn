@@ -22,7 +22,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
 | 4 | P2-4 coordinator | P2-1, P2-3 | **built 2026-12-16 before H1** (P2-D70), see E23 in the [experiment log](../reports/experiments.md); not tried in the app yet |
 | 4a | P2-9 export stems from the cache (order: user) | P2-4 | **built 2026-12-16**; the dialogs still need a try by hand |
-| 4b | P2-2d find the stem tools without a start script (user) | P2-4 | 1 to 1.5 |
+| 4b | P2-2d find the stem tools without a start script (user) | P2-4 | **built 2026-12-16**, see E26 in the [experiment log](../reports/experiments.md); a generation without the start script is still to be tried |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |
 | 7 | P2-6 stress and acceptance | all above | 3 |
@@ -30,7 +30,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 9 | P2-8 suggested cue points: experiment, then code only if it passes | the user's tracks for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 8 to 9 days remain after P2-9, without P2-8 and the user's sessions. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 7 days remain after P2-2d, without P2-8 and the user's sessions. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
@@ -738,6 +738,18 @@ Made by the implementing agent on 2026-12-16 unless stated otherwise.
 | P2-D68 | The engine does not swap once another load has been requested (coordinating agent, after the review) | STRONG |
 
 P2-D69 is not used.
+
+### Decisions of the P2-2d implementation
+
+| ID | Decision | Strength |
+|---|---|---|
+| P2-D85 | `isAvailable()` reads the snapshot and touches no files. The worker checks the files before each job | STRONG |
+| P2-D86 | The queue waits after the first job that misses a tool, it is not emptied | STRONG |
+| P2-D87 | Apply, Test, changed tools and a request of the user lift that, auto-generate does not | STRONG |
+| P2-D88 | `tools_dir` is a folder with the layout of the setup script. It has no field in Preferences | STRONG |
+| P2-D89 | No deck state of its own for missing tools. The deck button only logs the reason | WEAK |
+| P2-D90 | The 10 minutes count any output of the tool | WEAK |
+| P2-D91 | With a tool missing, the track menu searches again, at most every 5 seconds | WEAK |
 
 ### Decisions of the P2-9 implementation
 

@@ -345,6 +345,16 @@ Raw data: `p2-3-2026-12-16` in the folder below.
     - Three tests were wrong themselves: a bit comparison with AAC, a fixture that clips, and a missing track lookup.
 - **What it does not show:** the native folder dialog, the look on screen, long tracks, and whether an export disturbs two playing decks.
 
+## Finding the tools
+
+### E26. Does Mixxx find Demucs and ffmpeg without the start script? (12-16)
+
+- **Question:** what does a Mixxx with the normal `PATH` find, and does it start without any tool?
+- **Setup:** development computer, `mixxx.exe` with an empty profile and `QT_QPA_PLATFORM=offscreen`, 30 seconds each. New tests with fake tools. Full suites in both trees.
+- **Result:** Python and stemgen were found in `mixxx-stems` in the local data folder, ffmpeg on `PATH`, the wrapper in the source tree. With a wrong `tools_dir` and a minimal `PATH` the log names what is missing, and Mixxx loads its skin as usual. Suites: `build` 1728 passed and one skipped, `build-nocache` 1376.
+- **Failed attempts:** the first build did not link because of a test. The first start stopped at the question for the music folder and showed nothing. The review found that a waiting queue did not go on after Apply or a new request; fixed before the build.
+- **What it does not show:** a generation started this way, a computer without the repository, macOS and Linux, and a Python environment behind a symbolic link, whose test is skipped here for lack of rights.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
