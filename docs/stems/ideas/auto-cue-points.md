@@ -10,7 +10,7 @@ Study of 2026-12-16 by an Opus agent, plus the user's decisions. Nothing was bui
 - **Pad 1 stays free** for the user's own cue.
 - **Pad 2: the bass comes in**, the end of the intro.
 - **Pad 3: the drop after the main breakdown.**
-- **Only on tracks without cues of the user's own.**
+- **Only on tracks without cues of the user's own**, neither in Mixxx nor in the Serato tags of the file.
 - **A setting switches it on and off.**
 
 Both points could be found in the bass stem: where the bass starts, and where it comes back after its longest pause. This is an assumption that the experiment has to check.
@@ -25,7 +25,7 @@ Upstream has an open draft, [#17404](https://github.com/mixxxdj/mixxx/pull/17404
 
 | Topic | Rule |
 |---|---|
-| User's cues | Create cues only if the track has no hotcue and no saved loop, imported ones included. Check again just before writing. The main cue and the intro and outro markers do not count, because Mixxx sets them itself |
+| User's cues | Create cues only if the track has no hotcue and no saved loop in Mixxx **and** none in the Serato tags of the file. Read the tags of the file itself just before writing: cues that were set in Serato after the first import are not in Mixxx's database. If the tags cannot be read, create nothing. The main cue and the intro and outro markers do not count, because Mixxx sets them itself |
 | Setting | Off by default. Switching it off creates no new cues and leaves existing ones alone |
 | Deleted suggestions | They do not come back. The cache database remembers that the track was handled |
 | Uncertain result | Leave the pad empty. A wrong cue is worse than none |
@@ -33,7 +33,7 @@ Upstream has an open draft, [#17404](https://github.com/mixxxdj/mixxx/pull/17404
 | Playing deck | Do not write while a deck plays the track, because the cues would appear at once |
 | Load position | "First hotcue" uses hotcue 1 only, so free pad 1 leaves it unchanged |
 | Auto DJ | Do not fill the intro end and outro start. That would change its transitions |
-| Serato | Existing hotcues block a later Serato import, and tag sync could write suggestions into audio files. Open: does the user use either? |
+| Serato | Suggestions block a later import of Serato cues (`Track::importPendingCueInfosWhileLocked()` skips it), so one action removes them from a track. While "Synchronize Serato track metadata" is on, create none, because they would be written into the audio files. It is off by default |
 
 ## Ways to find the points
 
