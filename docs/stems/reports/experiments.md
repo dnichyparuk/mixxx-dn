@@ -318,6 +318,39 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 - **Decision:** kept, P2-D54.
 - **What it does not show:** the crash itself was not provoked without the fix. "Reset to Defaults" by hand, the QML interface, the sound of a change, and builds with RubberBand 2 or without RubberBand were not tried.
 
+## Swap orchestration
+
+### E23. Does the swap on request and by itself behave? (12-16)
+
+- **Question:** do the rules of P2-4 hold in tests: triggers, refusals, cancelling, a load during the swap, two decks, both options off?
+- **Setup:** development computer, new suite `StemSwapOwnerTest` with 15 tests, full suites in both trees.
+- **Result:** the new suite passed 20 times in a row. A load during the swap passed 60 of 60 with the strict test. Full suite of `build`: 1664 passed and the three known failures. `build-nocache`: 1372, the same three and one unstable QML test, see below. It ran before the last change to the engine file, which that tree does not compile.
+- **Failed attempts:**
+    - A test expected an ejected track on a playing deck. Mixxx ignores the button then.
+    - Real bug: after the stems were deleted or made again, the waveform on show was cleared and the deck went blank. Fixed.
+    - Two of 20 runs swapped the old track after another load had been requested, because the reader starts the load later. The test was first made less strict. Then the engine got a check instead (P2-D68), and the test is strict again.
+- **What it does not show:** the app with a sound device, the sound, a controller, a real generation, the waveform analysis after a swap, the CPU load of that analysis while playing. Timing was not measured again.
+
+## Test suite
+
+### E24. Why do three tests always fail? (12-16)
+
+- **Question:** are the known failures bugs of Mixxx, of the fork or of the way we run the tests?
+- **`TrackMetadataExportTest.keepWithespaceKey`:** `ControllerScriptEngineLegacyTest` sets a global key notation and did not reset it. The pair of tests failed before the one-line reset and passes after it.
+- **`QmlStartupSmokeTest`, both skins:** pass in a process of their own, together and one by one. In a full run the first one crashes inside Qt while it asks Windows for the system language, and leaves a broken process to the second. The stem deck tests with AAC and ALAC files do not cause it. The test that does is **not known**.
+- **Why Mixxx does not see this:** its CI gives every test a process of its own (`gtest_discover_tests`).
+- **Unstable: `QmlEffectsProxyTest.LiveParameterPreviewPreservesDelegatesAndCancels`:**
+
+| Build | Alone | With its suite |
+|---|---|---|
+| Before P2-4, another folder | 0 of 90 failed | 0 of 40 |
+| With P2-4 | 0 of 90 | 21 of 40 |
+| Without the stem cache | not run | 11 of 40 |
+
+    - The build without the stem cache contains none of the code of P2-4, so that code is not needed for the failure. The test waits 20 ms for a layout, so timing is the likely cause. Why the first folder never fails is **not explained**.
+    - `EffectsKnobCursorStaysHiddenOutsideKnob` failed once in most repeated runs, because repeating it in one process registers a QML name twice.
+- **Decision:** reset the notation in the test. Run the QML start tests in a process of their own. The unstable test stays as it is.
+
 ## Raw data
 
 Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (228 MB), not in Git. The four gigabytes of stems of the whole track were not kept, they can be generated again.

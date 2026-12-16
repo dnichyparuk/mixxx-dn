@@ -24,7 +24,7 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 | Control | Meaning |
 |---|---|
 | `[ChannelN],stem_generate` | Push button. Requests stems for the loaded track, ahead of all batch jobs |
-| `[ChannelN],stem_gen_cancel` | Push button. Cancels the deck job of the loaded track, never a batch job |
+| `[ChannelN],stem_gen_cancel` | Push button. Cancels the deck job of the loaded track or its swap in state 4, never a batch job |
 | `[ChannelN],stem_gen_state` | Read only, see below |
 | `[ChannelN],stem_gen_progress` | Read only, 0 to 1; 0 while no percentage is known |
 | `[ChannelN],stem_gen_ready` | Read only. 1 while the deck plays the original and loading the track again would give stems |
@@ -32,10 +32,10 @@ Made by `StemDeckControls` for every deck, only in builds with the stem cache. S
 | State | Meaning | `stem_generate` |
 |---|---|---|
 | 0 | No stems | Starts a job |
-| 1 | Cached, but the deck plays the original | Nothing until the swap is finished (P2-4) |
+| 1 | Cached, but the deck plays the original | Adds the stems without a reload, only with `[Stems],hot_swap` on and the track loaded since then. Otherwise nothing |
 | 2 | Deck job queued | Nothing |
 | 3 | Deck job running | Nothing |
-| 4 | Pre-warming, reserved for P2-4 | |
+| 4 | The stems are being added to the deck | Nothing |
 | 5 | The deck plays stems | Nothing |
 | 6 | The last job failed | Tries again |
 | 7 | Queued or running as a batch job | Makes it a deck job |

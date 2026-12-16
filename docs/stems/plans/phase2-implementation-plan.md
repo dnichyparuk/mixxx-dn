@@ -20,7 +20,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | **built 2026-12-15**, listening open, see E19 in the [experiment log](../reports/experiments.md) |
 | 3 | P2-3 production hot-swap | 0; only "on by default" needs H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
-| 4 | P2-4 coordinator | P2-1, P2-3 | 2.5 |
+| 4 | P2-4 coordinator | P2-1, P2-3 | **built 2026-12-16 before H1** (P2-D70), see E23 in the [experiment log](../reports/experiments.md); not tried in the app yet |
 | 4a | P2-9 export stems from the cache (order: user) | P2-4 | 1.5 to 2 |
 | 4b | P2-2d find the stem tools without a start script (user) | P2-4 | 1 to 1.5 |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
@@ -30,7 +30,7 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 9 | P2-8 suggested cue points: experiment, then code only if it passes | the user's tracks for the experiment, P2-6 for the code | 0.5 and 1.5 hours of the user; code 2 to 3 |
 | last | P2-2b persistent generator process | a measurement, Q15 | 2, only if worth it |
 
-About 12 days remain from P2-4 on, without P2-8 and the user's sessions. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
+About 10 days remain after P2-4, without P2-8 and the user's sessions. P2-2c, the Windows setup and the portable package, is an addition to the plan. It needs a test on a second notebook.
 
 **H1:** listen to swaps (report of variant B, §10) and to the stem filter with keylock; ten minutes of two originals with the preference on, also with headphone cue and an EQ kill, watching the VU and CPU meters; G6 through the library menu; G4 with R3 at 48 kHz, with seeks and hotcues on a stem deck as well; mappings, for the MixTrack Go with `--controller-debug`.
 **H2:** the flow of §7.6, the generate layer of the mapping, and the package on the second notebook.
@@ -79,7 +79,7 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
 
 ### Other slices
 
-- **P2-4:** timeout, `stem_count` and the unload of the first reader already exist. To do: triggers; preconditions, including "this original was loaded with the preference on", otherwise state 1 stays until the next load; stem information after an abort; stem colours (E5); waveform job; bypass rules of §7.3; states 4 and 5; one track on two decks.
+- **P2-4:** built, see [hot-swap.md](../architecture/hot-swap.md#what-starts-a-swap). The requirements were: timeout, `stem_count` and the unload of the first reader already exist. To do: triggers; preconditions, including "this original was loaded with the preference on", otherwise state 1 stays until the next load; stem information after an abort; stem colours (E5); waveform job; bypass rules of §7.3; states 4 and 5; one track on two decks.
 - **P2-2a:** built, with the model id `htdemucs_ft_specialists`. The requirements were: the specialists must report their own model id, for example `htdemucs_ft_specialists`. Otherwise old `htdemucs_ft` entries pass as the new preset. Progress must not go back between the three model runs. Reference script: `ft_specialists.py` in the raw data of the [experiment log](../reports/experiments.md). The residual (§8.3) is done.
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
 - **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
@@ -105,7 +105,7 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
     - **Install:** `stems.cmake` installs the wrapper; today only the portable script copies it.
     - **Start script:** optional. But it also selects the profile `mixxx-stems\mixxx-profile`. Started directly, Mixxx uses the normal profile, with another library and stem cache. Say so in the manual.
     - **Tests:** each tool missing, broken, silent, with garbage output, or removed in the middle of a job; installed while Mixxx runs; symlinked and moved venv; a program in the current folder is not started; the menu touches no files; a batch of 50 gives one message; cache folder missing or read-only; path with spaces and non-Latin letters. One start of the whole app without any tool.
-- **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). Still to come: E5 and E6 in P2-4.
+- **Seams (§10):** the table is outdated. Measured values are in the variant B report, section 8. The loader of P2-1 is built: 3 guarded lines in `coreservices.cpp` (E10 in §10). P2-4 needed neither E5 nor E6 and added no upstream lines.
 - **Acceptance (§6.5, §11.1):** "G1 to G9 repeated" now means "no worse than the variant B report in the same session against the same baseline", with the criteria of P2-D29 to P2-D31 and the accepted failures of P2-D37. The B3 run also needs seeks and hotcue jumps on a stem deck with keylock: a plain R2 seek at 48 kHz took up to 20.1 of 21.3 ms.
 - **Timing runs:** log processor speed and power state with each run. Sessions differ by a factor of two for an unknown reason.
 
@@ -718,6 +718,25 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 | P2-D75 | Stems and their external tools are optional. A missing or broken tool never stops Mixxx, playback or stems that are already cached. | user decision, 2026-12-16 | P2-2d |
 | P2-D74 | Music providers are a separate feature on the branch `feat/music-providers`, from `main`. Code starts after the stem work. | user decision (separate branch); order: coordinating agent | `docs/providers/` on that branch |
 
-P2-D57 to P2-D69 are reserved for the P2-4 implementation.
+### Decisions of the P2-4 implementation
+
+Made by the implementing agent on 2026-12-16 unless stated otherwise.
+
+| ID | Decision | Strength |
+|---|---|---|
+| P2-D57 | `StemSwapOwner` decides about swaps. There is no class `stemhotswapcoordinator` | STRONG |
+| P2-D58 | The preconditions are checked with the resolver of the second reader, directly before `prepare()` | STRONG |
+| P2-D59 | New stems always give one automatic attempt, a re-verification only if there was none since the load, the end of a bypass never | STRONG |
+| P2-D60 | Stems that get ready while the track is being loaded are caught by one check after the load | STRONG |
+| P2-D61 | A request swaps one deck. The automatic way swaps all stereo decks with the track | STRONG |
+| P2-D62 | Stem colours go through the existing controls, without seam E5 | STRONG |
+| P2-D63 | A bypass, deleted stems or a disabled cache cancel a running swap | STRONG |
+| P2-D64 | Switching off `hot_swap` cancels it too | WEAK |
+| P2-D65 | `stem_gen_cancel` also cancels in state 4 (extends P2-D39) | WEAK |
+| P2-D66 | The waveform job starts right after the swap, the old waveform stays until then | WEAK |
+| P2-D67 | Switching on `hot_swap_auto` does not add stems that are already ready. It acts from the next event on | WEAK, the user may decide |
+| P2-D68 | The engine does not swap once another load has been requested (coordinating agent, after the review) | STRONG |
+
+P2-D69 is not used.
 
 > AI-generated: this text was autonomously generated by an AI agent.

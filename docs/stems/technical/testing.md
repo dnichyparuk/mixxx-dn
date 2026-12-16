@@ -18,8 +18,8 @@ Debug assertions are compiled out of our builds. "No assertion failed" needs a b
 
 | What | Filter |
 |---|---|
-| Everything that must be green, with the functional hot-swap suite (about 5 minutes of it) | none |
-| Without the hot-swap suite, for a quick run | `--gtest_filter=-StemHotSwapTest.*` |
+| Everything that must be green, with the functional hot-swap suite (about 5 minutes of it) | `--gtest_filter=-QmlSkins/*`, and then in a second process `--gtest_filter=QmlSkins/*` |
+| Without the hot-swap suite, for a quick run | `--gtest_filter=-StemHotSwapTest.*:QmlSkins/*` |
 | Functional hot-swap suite | `--gtest_filter=StemHotSwap*` |
 | Criterion G9, 200 random aborts, about 3 minutes | `STEM_SPIKE_G9_RUNS=200`, `--gtest_filter=StemHotSwapTest.G9*` |
 | Hot-swap measurements, about 30 minutes per variant | `STEM_HOTSWAP_MEASURE=1`, `--gtest_filter=*StemHotSwapMeasureTest*/B` |
@@ -30,10 +30,11 @@ The functional suite consists of plain tests (`TEST_F`) on purpose. GoogleTest r
 
 ### Known failures
 
-These fail with and without the stem cache, and predate the hot-swap work (checked 2026-12-15):
+None, if the suite is run as in the table. Explanation: E24 in the [experiment log](../reports/experiments.md).
 
-- `TrackMetadataExportTest.keepWithespaceKey`
-- `QmlStartupSmokeTest` for `LateNightQML` and `NewUi`
+- `QmlStartupSmokeTest` crashes when the whole suite has run before it in the same process. It passes on its own.
+- `QmlEffectsProxyTest.LiveParameterPreviewPreservesDelegatesAndCancels` is unstable. If it fails, run it alone.
+- Upstream runs every test in a process of its own. A test that passes there can still leave something behind for the next one here.
 
 In the hot-swap measurements, variant B fails G1 and G2 keylock narrowly. Variant A fails G1, G2 keylock, G8 and `SwapWithStemQuickEffects`.
 

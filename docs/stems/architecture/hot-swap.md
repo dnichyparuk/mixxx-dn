@@ -2,7 +2,7 @@
 
 # Hot-swap: stems on a playing deck
 
-Status on 2026-12-16: variant B was chosen, on condition that a listening test finds no clicks. **Nobody has listened to it yet, so it is not accepted.** It sits behind `[Stems],hot_swap` (Preferences > Stems, "Prepare decks for adding stems while they play"), off by default. Until the coordinator (P2-4) exists, only the debug control starts a swap. The seven defects of the code review are fixed (report, section 12), with the limits listed below. Numbers: [variant B report](../reports/phase2-variant-b-report.md).
+Status on 2026-12-16: variant B was chosen, on condition that a listening test finds no clicks. **Nobody has listened to it yet, so it is not accepted.** It sits behind `[Stems],hot_swap` (Preferences > Stems, "Prepare decks for adding stems while they play"), off by default. What starts a swap is described [below](#what-starts-a-swap). The seven defects of the code review are fixed (report, section 12), with the limits listed below. Numbers: [variant B report](../reports/phase2-variant-b-report.md).
 
 ## The problem
 
@@ -27,9 +27,26 @@ Upstream plays a stereo deck and a stem deck on different paths. The channel EQ 
 
 The preference is read when a deck is created and when Preferences are applied. It counts from the next load, because a track that is already playing is not on the stem path.
 
+## What starts a swap
+
+`StemSwapOwner`, a GUI-thread object of `StemService`, decides (P2-4). The engine only carries the swap out.
+
+| `hot_swap` | `hot_swap_auto` | Behaviour |
+|---|---|---|
+| off | any | As without the feature: stems arrive with the next load |
+| on | off | `[ChannelN],stem_generate` in state 1 swaps this deck |
+| on | on | In addition, stems that get ready are added to every stereo deck that holds the track, playing or not |
+
+- **Checks directly before `prepare()`:** cache on, track not bypassed, stems cached and no other job, binding confirmed by the resolver that the second reader uses, no frame offset, original unchanged. The engine adds its own: primary deck, loaded with the preference on.
+- **A refusal** leaves the deck as it is. The log gives the reason once per load: `Not adding the stems of track`.
+- **Automatic attempts:** new stems always give one. A re-verification gives one only if there was none since the load, so that a failing swap is not repeated forever. The end of a bypass never gives one (D33).
+- **Cancelled** before the engine has swapped by `stem_gen_cancel`, a bypass, deleted stems, or switching off the cache or `hot_swap`.
+- **A load that has been requested** forbids the swap at once, although the reader starts it later.
+- **Afterwards:** stem colours, the stem waveform job and the library status. The old waveform stays until the analysis replaces it.
+
 ## Developer mode
 
-Only with `--developer`: the control `[ChannelN],stem_swap_debug`, which swaps the loaded track, and the log line `STEMSWAP committed` with the measured times. `latency_ms` starts when `prepare()` is done; add `prepare_us`, and `chain_setup_us` if the chain was not prepared before. Both belong to `StemSwapOwner`, which P2-4 will replace.
+Only with `--developer`: the control `[ChannelN],stem_swap_debug`, which swaps the loaded track, and the log line `STEMSWAP committed` with the measured times. `latency_ms` starts when `prepare()` is done; add `prepare_us`, and `chain_setup_us` if the chain was not prepared before. Both belong to `StemSwapOwner`.
 
 ## Known limits
 
@@ -39,9 +56,11 @@ Only with `--developer`: the control `[ChannelN],stem_swap_debug`, which swaps t
 - **With keylock off** the 50 ms crossfade works, also when the stems do not sum to the mix. See [generation.md](../technical/generation.md#stem-sum).
 - **Audio of the original can end early** if another track is loaded during the 50 ms.
 - **With keylock, stems never match the original exactly.** Four separately stretched stems differ from the stretched mix, with or without a swap.
-- **The same track on two decks** shares one stem information. The swap keeps it while any deck plays the stems or prepares a swap. Two cases are left for a later coordinator: a deck that plays the original sees the stem information that another deck added, and loading the original on one deck removes the information while the other deck plays the stems.
+- **The same track on two decks** shares one stem information. The swap keeps it while any deck plays the stems or prepares a swap. Two cases are still open: a deck that plays the original sees the stem information that another deck added, and loading the original on one deck removes the information while the other deck plays the stems.
 - **Changing the keylock engine in the same instant as the swap** can give one or two wrong buffers. The right scaler is selected again in the next callback. This comes on top of the upstream crash described in [engine.md](../technical/engine.md#scalers).
 - **A change of rate at the moment of the swap with keylock off** acts at once instead of over one buffer, as after a seek. The position then differs from that of an unswapped deck by a fixed amount: 21 frames were measured for a sound card change from 44.1 to 48 kHz.
+- **A bypass right after the swap** can come before the waveform job opens the file. The job then misses and clears the stem information of the track (from reading the code).
+- **A request right after a load** can be refused while the second reader is still being emptied. Press again.
 - It has not been tested in the app with a sound device.
 
 > AI-generated: this text was autonomously generated by an AI agent.
