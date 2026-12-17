@@ -37,6 +37,7 @@ class ListBuilder {
     using Entries = std::vector<Entry>;
 
     void detectSet();
+    void collectOldPinned(const std::vector<qint64>& times);
     void collectPinned();
     void collectFound();
     void collectLater();
@@ -152,11 +153,32 @@ void ListBuilder::detectSet() {
     if (hasEnded || m_request.lastAction < m_result.set.previousEnd) {
         m_result.oldByHand = byHand;
         m_result.oldLater = later;
+        collectOldPinned(times);
     }
     if (!hasEnded) {
         m_byHand = m_data.tonight;
         m_later = m_data.later - m_data.tonight;
     }
+}
+
+void ListBuilder::collectOldPinned(const std::vector<qint64>& times) {
+    const QHash<int, qint64> played = playedTracks(m_data.history,
+            m_request.plays,
+            m_request.runStart,
+            m_request.now,
+            beginOfSetWith(times, m_request.lastAction, m_settings.setGapMillis));
+    for (const int trackId : std::as_const(m_data.tonight)) {
+        if (!m_data.core.contains(trackId)) {
+            m_result.oldPinned.push_back(
+                    {trackId, m_data.titles.value(trackId), played.contains(trackId)});
+        }
+    }
+    std::sort(m_result.oldPinned.begin(),
+            m_result.oldPinned.end(),
+            [](const RelatedOldPin& a, const RelatedOldPin& b) {
+                return std::make_tuple(!a.played, a.title.toLower(), a.trackId) <
+                        std::make_tuple(!b.played, b.title.toLower(), b.trackId);
+            });
 }
 
 void ListBuilder::collectPinned() {

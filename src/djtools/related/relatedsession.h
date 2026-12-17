@@ -55,6 +55,8 @@ class RelatedSession : public QObject {
         Refused = 6,
         NotNow = 7,
         NotNowRemoved = 8,
+        /// Added to the core for the next set.
+        Remembered = 9,
     };
 
     /// `clock` returns milliseconds since 1970 in UTC.
@@ -91,6 +93,10 @@ class RelatedSession : public QObject {
     /// Returns the track for the controls, not valid without one.
     void setSelection(std::function<TrackId()> selectedTrack);
 
+    /// Adds these pins of the last set to the crate of the core. The only action
+    /// that changes the core, and only on a click of the user. Does not count as
+    /// an action of the new set.
+    ActionResult rememberForNextSet(const QList<TrackId>& trackIds);
     ActionResult keepLastSet();
     ActionResult forgetLastSet();
     /// The set begins now, or at one of the earlier beginnings.

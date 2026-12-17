@@ -146,6 +146,14 @@ struct RelatedRow {
     QString leadsToTitle;
 };
 
+/// A track pinned by hand in the last set, see docs/djtools/set-detection.md.
+struct RelatedOldPin {
+    int trackId = 0;
+    QString title;
+    /// In the last set
+    bool played = false;
+};
+
 struct RelatedResult {
     std::vector<RelatedRow> rows;
     RelatedReference reference;
@@ -167,6 +175,9 @@ struct RelatedResult {
     /// The crates of an earlier set, if the user has not answered yet.
     int oldByHand = 0;
     int oldLater = 0;
+    /// The tracks pinned by hand in the last set that are not in the core, the
+    /// played ones first.
+    std::vector<RelatedOldPin> oldPinned;
     /// If no track leads to the one that was asked for: the direct way.
     std::optional<TrackFit> directWay;
     /// Earlier beginnings that the user can choose.

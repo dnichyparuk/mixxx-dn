@@ -493,6 +493,25 @@ bool RelatedSession::putLastSetAway() {
     return true;
 }
 
+RelatedSession::ActionResult RelatedSession::rememberForNextSet(const QList<TrackId>& trackIds) {
+    ActionResult result = ActionResult::NoTrack;
+    if (!trackIds.isEmpty()) {
+        result = m_crates.addToCore(trackIds) == SetCrates::Result::Done
+                ? ActionResult::Remembered
+                : ActionResult::Refused;
+    }
+    // Not finish(): the time of the last action must stay, so that the crates
+    // still belong to the last set.
+    m_pActionResult->forceSet(static_cast<double>(ActionResult::Working));
+    m_pActionResult->forceSet(static_cast<double>(result));
+    emit actionDone(result);
+    if (result == ActionResult::Remembered) {
+        ++m_changes;
+        request();
+    }
+    return result;
+}
+
 RelatedSession::ActionResult RelatedSession::keepLastSet() {
     if (m_crates.keepAs(dayOfLastSet()) != SetCrates::Result::Done) {
         return finish(ActionResult::Refused);

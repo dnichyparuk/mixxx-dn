@@ -142,6 +142,37 @@ SetCrates::Result SetCrates::removeFromBoth(const QList<TrackId>& trackIds) {
     return first == Result::Done ? remove(Kind::Later, trackIds) : first;
 }
 
+SetCrates::Result SetCrates::addToCore(const QList<TrackId>& trackIds) {
+    const RelatedCrateNames all = names();
+    if (all.core.isEmpty() || all.core == all.tonight || all.core == all.later) {
+        kLogger.warning() << "The settings give two crates the same name";
+        return Result::Failed;
+    }
+    Crate crate;
+    if (m_pTrackCollection->crates().readCrateByName(all.core, &crate)) {
+        if (crate.isLocked()) {
+            return Result::Locked;
+        }
+    } else {
+        crate.setName(all.core);
+        CrateId crateId;
+        if (!m_pTrackCollection->insertCrate(crate, &crateId)) {
+            return Result::Failed;
+        }
+        crate = Crate(crateId);
+    }
+    const QSet<TrackId> present = allTracks(crate);
+    QList<TrackId> added;
+    for (const TrackId& trackId : trackIds) {
+        if (!present.contains(trackId) && !added.contains(trackId)) {
+            added << trackId;
+        }
+    }
+    return added.isEmpty() || m_pTrackCollection->addCrateTracks(crate.getId(), added)
+            ? Result::Done
+            : Result::Failed;
+}
+
 SetCrates::Result SetCrates::keepAs(const QDate& day) {
     std::vector<Crate> crates;
     for (const Kind kind : kBoth) {
