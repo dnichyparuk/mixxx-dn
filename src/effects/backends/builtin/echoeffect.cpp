@@ -10,6 +10,9 @@ constexpr int EchoGroupState::kMaxDelaySeconds;
 
 namespace {
 
+// Time in which the ping-pong moves to the other side
+constexpr double kPingPongFadeSeconds = 0.005;
+
 void incrementRing(int* pIndex, int increment, int length) {
     *pIndex = (*pIndex + increment) % length;
 }
@@ -129,7 +132,7 @@ void EchoEffect::processChannel(
     double period = m_pDelayParameter->value();
     const auto send_current = static_cast<CSAMPLE_GAIN>(m_pSendParameter->value());
     const auto feedback_current = static_cast<CSAMPLE_GAIN>(m_pFeedbackParameter->value());
-    const auto pingpong_frac = static_cast<CSAMPLE_GAIN>(m_pPingPongParameter->value());
+    const auto pingpong_current = static_cast<CSAMPLE_GAIN>(m_pPingPongParameter->value());
 
     double delay_seconds;
     if (groupFeatures.beat_length.has_value()) {
@@ -176,6 +179,12 @@ void EchoEffect::processChannel(
             feedback_current,
             engineParameters.framesPerBuffer());
 
+    RampingValue<CSAMPLE_GAIN> pingpong(pGroupState->prev_pingpong_amount,
+            pingpong_current,
+            engineParameters.framesPerBuffer());
+    const auto ping_pong_step = static_cast<CSAMPLE_GAIN>(
+            1 / (kPingPongFadeSeconds * engineParameters.sampleRate()));
+
     int rampIndex = 0;
     //TODO: rewrite to remove assumption of stereo buffer
     for (SINT i = 0;
@@ -183,6 +192,7 @@ void EchoEffect::processChannel(
             i += engineParameters.channelCount()) {
         CSAMPLE_GAIN send_ramped = send.getNth(rampIndex);
         CSAMPLE_GAIN feedback_ramped = feedback.getNth(rampIndex);
+        CSAMPLE_GAIN pingpong_ramped = pingpong.getNth(rampIndex);
         ++rampIndex;
 
         CSAMPLE bufferedSampleLeft = pGroupState->delay_buf[read_position];
@@ -194,10 +204,11 @@ void EchoEffect::processChannel(
             bufferedSampleRight *= frac;
             bufferedSampleLeft += pGroupState->delay_buf[prev_read_position] * (1 - frac);
             bufferedSampleRight += pGroupState->delay_buf[prev_read_position + 1] * (1 - frac);
-            incrementRing(&prev_read_position,
-                    engineParameters.channelCount(),
-                    pGroupState->delay_buf.size());
         }
+        // Both move on, also while they are equal.
+        incrementRing(&prev_read_position,
+                engineParameters.channelCount(),
+                pGroupState->delay_buf.size());
         incrementRing(&read_position,
                 engineParameters.channelCount(),
                 pGroupState->delay_buf.size());
@@ -213,22 +224,24 @@ void EchoEffect::processChannel(
         // Pingpong the output.  If the pingpong value is zero, all of the
         // math below should result in a simple copy of delay buf to pOutput.
         if (pGroupState->ping_pong < delay_samples / 2) {
-            // Left sample plus a fraction of the right sample, normalized
-            // by 1 + fraction.
-            pOutput[i] =
-                    (bufferedSampleLeft + bufferedSampleRight * pingpong_frac) /
-                    (1 + pingpong_frac);
-            // Right sample reduced by (1 - fraction)
-            pOutput[i + 1] = bufferedSampleRight * (1 - pingpong_frac);
+            pGroupState->ping_pong_left =
+                    std::min(pGroupState->ping_pong_left + ping_pong_step, 1.0f);
         } else {
-            // Left sample reduced by (1 - fraction)
-            pOutput[i] = bufferedSampleLeft * (1 - pingpong_frac);
-            // Right sample plus fraction of left sample, normalized by
-            // 1 + fraction
-            pOutput[i + 1] =
-                    (bufferedSampleRight + bufferedSampleLeft * pingpong_frac) /
-                    (1 + pingpong_frac);
+            pGroupState->ping_pong_left =
+                    std::max(pGroupState->ping_pong_left - ping_pong_step, 0.0f);
         }
+        // The side that plays gets its own sample plus a fraction of the other
+        // one, normalized by 1 + fraction. The other side is reduced by
+        // (1 - fraction).
+        const CSAMPLE_GAIN left = pGroupState->ping_pong_left;
+        const CSAMPLE_GAIN right = 1 - left;
+        const CSAMPLE_GAIN reduced = 1 - pingpong_ramped;
+        const CSAMPLE_GAIN normalized = 1 / (1 + pingpong_ramped);
+        const CSAMPLE_GAIN crossfeed = pingpong_ramped * normalized;
+        pOutput[i] = bufferedSampleLeft * (reduced + left * (normalized - reduced)) +
+                bufferedSampleRight * left * crossfeed;
+        pOutput[i + 1] = bufferedSampleRight * (reduced + right * (normalized - reduced)) +
+                bufferedSampleLeft * right * crossfeed;
 
         incrementRing(&pGroupState->write_position,
                 engineParameters.channelCount(),
@@ -252,5 +265,6 @@ void EchoEffect::processChannel(
     }
 
     pGroupState->prev_feedback = feedback_current;
+    pGroupState->prev_pingpong_amount = pingpong_current;
     pGroupState->prev_delay_samples = delay_samples;
 }

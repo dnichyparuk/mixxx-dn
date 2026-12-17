@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "effects/backends/builtin/balanceeffect.h"
+#include "effects/backends/builtin/echoeffect.h"
 #include "effects/backends/builtin/graphiceqeffect.h"
 #include "effects/backends/builtin/parametriceqeffect.h"
 #include "effects/backends/builtin/phasereffect.h"
@@ -153,8 +154,68 @@ TEST_P(EffectsQualityTest, BalanceTakesTheLastStepOfTheBypassFrequency) {
             0.05);
 }
 
+class EchoQualityTest : public EffectsQualityTest {
+  protected:
+    static constexpr double kPeriodSeconds = 0.125;
+    static constexpr CSAMPLE kLevel = 0.5f;
+
+    EchoQualityTest()
+            : m_echo(m_sampleRate) {
+        m_echo.set("delay_time", kPeriodSeconds);
+        m_echo.set("feedback_amount", 0);
+        m_echo.set("send_amount", 1);
+    }
+
+    std::vector<CSAMPLE> constant(double seconds) const {
+        return std::vector<CSAMPLE>(
+                framesFor(seconds, m_sampleRate, m_frames) * 2, kLevel);
+    }
+
+    EffectProcessorDriver<EchoEffect, EchoGroupState> m_echo;
+};
+
+TEST_P(EchoQualityTest, PingPongFadesBetweenTheSides) {
+    m_echo.set("pingpong_amount", 1);
+    m_echo.run(constant(0), m_frames, EffectEnableState::Enabling);
+    // Until the delay line is filled
+    m_echo.run(constant(2 * kPeriodSeconds), m_frames);
+    const auto output = m_echo.run(constant(1), m_frames);
+    const auto [min, max] = std::minmax_element(output.begin(), output.end());
+    EXPECT_NEAR(*min, 0, 1e-6);
+    EXPECT_NEAR(*max, kLevel, 1e-6);
+    // 5 ms from one side to the other
+    EXPECT_LE(largestStep(output), 1.5 * kLevel / (0.005 * m_sampleRate));
+}
+
+TEST_P(EchoQualityTest, PingPongIsRamped) {
+    m_echo.run(constant(0), m_frames, EffectEnableState::Enabling);
+    auto output = m_echo.run(constant(2 * kPeriodSeconds), m_frames);
+    const auto change = output.size() - 2;
+    m_echo.set("pingpong_amount", 1);
+    append(&output, m_echo.run(constant(kPeriodSeconds / 4), m_frames));
+    EXPECT_LE(largestStep(output, change),
+            1.5 * kLevel * (1.0 / m_frames + 1 / (0.005 * m_sampleRate)));
+}
+
+TEST_P(EchoQualityTest, RepeatsAreExact) {
+    const auto delay = static_cast<std::size_t>(kPeriodSeconds * m_sampleRate) * 2;
+    TestTone tone(5000, 0.5, m_sampleRate);
+    m_echo.run(tone.next(m_frames), m_frames, EffectEnableState::Enabling);
+    const auto input = tone.next(framesFor(1, m_sampleRate, m_frames));
+    const auto output = m_echo.run(input, m_frames);
+    double largest = 0;
+    for (std::size_t i = delay; i < output.size(); ++i) {
+        largest = std::max(largest,
+                std::abs(static_cast<double>(output[i]) - input[i - delay]));
+    }
+    EXPECT_LT(largest, 1e-6);
+}
+
 INSTANTIATE_TEST_SUITE_P(BuiltIn,
         EffectsQualityTest,
+        testing::Combine(testing::Values(64, 256, 1024, 2048), testing::Values(44100, 96000)));
+INSTANTIATE_TEST_SUITE_P(BuiltIn,
+        EchoQualityTest,
         testing::Combine(testing::Values(64, 256, 1024, 2048), testing::Values(44100, 96000)));
 
 } // namespace
