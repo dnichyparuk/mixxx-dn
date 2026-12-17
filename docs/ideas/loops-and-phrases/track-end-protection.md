@@ -2,6 +2,8 @@
 
 # Track end protection
 
+**Stage 1 is built (2026-12-17), see [track-end-light.md](../../djtools/track-end-light.md). Where the two differ, that page is right.** The rest of this page is the design as it was written before.
+
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built or tried on a controller.** Line numbers refer to that commit; `loopingcontrol.cpp` is in `src/engine/controls/`. Marks: **[source]** read in the code, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
 **The problem:** the DJ works with stems, effects or the other deck, the playing track ends, and the room is silent.
