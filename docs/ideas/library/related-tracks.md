@@ -637,7 +637,7 @@ All questions of the first version are answered, see below. New:
 | # | Question | Blocks | Planned unless decided otherwise |
 |---|---|---|---|
 | 3, 9 | Which buttons open the list, pin and set aside? **Decided for the Pro II**, open for the Go | Mapping of the MixTrack Go | The proposal under [Controllers](#controllers) |
-| 15 (C75) | "Add to core" after the end of a set contradicts "our actions never change the core". Build it all the same? | Nothing | Not built. "Keep as crate" and the track menu do the same in two steps |
+| 15 (C75) | "Add to core" after the end of a set contradicts "our actions never change the core". Build it all the same? | Nothing | **Decided: yes** (user, 2026-12-17), built as [Remember for next set](../../djtools/remember-for-next-set.md): only on a click, with a choice, only adds |
 
 ### Decided
 

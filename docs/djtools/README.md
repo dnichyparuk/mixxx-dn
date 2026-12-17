@@ -4,7 +4,7 @@
 
 What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. Designs of everything else: [docs/ideas](../ideas/README.md). Rules: [fork-rules.md](../fork-rules.md). Where the code lives: [code-placement.md](../ideas/foundation/code-placement.md).
 
-**State of 2026-12-17: the list, the pins, set aside and the set detection are on the branch `feat/dynamic-playlist`, the rest is in `develop`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
+**State of 2026-12-17: "Remember for next set" is on the branch `feat/remember-for-next-set`, the rest is in `develop`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
 
 | Tool | Document | Where it acts | Not built yet |
 |---|---|---|---|
@@ -17,7 +17,8 @@ What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. D
 | List of related tracks | [related-list.md](related-list.md), [manual in Russian](related-list-manual-ru.md) | Entry in the sidebar of the library, the same button | Ranking by points, marks from the History, similar sound |
 | Pinned tracks | [pinned-tracks.md](pinned-tracks.md) | Crates `Set core` and `Set tonight`, hold the second library button | MixTrack Go |
 | Set aside: "Later" and "Not now" | [set-aside.md](set-aside.md) | Crate `Set later`, hold the first library button | MixTrack Go |
-| Beginning and end of the set | [set-detection.md](set-detection.md) | The list and its crates | "Add to core" |
+| Beginning and end of the set | [set-detection.md](set-detection.md) | The list and its crates | |
+| Remember for next set | [remember-for-next-set.md](remember-for-next-set.md) | Line of the last set, adds pins to `Set core` | |
 
 Repairs of Mixxx itself, without a flag: [upstream-fixes.md](../stems/features/upstream-fixes.md). The built-in effects: [docs/effects](../effects/README.md), one page for each.
 
