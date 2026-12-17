@@ -1159,36 +1159,84 @@ NumarkMixTrackII.pfl = function(channel, control, value, status, group) {
     }
 };
 
+NumarkMixTrackII.holdMs = 500;
+
 NumarkMixTrackII.initRelatedTracks = function() {
-    NumarkMixTrackII.libraryTicks = 0;
+    NumarkMixTrackII.libraryLights = [];
     NumarkMixTrackII.libraryTimer = -1;
-    NumarkMixTrackII.relatedConnection = undefined;
-    if (engine.getSetting("relatedTracksButton") === false) {
-        return;
-    }
-    // Missing in a build without DJ_TOOLS. The button then works as before.
-    NumarkMixTrackII.relatedConnection =
+    // Connections are missing in a build without DJ_TOOLS. The buttons then work
+    // as before.
+    NumarkMixTrackII.relatedConnection = engine.getSetting("relatedTracksButton") === false ? undefined :
         engine.makeConnection("[DjTools]", "related_result", NumarkMixTrackII.relatedResult);
+    NumarkMixTrackII.relatedShow =
+        engine.getSetting("relatedTracksView") === "search" ? "related_show" : "related_list_show";
+    NumarkMixTrackII.actionConnection =
+        engine.makeConnection("[DjTools]", "related_action_result", NumarkMixTrackII.relatedActionResult);
+    const holdable = function(setting) {
+        return {enabled: !!NumarkMixTrackII.actionConnection && engine.getSetting(setting) !== false, timer: -1};
+    };
+    NumarkMixTrackII.pinHold = holdable("holdToPin");
+    NumarkMixTrackII.laterHold = holdable("holdForLater");
 };
 
 NumarkMixTrackII.shutdownRelatedTracks = function() {
-    if (NumarkMixTrackII.relatedConnection) {
-        NumarkMixTrackII.relatedConnection.disconnect();
-    }
-    NumarkMixTrackII.relatedConnection = undefined;
+    [NumarkMixTrackII.relatedConnection, NumarkMixTrackII.actionConnection].forEach(function(connection) {
+        if (connection) {
+            connection.disconnect();
+        }
+    });
+    NumarkMixTrackII.relatedConnection = NumarkMixTrackII.actionConnection = undefined;
+    [NumarkMixTrackII.pinHold, NumarkMixTrackII.laterHold].forEach(function(hold) {
+        if (hold && hold.timer !== -1) {
+            engine.stopTimer(hold.timer);
+            hold.timer = -1;
+        }
+    });
     if (NumarkMixTrackII.libraryTimer !== undefined && NumarkMixTrackII.libraryTimer !== -1) {
         engine.stopTimer(NumarkMixTrackII.libraryTimer);
     }
     NumarkMixTrackII.libraryTimer = -1;
 };
 
-/* Shows the tracks that fit to the playing one, again: to the other deck */
-NumarkMixTrackII.relatedTracks = function(channel, control, value, status, group) {
-    if (!NumarkMixTrackII.relatedConnection) {
-        NumarkMixTrackII.toggleDirectoryMode(channel, control, value, status, group);
-    } else if (value) {
-        NumarkMixTrackII.pressButton("[DjTools]", "related_show");
+/* Half a second does something else. The short press then acts on release. */
+NumarkMixTrackII.pressOrHold = function(hold, value, control, shortPress) {
+    if (!hold.enabled) {
+        if (value) {
+            shortPress();
+        }
+        return;
     }
+    if (hold.timer !== -1) {
+        engine.stopTimer(hold.timer);
+        hold.timer = -1;
+        if (!value) {
+            shortPress();
+        }
+    }
+    if (value) {
+        hold.timer = engine.beginTimer(NumarkMixTrackII.holdMs, function() {
+            hold.timer = -1;
+            NumarkMixTrackII.pressButton("[DjTools]", control);
+        }, true);
+    }
+};
+
+/* Shows the tracks that fit to the playing one, again: to the other deck. Held: pin */
+NumarkMixTrackII.relatedTracks = function(channel, control, value, status, group) {
+    NumarkMixTrackII.pressOrHold(NumarkMixTrackII.pinHold, value, "related_pin_toggle", function() {
+        if (NumarkMixTrackII.relatedConnection) {
+            NumarkMixTrackII.pressButton("[DjTools]", NumarkMixTrackII.relatedShow);
+        } else {
+            NumarkMixTrackII.toggleDirectoryMode(channel, control, 0x7F, status, group);
+        }
+    });
+};
+
+/* Switches between folders and tracks. Held: set aside for later */
+NumarkMixTrackII.directoryButton = function(channel, control, value, status, group) {
+    NumarkMixTrackII.pressOrHold(NumarkMixTrackII.laterHold, value, "related_later_toggle", function() {
+        NumarkMixTrackII.toggleDirectoryMode(channel, control, 0x7F, status, group);
+    });
 };
 
 /* 0: working, 1: the list is shown, 2 and 3: there is nothing to show */
@@ -1197,19 +1245,36 @@ NumarkMixTrackII.relatedResult = function(result) {
         // The knob moves in the list now.
         NumarkMixTrackII.directory_mode = false;
         NumarkMixTrackII.updateDirectoryAndFileLeds();
-    } else if (result > 1 && NumarkMixTrackII.libraryTimer === -1) {
-        NumarkMixTrackII.libraryTicks = NumarkMixTrackII.refusedTicks;
+    } else if (result > 1) {
+        NumarkMixTrackII.showLibraryLights([false, true, false, true, false]);
+    }
+};
+
+/* 1 and 3: pinned or set aside, 2 and 4: undone, 5 and 6: not possible, 7 and 8: only with the mouse */
+NumarkMixTrackII.relatedActionResult = function(result) {
+    if (result === 1 || result === 3) {
+        NumarkMixTrackII.showLibraryLights([true, true, true, true, true]);
+    } else if (result === 2 || result === 4) {
+        NumarkMixTrackII.showLibraryLights([false, false, false, false, false]);
+    } else if (result === 5 || result === 6) {
+        NumarkMixTrackII.showLibraryLights([false, true, false, true, false]);
+    }
+};
+
+/* Both lights of the library buttons together, 80 ms for each state */
+NumarkMixTrackII.showLibraryLights = function(states) {
+    NumarkMixTrackII.libraryLights = states;
+    if (NumarkMixTrackII.libraryTimer === -1) {
         NumarkMixTrackII.libraryTimer =
             engine.beginTimer(NumarkMixTrackII.refusedTickMs, NumarkMixTrackII.libraryTick);
     }
 };
 
 NumarkMixTrackII.libraryTick = function() {
-    NumarkMixTrackII.libraryTicks--;
-    if (NumarkMixTrackII.libraryTicks > 0) {
-        const lit = NumarkMixTrackII.libraryTicks % 2 === 0;
-        NumarkMixTrackII.setLED(NumarkMixTrackII.leds[0]["directory"], lit);
-        NumarkMixTrackII.setLED(NumarkMixTrackII.leds[0]["file"], lit);
+    if (NumarkMixTrackII.libraryLights.length > 0) {
+        const lit = NumarkMixTrackII.libraryLights.shift();
+        NumarkMixTrackII.setLED(NumarkMixTrackII.leds[0].directory, lit);
+        NumarkMixTrackII.setLED(NumarkMixTrackII.leds[0].file, lit);
         return;
     }
     engine.stopTimer(NumarkMixTrackII.libraryTimer);

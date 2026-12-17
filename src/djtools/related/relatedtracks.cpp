@@ -8,15 +8,11 @@
 
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
-#include "control/pollingcontrolproxy.h"
 #include "djtools/related/relatedquery.h"
-#include "engine/channels/enginechannel.h"
-#include "engine/enginexfader.h"
 #include "library/searchqueryparser.h"
 #include "library/trackcollection.h"
 #include "library/trackset/crate/crate.h"
 #include "moc_relatedtracks.cpp"
-#include "track/keyutils.h"
 #include "util/logger.h"
 
 namespace mixxx {
@@ -31,14 +27,6 @@ const QString kGroup = QStringLiteral("[DjTools]");
 const ConfigKey kCoreCrateConfigKey = ConfigKey(kGroup, QStringLiteral("related_core_crate"));
 const ConfigKey kTonightCrateConfigKey = ConfigKey(kGroup, QStringLiteral("related_tonight_crate"));
 
-/// A deck below -20 dB is not heard, as in Numark-with-Stems-track-end.js.
-constexpr double kMinGain = 0.1;
-
-std::unique_ptr<PollingControlProxy> mixerProxy(const QString& item) {
-    return std::make_unique<PollingControlProxy>(
-            ConfigKey(QString::fromLatin1(EngineXfader::kXfaderConfigKey), item));
-}
-
 } // anonymous namespace
 
 const ConfigKey RelatedTracks::kShowUnanalysedConfigKey =
@@ -47,110 +35,50 @@ const ConfigKey RelatedTracks::kUnanalysedDaysConfigKey =
         ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_unanalysed_days"));
 const ConfigKey RelatedTracks::kUnanalysedRowsConfigKey =
         ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_unanalysed_rows"));
-const ConfigKey RelatedTracks::kMinTrackSecondsConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_min_track_seconds"));
-
-struct RelatedTracks::DeckControls {
-    explicit DeckControls(const QString& deckGroup)
-            : group(deckGroup),
-              trackLoaded(ConfigKey(deckGroup, QStringLiteral("track_loaded"))),
-              duration(ConfigKey(deckGroup, QStringLiteral("duration"))),
-              play(ConfigKey(deckGroup, QStringLiteral("play"))),
-              mute(ConfigKey(deckGroup, QStringLiteral("mute"))),
-              mainMix(ConfigKey(deckGroup, QStringLiteral("main_mix"))),
-              volume(ConfigKey(deckGroup, QStringLiteral("volume"))),
-              orientation(ConfigKey(deckGroup, QStringLiteral("orientation"))),
-              bpm(ConfigKey(deckGroup, QStringLiteral("bpm"))),
-              key(ConfigKey(deckGroup, QStringLiteral("key"))) {
-    }
-
-    const QString group;
-    int loadCount = 0;
-    PollingControlProxy trackLoaded;
-    PollingControlProxy duration;
-    PollingControlProxy play;
-    PollingControlProxy mute;
-    PollingControlProxy mainMix;
-    PollingControlProxy volume;
-    PollingControlProxy orientation;
-    PollingControlProxy bpm;
-    PollingControlProxy key;
-};
 
 RelatedTracks::RelatedTracks(UserSettingsPointer pConfig,
         TrackCollection* pTrackCollection,
-        std::function<void(const QString&)> showQuery)
+        std::function<void(const QString&)> showQuery,
+        std::function<void(int)> showList)
         : m_pConfig(std::move(pConfig)),
           m_pTrackCollection(pTrackCollection),
           m_show(std::move(showQuery)),
-          m_pShow(std::make_unique<ControlPushButton>(
-                  ConfigKey(kGroup, QStringLiteral("related_show")))),
+          m_showList(std::move(showList)),
+          m_decks(m_pConfig),
           // Not ignoring equal values, so that a second refusal is seen as well
           m_pResult(std::make_unique<ControlObject>(
-                  ConfigKey(kGroup, QStringLiteral("related_result")), false)),
-          m_pCrossfader(std::make_unique<PollingControlProxy>(
-                  ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader")))),
-          m_pXFaderCurve(mixerProxy(QStringLiteral("xFaderCurve"))),
-          m_pXFaderCalibration(mixerProxy(QStringLiteral("xFaderCalibration"))),
-          m_pXFaderMode(mixerProxy(QStringLiteral("xFaderMode"))),
-          m_pXFaderReverse(mixerProxy(QStringLiteral("xFaderReverse"))) {
-    m_clock.start();
+                  ConfigKey(kGroup, QStringLiteral("related_result")), false)) {
     m_pResult->setReadOnly();
-    connect(m_pShow.get(), &ControlObject::valueChanged, this, [this](double value) {
-        if (value > 0) {
-            m_pResult->forceSet(static_cast<double>(Result::Working));
-            m_pResult->forceSet(static_cast<double>(show()));
-        }
-    });
+    addButton(QStringLiteral("related_show"), &RelatedTracks::show);
+    addButton(QStringLiteral("related_pinned_show"), &RelatedTracks::showPinned);
+    addButton(QStringLiteral("related_list_show"), &RelatedTracks::showList);
 }
 
 RelatedTracks::~RelatedTracks() = default;
 
+void RelatedTracks::addButton(const QString& item, Result (RelatedTracks::*pShow)()) {
+    m_buttons.push_back(std::make_unique<ControlPushButton>(ConfigKey(kGroup, item)));
+    connect(m_buttons.back().get(),
+            &ControlObject::valueChanged,
+            this,
+            [this, pShow](double value) {
+                if (value > 0) {
+                    m_pResult->forceSet(static_cast<double>(Result::Working));
+                    m_pResult->forceSet(static_cast<double>((this->*pShow)()));
+                }
+            });
+}
+
 void RelatedTracks::addDeck(const QString& group) {
-    m_decks.push_back(std::make_unique<DeckControls>(group));
+    m_decks.addDeck(group);
 }
 
 void RelatedTracks::trackLoaded(const QString& group) {
-    for (const auto& pDeck : m_decks) {
-        if (pDeck->group == group) {
-            ++pDeck->loadCount;
-        }
-    }
-}
-
-bool RelatedTracks::isHeard(
-        const DeckControls& deck, double leftGain, double rightGain) const {
-    if (deck.trackLoaded.get() <= 0 || deck.play.get() <= 0 ||
-            deck.mute.get() > 0 || deck.mainMix.get() <= 0) {
-        return false;
-    }
-    const auto orientation = static_cast<int>(deck.orientation.get());
-    const double gain = orientation == EngineChannel::LEFT ? leftGain
-            : orientation == EngineChannel::RIGHT          ? rightGain
-                                                           : 1.0;
-    return deck.volume.get() * gain > kMinGain;
+    m_decks.trackLoaded(group);
 }
 
 void RelatedTracks::look() {
-    CSAMPLE_GAIN leftGain = 0;
-    CSAMPLE_GAIN rightGain = 0;
-    EngineXfader::getXfadeGains(m_pCrossfader->get(),
-            m_pXFaderCurve->get(),
-            m_pXFaderCalibration->get(),
-            m_pXFaderMode->get(),
-            m_pXFaderReverse->get() > 0,
-            &leftGain,
-            &rightGain);
-    // Shorter tracks are samples.
-    const double minSeconds = m_pConfig->getValue(kMinTrackSecondsConfigKey, 90.0);
-    std::vector<ReferenceDeck::Deck> decks;
-    decks.reserve(m_decks.size());
-    for (const auto& pDeck : m_decks) {
-        decks.push_back({pDeck->trackLoaded.get() > 0 && pDeck->duration.get() >= minSeconds,
-                isHeard(*pDeck, leftGain, rightGain),
-                pDeck->loadCount});
-    }
-    m_reference.look(decks, m_clock.elapsed());
+    m_decks.look();
 }
 
 int RelatedTracks::countTracks(const QString& query, int limit) const {
@@ -168,16 +96,13 @@ int RelatedTracks::countTracks(const QString& query, int limit) const {
 }
 
 RelatedTracks::Result RelatedTracks::show() {
-    look();
-    const int deck = m_reference.press(m_clock.elapsed());
+    const int deck = m_decks.press();
     if (deck < 0) {
         return Result::NoTrack;
     }
-    const DeckControls& controls = *m_decks[static_cast<size_t>(deck)];
-
     RelatedQuery query;
-    query.bpm = controls.bpm.get();
-    query.key = KeyUtils::keyFromNumericValue(controls.key.get());
+    query.bpm = m_decks.bpm(deck);
+    query.key = m_decks.key(deck);
     if (m_pConfig->getValue(kShowUnanalysedConfigKey, true)) {
         const QString crates[] = {
                 m_pConfig->getValue(kCoreCrateConfigKey, QStringLiteral("Set core")),
@@ -203,6 +128,32 @@ RelatedTracks::Result RelatedTracks::show() {
         return Result::NotAnalysed;
     }
     m_show(text);
+    return Result::Shown;
+}
+
+RelatedTracks::Result RelatedTracks::showPinned() {
+    const int deck = m_decks.press();
+    if (deck < 0) {
+        return Result::NoTrack;
+    }
+    RelatedQuery query;
+    query.bpm = m_decks.bpm(deck);
+    query.key = m_decks.key(deck);
+    m_show(query.pinnedToString(
+            m_pConfig->getValue(kCoreCrateConfigKey, QStringLiteral("Set core")),
+            m_pConfig->getValue(kTonightCrateConfigKey, QStringLiteral("Set tonight"))));
+    return Result::Shown;
+}
+
+RelatedTracks::Result RelatedTracks::showList() {
+    const int deck = m_decks.press();
+    if (deck < 0 || !m_showList) {
+        return Result::NoTrack;
+    }
+    if (m_decks.bpm(deck) <= 0 && m_decks.key(deck) == track::io::key::INVALID) {
+        return Result::NotAnalysed;
+    }
+    m_showList(deck);
     return Result::Shown;
 }
 

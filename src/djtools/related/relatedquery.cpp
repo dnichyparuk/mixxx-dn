@@ -50,6 +50,27 @@ QString RelatedQuery::toString() const {
     return parts.join(QStringLiteral(" | "));
 }
 
+QString RelatedQuery::pinnedToString(
+        const QString& coreCrate, const QString& tonightCrate) const {
+    const auto crateText = [](QString name) {
+        // The search cannot find a quotation mark.
+        return QStringLiteral("crate:\"%1\"").arg(name.remove(QChar('"')));
+    };
+    const QString core = crateText(coreCrate);
+    RelatedQuery fits;
+    fits.bpm = bpm;
+    fits.key = key;
+    QStringList parts;
+    const QStringList fitting = fits.toString().split(QStringLiteral(" | "), Qt::SkipEmptyParts);
+    for (const QString& part : fitting) {
+        parts << core + QChar(' ') + part;
+    }
+    // Without a reference everything, else what is not analysed as well
+    parts << (parts.isEmpty() ? core : core + QStringLiteral(" bpm:\"\""))
+          << crateText(tonightCrate);
+    return parts.join(QStringLiteral(" | "));
+}
+
 // static
 QString RelatedQuery::unanalysedSinceQuery(const QDate& date) {
     return QStringLiteral("bpm:\"\" added:>=%1").arg(date.toString(Qt::ISODate));

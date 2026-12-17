@@ -7,33 +7,22 @@
 #include <gtest/gtest.h>
 
 #include <QDate>
-#include <QMap>
 #include <QSignalSpy>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <gsl/pointers>
 #include <memory>
 #include <vector>
 
-#include "control/controlindicatortimer.h"
 #include "control/controlobject.h"
-#include "database/mixxxdb.h"
-#include "djtools/djtools.h"
 #include "djtools/related/relatedquery.h"
-#include "effects/effectsmanager.h"
-#include "engine/enginemixer.h"
-#include "library/coverartcache.h"
 #include "library/library.h"
-#include "library/library_prefs.h"
 #include "library/librarytablemodel.h"
 #include "library/searchqueryparser.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "library/trackset/crate/crate.h"
-#include "mixer/playerinfo.h"
-#include "mixer/playermanager.h"
-#include "recording/recordingmanager.h"
-#include "soundio/soundmanager.h"
+#include "test/djtools/relatedlibrarytest.h"
+#include "test/djtools/relatedtesting.h"
 #include "test/librarytest.h"
 #include "track/keyutils.h"
 #include "track/track.h"
@@ -57,48 +46,6 @@ void press() {
     ControlObject::set(key, 0.0);
 }
 
-TrackId insertTrack(const QSqlDatabase& database,
-        double bpm,
-        ChromaticKey key,
-        const QDate& added = QDate(2020, 1, 1)) {
-    static int s_number = 0;
-    ++s_number;
-    const QString name = QStringLiteral("related%1").arg(s_number);
-    QSqlQuery location(database);
-    location.prepare(QStringLiteral(
-            "INSERT INTO track_locations (location, filename, directory, fs_deleted) "
-            "VALUES (:location, :name, '/', 0)"));
-    location.bindValue(QStringLiteral(":location"), QStringLiteral("/%1.mp3").arg(name));
-    location.bindValue(QStringLiteral(":name"), name);
-    EXPECT_TRUE(location.exec()) << qPrintable(location.lastError().text());
-    QSqlQuery track(database);
-    track.prepare(QStringLiteral(
-            "INSERT INTO library (location, title, bpm, key_id, key, duration, "
-            "datetime_added, mixxx_deleted) "
-            "VALUES (:location, :title, :bpm, :key_id, :key, 300, :added, 0)"));
-    track.bindValue(QStringLiteral(":location"), location.lastInsertId());
-    track.bindValue(QStringLiteral(":title"), name);
-    track.bindValue(QStringLiteral(":bpm"), bpm);
-    track.bindValue(QStringLiteral(":key_id"), static_cast<int>(key));
-    track.bindValue(QStringLiteral(":key"),
-            KeyUtils::keyToString(key, KeyUtils::KeyNotation::Traditional));
-    track.bindValue(QStringLiteral(":added"),
-            QDateTime(added, QTime(12, 0))
-                    .toUTC()
-                    .toString(QStringLiteral("yyyy-MM-ddThh:mm:ss.zzz")));
-    EXPECT_TRUE(track.exec()) << qPrintable(track.lastError().text());
-    return TrackId(track.lastInsertId());
-}
-
-void useNotation(KeyUtils::KeyNotation notation) {
-    QMap<ChromaticKey, QString> names;
-    for (int i = 1; i <= 24; ++i) {
-        const auto key = static_cast<ChromaticKey>(i);
-        names.insert(key, KeyUtils::keyToString(key, notation));
-    }
-    KeyUtils::setNotation(names);
-}
-
 TEST(RelatedQueryTest, Text) {
     useNotation(KeyUtils::KeyNotation::Lancelot);
     RelatedQuery query;
@@ -119,6 +66,23 @@ TEST(RelatedQueryTest, Text) {
     EXPECT_EQ(QStringLiteral("~bpm:87.5 ~key:\"8A\" | ~bpm:87.5 key:\"\""), query.toString());
     query.bpm = 0;
     EXPECT_EQ(QStringLiteral("~key:\"8A\""), query.toString());
+}
+
+TEST(RelatedQueryTest, Pinned) {
+    useNotation(KeyUtils::KeyNotation::Lancelot);
+    const QString core = QStringLiteral("Set \"core\"");
+    const QString tonight = QStringLiteral("Set tonight");
+    RelatedQuery query;
+    EXPECT_EQ(QStringLiteral("crate:\"Set core\" | crate:\"Set tonight\""),
+            query.pinnedToString(core, tonight));
+    query.bpm = 124;
+    query.key = mixxx::track::io::key::A_MINOR;
+    query.unanalysedSince = QDate(2026, 12, 10);
+    EXPECT_EQ(QStringLiteral("crate:\"Set core\" ~bpm:124 ~key:\"8A\" | "
+                             "crate:\"Set core\" ~bpm:124 key:\"\" | "
+                             "crate:\"Set core\" bpm:\"\" | "
+                             "crate:\"Set tonight\""),
+            query.pinnedToString(core, tonight));
 }
 
 TEST(RelatedQueryTest, EveryNotationIsUnderstood) {
@@ -305,75 +269,6 @@ TEST_F(RelatedTracksTest, TheCrossfaderDecides) {
     EXPECT_TRUE(m_queries.last().startsWith(QStringLiteral("~bpm:130 ")));
 }
 
-/// The button with the library of Mixxx. Set up as in playermanagertest.cpp.
-class RelatedLibraryTest : public MixxxDbTest {
-  protected:
-    RelatedLibraryTest()
-            : MixxxDbTest(true) {
-    }
-
-    void SetUp() override {
-        useNotation(KeyUtils::KeyNotation::Lancelot);
-        auto pChannelHandleFactory = std::make_shared<ChannelHandleFactory>();
-        m_pEffectsManager = std::make_shared<EffectsManager>(m_pConfig, pChannelHandleFactory);
-        m_pEngine = std::make_shared<EngineMixer>(m_pConfig,
-                "[Master]",
-                m_pEffectsManager.get(),
-                pChannelHandleFactory,
-                true);
-        m_pSoundManager = std::make_shared<SoundManager>(m_pConfig, m_pEngine.get());
-        m_pIndicatorTimer = std::make_shared<mixxx::ControlIndicatorTimer>(nullptr);
-        m_pEngine->registerNonEngineChannelSoundIO(gsl::make_not_null(m_pSoundManager.get()));
-        CoverArtCache::createInstance();
-        m_pPlayerManager = std::make_shared<PlayerManager>(m_pConfig,
-                m_pSoundManager.get(),
-                m_pEffectsManager.get(),
-                m_pEngine.get());
-        m_pPlayerManager->addConfiguredDecks();
-        PlayerInfo::create();
-        m_pEffectsManager->setup();
-        const auto dbConnection = mixxx::DbConnectionPooled(dbConnectionPooler());
-        ASSERT_TRUE(MixxxDb::initDatabaseSchema(dbConnection));
-        m_pCollections = std::make_unique<TrackCollectionManager>(nullptr,
-                m_pConfig,
-                dbConnectionPooler(),
-                [](Track* pTrack) { delete pTrack; });
-        m_pRecordingManager = std::make_shared<RecordingManager>(m_pConfig, m_pEngine.get());
-        m_pLibrary = std::make_shared<Library>(nullptr,
-                m_pConfig,
-                dbConnectionPooler(),
-                m_pCollections.get(),
-                m_pPlayerManager.get(),
-                m_pRecordingManager.get());
-        m_pPlayerManager->bindToLibrary(m_pLibrary.get());
-        m_pTools = std::make_unique<mixxx::djtools::DjTools>(m_pConfig, m_pLibrary.get());
-    }
-
-    void TearDown() override {
-        m_pTools.reset();
-        CoverArtCache::destroy();
-        m_pSoundManager.reset();
-        m_pPlayerManager.reset();
-        PlayerInfo::destroy();
-        m_pLibrary.reset();
-        m_pRecordingManager.reset();
-        m_pEngine.reset();
-        m_pEffectsManager.reset();
-        m_pCollections.reset();
-        m_pIndicatorTimer.reset();
-    }
-
-    std::shared_ptr<EffectsManager> m_pEffectsManager;
-    std::shared_ptr<mixxx::ControlIndicatorTimer> m_pIndicatorTimer;
-    std::shared_ptr<EngineMixer> m_pEngine;
-    std::shared_ptr<SoundManager> m_pSoundManager;
-    std::shared_ptr<PlayerManager> m_pPlayerManager;
-    std::unique_ptr<TrackCollectionManager> m_pCollections;
-    std::shared_ptr<RecordingManager> m_pRecordingManager;
-    std::shared_ptr<Library> m_pLibrary;
-    std::unique_ptr<mixxx::djtools::DjTools> m_pTools;
-};
-
 TEST_F(RelatedLibraryTest, ShowsTheListAndSelectsATrackWithATempo) {
     const auto aMinor = mixxx::track::io::key::A_MINOR;
     const QSqlDatabase database = m_pCollections->internalCollection()->database();
@@ -382,13 +277,7 @@ TEST_F(RelatedLibraryTest, ShowsTheListAndSelectsATrackWithATempo) {
     const auto fits = insertTrack(database, 125, aMinor);
     insertTrack(database, 150, aMinor);
 
-    // A deck without a real track
-    const QString deck = QStringLiteral("[Channel1]");
-    ControlObject::getControl(ConfigKey(deck, "track_loaded"))->forceSet(1.0);
-    ControlObject::getControl(ConfigKey(deck, "duration"))->forceSet(300.0);
-    ControlObject::getControl(ConfigKey(deck, "bpm"))->forceSet(124.0);
-    ControlObject::getControl(ConfigKey(deck, "key"))->forceSet(static_cast<double>(aMinor));
-
+    loadFakeTrack(124, aMinor);
     QSignalSpy selected(m_pLibrary.get(), &Library::selectTrack);
     press();
     EXPECT_EQ(static_cast<double>(Result::Shown), result());

@@ -17,6 +17,8 @@ namespace mixxx {
 namespace djtools {
 
 class DeckLoopHold;
+class RelatedFeature;
+class RelatedSession;
 class RelatedTracks;
 
 /// Owns the DJ tools of this fork that need a look at the decks, see
@@ -39,12 +41,16 @@ class DjTools : public QObject {
             const TrackPointer& pOldTrack);
     void addDecks();
     void showInLibrary(const QString& query);
+    void setDeckTrack(const QString& group, const TrackPointer& pTrack);
 
     const UserSettingsPointer m_pConfig;
     Library* const m_pLibrary;
     std::unique_ptr<ControlProxy> m_pNumDecks;
     std::vector<std::unique_ptr<DeckLoopHold>> m_loopHolds;
     std::unique_ptr<RelatedTracks> m_pRelatedTracks;
+    std::unique_ptr<RelatedSession> m_pRelatedSession;
+    /// Owned by the library
+    RelatedFeature* m_pRelatedFeature = nullptr;
     QTimer m_timer;
 };
 
