@@ -2,7 +2,9 @@
 
 # Related Tracks
 
-Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built or tried in a set.** Line numbers refer to that commit. Marks: **[source]** read in the code or at the named web page, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
+**Stage 1, the button, is built (2026-12-17), see [related-tracks.md](../../djtools/related-tracks.md).**
+
+Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was tried in a set.** Line numbers refer to that commit. Marks: **[source]** read in the code or at the named web page, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
 This page answers "what fits next, now". Preparing a whole set is in [set-builder.md](set-builder.md). Both use the [ranking rule](#ranking-rule) below.
 
@@ -654,7 +656,7 @@ All questions of the first version are answered, see below. New:
 | "Not this pair" (question 12) | Yes, with stage 3 |
 | Gestures on the controllers (questions 3 and 9) | **Postponed.** Holding `0x76` and `0x77` stays a proposal |
 | Documentation and isolation | Every feature comes with detailed technical documentation, and code changes are isolated as far as possible |
-| **Building** | **Nothing of this is approved for building.** The answers of 2026-12-17 are accepted directions for the design |
+| **Building** | **Stage 1 on the button `0x77` of the Pro II is approved and built** (user, 2026-12-17). Before: nothing of this is approved for building. The answers of 2026-12-17 are accepted directions for the design |
 | Size and state of the library (question 1) | **No number. Analysed tracks gather over time or ad hoc.** So new tracks are often not analysed when they are needed: stage 1 only, and a missing tempo or key must be shown, not hidden (user, 2026-12-17) |
 
 ### To be found out by trying
