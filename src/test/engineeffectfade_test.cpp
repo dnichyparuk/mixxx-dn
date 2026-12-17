@@ -19,7 +19,6 @@
 
 namespace {
 
-constexpr int kSampleRate = 44100;
 constexpr double kFrequency = 100;
 constexpr double kPeak = 0.5;
 
@@ -27,10 +26,6 @@ struct FadeCase {
     const char* id;
     /// Parameter and value that make the effect plainly different from dry
     std::vector<std::pair<const char*, double>> parameters;
-    /// Known defect: the delay line of the effect is empty or holds old audio
-    /// when it is switched on, and a short buffer ends the fade before it is
-    /// filled. Only the fade itself is checked then.
-    bool startsWithStaleDelayLine = false;
 };
 
 void PrintTo(const FadeCase& fadeCase, std::ostream* pStream) {
@@ -38,7 +33,7 @@ void PrintTo(const FadeCase& fadeCase, std::ostream* pStream) {
 }
 
 class EngineEffectFadeTest : public BaseSignalPathTest,
-                             public testing::WithParamInterface<std::tuple<FadeCase, int>> {
+                             public testing::WithParamInterface<std::tuple<FadeCase, int, int>> {
   protected:
     EngineEffectFadeTest()
             : m_input(m_pEngineMixer->registerChannelGroup(QStringLiteral("[FadeIn]"))),
@@ -98,7 +93,7 @@ class EngineEffectFadeTest : public BaseSignalPathTest,
         std::vector<CSAMPLE> input(frames * 2);
         for (int i = 0; i < frames; ++i, ++m_frame) {
             input[i * 2] = input[i * 2 + 1] = static_cast<CSAMPLE>(kPeak *
-                    std::sin(2 * std::numbers::pi * kFrequency * m_frame / kSampleRate));
+                    std::sin(2 * std::numbers::pi * kFrequency * m_frame / m_sampleRate));
         }
         // Something that must never be heard
         std::vector<CSAMPLE> output(input.size(), 0.9f);
@@ -107,7 +102,7 @@ class EngineEffectFadeTest : public BaseSignalPathTest,
                 input.data(),
                 output.data(),
                 input.size(),
-                mixxx::audio::SampleRate(kSampleRate),
+                mixxx::audio::SampleRate(m_sampleRate),
                 state,
                 GroupFeatureState());
         return processed ? output : input;
@@ -122,6 +117,7 @@ class EngineEffectFadeTest : public BaseSignalPathTest,
         return largest;
     }
 
+    const int m_sampleRate = std::get<2>(GetParam());
     const ChannelHandleAndGroup m_input;
     const ChannelHandleAndGroup m_output;
     int m_frame = 0;
@@ -130,7 +126,7 @@ class EngineEffectFadeTest : public BaseSignalPathTest,
 };
 
 TEST_P(EngineEffectFadeTest, SwitchingMakesNoStep) {
-    const auto& [fadeCase, frames] = GetParam();
+    const auto& [fadeCase, frames, sampleRate] = GetParam();
     const auto pEffect = create(fadeCase);
     ASSERT_TRUE(pEffect);
     // The second round finds what the effect kept from the first one.
@@ -144,8 +140,8 @@ TEST_P(EngineEffectFadeTest, SwitchingMakesNoStep) {
             }
             return begin;
         };
-        const int buffers = 2 * kSampleRate / 10 / frames + 1;
-        const double dryStep = 2 * std::numbers::pi * kFrequency / kSampleRate * kPeak;
+        const int buffers = 2 * sampleRate / 10 / frames + 1;
+        const double dryStep = 2 * std::numbers::pi * kFrequency / sampleRate * kPeak;
         const auto on = append(EffectEnableState::Enabling, 1);
         const auto wet = append(EffectEnableState::Enabled, buffers);
         const auto off = append(EffectEnableState::Disabling, 1);
@@ -154,9 +150,6 @@ TEST_P(EngineEffectFadeTest, SwitchingMakesNoStep) {
         EXPECT_NEAR(output[on], output[on - 2], 2 * dryStep) << "on, round " << round;
         EXPECT_NEAR(output[dry], output[dry - 2], 2 * dryStep + 2.0 / frames)
                 << "off, round " << round;
-        if (fadeCase.startsWithStaleDelayLine) {
-            continue;
-        }
         // In between nothing that the running effect does not do itself. The
         // second half, because some of them have to settle.
         const double wetStep = largestStep(
@@ -164,6 +157,10 @@ TEST_P(EngineEffectFadeTest, SwitchingMakesNoStep) {
         const double limit = 1.5 * std::max(dryStep, wetStep) + 2.0 / frames;
         EXPECT_LE(largestStep({output.begin() + on - 2, output.begin() + wet + 2}), limit)
                 << "on, round " << round;
+        // What was played before must not arrive late from a delay line.
+        EXPECT_LE(largestStep({output.begin() + wet, output.begin() + wet + (off - wet) / 4 * 2}),
+                limit)
+                << "after on, round " << round;
         EXPECT_LE(largestStep({output.begin() + off - 2, output.begin() + dry + 2}), limit)
                 << "off, round " << round;
     }
@@ -183,14 +180,15 @@ INSTANTIATE_TEST_SUITE_P(BuiltIn,
                         FadeCase{"org.mixxx.effects.whitenoise", {{"dry_wet", 0.5}}},
                         FadeCase{"org.mixxx.effects.loudnesscontour", {{"loudness", -10}}},
                         FadeCase{"org.mixxx.effects.tremolo", {{"depth", 1}, {"phase", 0.5}}},
-                        FadeCase{"org.mixxx.effects.autopan", {}, true},
-                        FadeCase{"org.mixxx.effects.flanger", {}, true}),
-                testing::Values(64, 256, 1024, 2048)));
+                        FadeCase{"org.mixxx.effects.autopan", {}},
+                        FadeCase{"org.mixxx.effects.flanger", {}}),
+                testing::Values(64, 256, 1024, 2048),
+                testing::Values(44100, 96000)));
 
 class EngineEffectPitchShiftTest : public EngineEffectFadeTest {};
 
 TEST_P(EngineEffectPitchShiftTest, StartsWithoutOldAudio) {
-    const auto& [fadeCase, frames] = GetParam();
+    const auto& [fadeCase, frames, sampleRate] = GetParam();
     const auto pEffect = create(fadeCase);
     ASSERT_TRUE(pEffect);
     for (int i = 0; i < 100; ++i) {
@@ -208,7 +206,8 @@ INSTANTIATE_TEST_SUITE_P(BuiltIn,
         EngineEffectPitchShiftTest,
         testing::Combine(
                 testing::Values(FadeCase{"org.mixxx.effects.pitchshift", {{"pitch", 0.5}}}),
-                testing::Values(64, 256, 1024)));
+                testing::Values(64, 256, 1024),
+                testing::Values(44100, 96000)));
 
 } // namespace
 // AI-generated: this file was autonomously generated by an AI agent.
