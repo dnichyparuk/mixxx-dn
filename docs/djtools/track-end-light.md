@@ -13,7 +13,7 @@ Stage 1 of the design [track-end-protection.md](../ideas/loops-and-phrases/track
 | 30 s (setting) | Blinks slowly, once a second |
 | 10 s | Blinks twice as fast |
 
-**It stays off** if another deck is heard and goes on for more than 10 s or is held by a loop or Repeat. Also if this deck is stopped, not heard, in a loop or on Repeat, scratched, in reverse, shorter than 90 s, or if Auto DJ is on.
+**It stays off** if another deck is heard and goes on for more than 10 s or is held by a loop or Repeat. Also if this deck is stopped, not heard, in a loop or on Repeat, has an [active loop](active-loops.md) ahead that was not skipped, scratched, in reverse, shorter than 90 s, or if Auto DJ is on.
 
 **Heard** means: playing, not muted, on the main output, and fader times crossfader above -20 dB. The equaliser, muted stems, samplers and other programs are not considered.
 

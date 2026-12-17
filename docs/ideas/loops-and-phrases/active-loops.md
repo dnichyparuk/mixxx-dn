@@ -2,6 +2,8 @@
 
 # Active loops: a saved loop that catches the track by itself
 
+**Stage 1 is built (2026-12-17), see [active-loops.md](../../djtools/active-loops.md). Where the two differ, that page is right.** The rest of this page is the design as it was written before.
+
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`, updated the same day with the user's answers. **Nothing was built or tried on a controller.** Line numbers refer to that commit; `loopingcontrol.cpp` and `cuecontrol.cpp` are in `src/engine/controls/`. The paths through the loop code were traced a second time by another agent. Marks: **[source]** read in the code, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
 This page covers loops that the DJ has marked. Places found by a program: [automatic marking](active-loops-auto-marking.md). Tracks without any prepared loop: [track end protection](track-end-protection.md).
