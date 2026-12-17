@@ -5,6 +5,7 @@
 
 namespace {
 constexpr int kBandCount = 2;
+constexpr CSAMPLE_GAIN kNeutralGain = 0; // dB
 constexpr double kDefaultCenter1 = 1000; // 1 kHz
 constexpr double kDefaultCenter2 = 3000; // 3 kHz
 } // namespace
@@ -103,7 +104,7 @@ ParametricEQEffectGroupState::ParametricEQEffectGroupState(
         const mixxx::EngineParameters& engineParameters)
         : m_oldSampleRate(44100) {
     for (int i = 0; i < kBandCount; i++) {
-        m_oldGain.append(1.0);
+        m_oldGain.append(kNeutralGain);
         m_oldQ.append(1.75);
     }
 
@@ -155,7 +156,7 @@ void ParametricEQEffect::processChannel(
     for (int i = 0; i < kBandCount; i++) {
         if (enableState == EffectEnableState::Disabling) {
             // Ramp to dry, when disabling, this will ramp from dry when enabling as well
-            fGain[i] = 1.0;
+            fGain[i] = kNeutralGain;
         } else {
             fGain[i] = static_cast<CSAMPLE_GAIN>(m_pPotGain[i]->value());
         }
@@ -169,16 +170,19 @@ void ParametricEQEffect::processChannel(
         }
     }
 
-    if (fGain[0] != 0) {
+    // A filter that becomes neutral runs once more, to fade out.
+    const bool process0 = fGain[0] != kNeutralGain || pState->m_oldGain[0] != kNeutralGain;
+    const bool process1 = fGain[1] != kNeutralGain || pState->m_oldGain[1] != kNeutralGain;
+    if (process0) {
         pState->m_bands[0]->process(pInput, pOutput, engineParameters.samplesPerBuffer());
-        if (fGain[1] != 0) {
+        if (process1) {
             pState->m_bands[1]->process(pOutput, pOutput, engineParameters.samplesPerBuffer());
         } else {
             pState->m_bands[1]->pauseFilter();
         }
     } else {
         pState->m_bands[0]->pauseFilter();
-        if (fGain[1] != 0) {
+        if (process1) {
             pState->m_bands[1]->process(pInput, pOutput, engineParameters.samplesPerBuffer());
         } else {
             pState->m_bands[1]->pauseFilter();

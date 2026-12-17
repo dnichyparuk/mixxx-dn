@@ -7,6 +7,7 @@
 
 namespace {
 constexpr double kQ = 1.2247449;
+constexpr float kNeutralGain = 0; // dB
 } // namespace
 
 // static
@@ -77,11 +78,11 @@ EffectManifestPointer GraphicEQEffect::getManifest() {
 
 GraphicEQEffectGroupState::GraphicEQEffectGroupState(
         const mixxx::EngineParameters& engineParameters) {
-    m_oldLow = 0;
+    m_oldLow = kNeutralGain;
     for (int i = 0; i < 6; i++) {
-        m_oldMid.append(1.0);
+        m_oldMid.append(kNeutralGain);
     }
-    m_oldHigh = 0;
+    m_oldHigh = kNeutralGain;
 
     m_pBufs.append(SampleUtil::alloc(engineParameters.samplesPerBuffer()));
     m_pBufs.append(SampleUtil::alloc(engineParameters.samplesPerBuffer()));
@@ -162,11 +163,10 @@ void GraphicEQEffect::processChannel(
 
     if (enableState == EffectEnableState::Disabling) {
         // Ramp to dry, when disabling, this will ramp from dry when enabling as well
-        fLow = 1.0;
-        fHigh = 1.0;
-        ;
+        fLow = kNeutralGain;
+        fHigh = kNeutralGain;
         for (int i = 0; i < 6; i++) {
-            fMid[i] = 1.0;
+            fMid[i] = kNeutralGain;
         }
     } else {
         fLow = static_cast<float>(m_pPotLow->value());
@@ -197,8 +197,9 @@ void GraphicEQEffect::processChannel(
         }
     }
 
+    // A filter that becomes neutral runs once more, to fade out.
     int bufIndex = 0;
-    if (fLow != 0) {
+    if (fLow != kNeutralGain || pState->m_oldLow != kNeutralGain) {
         pState->m_low->process(pInput,
                 pState->m_pBufs[1 - bufIndex],
                 engineParameters.samplesPerBuffer());
@@ -209,7 +210,7 @@ void GraphicEQEffect::processChannel(
     }
 
     for (int i = 0; i < 6; i++) {
-        if (fMid[i] != 0) {
+        if (fMid[i] != kNeutralGain || pState->m_oldMid[i] != kNeutralGain) {
             pState->m_bands[i]->process(pState->m_pBufs[bufIndex],
                     pState->m_pBufs[1 - bufIndex],
                     engineParameters.samplesPerBuffer());
@@ -219,7 +220,7 @@ void GraphicEQEffect::processChannel(
         }
     }
 
-    if (fHigh != 0) {
+    if (fHigh != kNeutralGain || pState->m_oldHigh != kNeutralGain) {
         pState->m_high->process(pState->m_pBufs[bufIndex],
                 pOutput,
                 engineParameters.samplesPerBuffer());

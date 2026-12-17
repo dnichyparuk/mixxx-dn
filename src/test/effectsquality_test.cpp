@@ -7,6 +7,8 @@
 #include <tuple>
 #include <vector>
 
+#include "effects/backends/builtin/graphiceqeffect.h"
+#include "effects/backends/builtin/parametriceqeffect.h"
 #include "effects/backends/builtin/phasereffect.h"
 #include "effects/backends/builtin/reverbeffect.h"
 #include "test/effectprocessordriver.h"
@@ -60,6 +62,76 @@ TEST_P(EffectsQualityTest, ReverbSendRampsToTheEndOfTheBuffer) {
     const auto expected = reference.run(ramped, m_frames);
     ASSERT_GT(rootMeanSquare(expected), 0.01);
     EXPECT_LT(largestDifference(output, expected), 1e-4 * rootMeanSquare(expected));
+}
+
+/// Switches an equalizer off, and turns it to neutral while it is on.
+template<typename Effect, typename State>
+void equalizerReturnsToDry(int frames,
+        int sampleRate,
+        const std::vector<const char*>& gains,
+        double gain) {
+    constexpr double kPeak = 0.5;
+    for (const bool switchOff : {true, false}) {
+        EffectProcessorDriver<Effect, State> equalizer(sampleRate);
+        for (const char* id : gains) {
+            equalizer.set(id, gain);
+        }
+        TestTone tone(100, kPeak, sampleRate);
+        equalizer.run(tone.next(frames), frames, EffectEnableState::Enabling);
+        auto output = equalizer.run(
+                tone.next(framesFor(0.5, sampleRate, frames)), frames);
+        const auto settled = output.size() / 2;
+        const double wetStep = largestStep(output, settled);
+        const double wetPeak = rootMeanSquare(output, settled) * std::numbers::sqrt2;
+        const auto change = output.size() - 2;
+        if (!switchOff) {
+            for (const char* id : gains) {
+                equalizer.set(id, 0);
+            }
+        }
+        const auto input = tone.next(frames);
+        append(&output,
+                equalizer.run(input,
+                        frames,
+                        switchOff ? EffectEnableState::Disabling
+                                  : EffectEnableState::Enabled));
+        const auto dry = tone.next(frames);
+        append(&output, switchOff ? dry : equalizer.run(dry, frames));
+        // The filters fade within half a buffer.
+        const double fadeStep = std::abs(wetPeak - kPeak) / (frames / 2);
+        EXPECT_LE(largestStep(output, change),
+                1.5 * std::max(wetStep, tone.steepestStep()) + fadeStep)
+                << (switchOff ? "switched off" : "turned to neutral");
+    }
+}
+
+TEST_P(EffectsQualityTest, ParametricEqReturnsToDry) {
+    equalizerReturnsToDry<ParametricEQEffect, ParametricEQEffectGroupState>(
+            m_frames, m_sampleRate, {"gain1", "gain2"}, -3);
+}
+
+TEST_P(EffectsQualityTest, GraphicEqReturnsToDry) {
+    equalizerReturnsToDry<GraphicEQEffect, GraphicEQEffectGroupState>(m_frames,
+            m_sampleRate,
+            {"low", "mid0", "mid1", "mid2", "mid3", "mid4", "mid5", "high"},
+            -1);
+}
+
+TEST_P(EffectsQualityTest, ParametricEqStartsWithAGainOfOneDecibel) {
+    EffectProcessorDriver<ParametricEQEffect, ParametricEQEffectGroupState> equalizer(
+            m_sampleRate);
+    // Only the gain differs from the default.
+    equalizer.set("gain1", 1);
+    constexpr double center = 1000;
+    TestTone tone(center, 0.5, m_sampleRate);
+    equalizer.run(tone.next(m_frames), m_frames, EffectEnableState::Enabling);
+    const auto input = tone.next(framesFor(0.5, m_sampleRate, m_frames));
+    const auto output = equalizer.run(input, m_frames);
+    EXPECT_NEAR(20 *
+                    std::log10(rootMeanSquare(output, output.size() / 2) /
+                            rootMeanSquare(input, output.size() / 2)),
+            1,
+            0.05);
 }
 
 INSTANTIATE_TEST_SUITE_P(BuiltIn,
