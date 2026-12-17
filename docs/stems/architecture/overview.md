@@ -49,6 +49,8 @@ The rules in detail: [features/stem-generation.md](../features/stem-generation.m
 
 ## Main decisions
 
+The approach behind them: [how we extend Mixxx](extension-approach.md).
+
 | Decision | Reason |
 |---|---|
 | Generation in a separate process | A crash or out-of-memory error cannot take Mixxx down; licences stay separate |

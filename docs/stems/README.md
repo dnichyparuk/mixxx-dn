@@ -8,6 +8,7 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 
 | Document | Read it for |
 |---|---|
+| [architecture/extension-approach.md](architecture/extension-approach.md) | **How we extend Mixxx:** the approach, its price, alternatives, checklist for a new feature |
 | [architecture/overview.md](architecture/overview.md) | Modules, data flow, invariants, main decisions, rejected ideas |
 | [architecture/hot-swap.md](architecture/hot-swap.md) | Stems on a deck that is already playing |
 | [architecture/plugin-cache-architecture.md](architecture/plugin-cache-architecture.md) | The full design document. Where it differs, the decision logs win |

@@ -17,6 +17,8 @@ Background and the document index: [docs/stems/README.md](../../docs/stems/READM
 7. **Stem generation never falls back to the CPU by itself,** and stays in a separate process.
 8. **Only gapless swaps on a playing deck.** A reload with a seek is not an acceptable substitute.
 
+The approach behind these rules, with a checklist for a new feature: [architecture/extension-approach.md](../../docs/stems/architecture/extension-approach.md).
+
 Rejected ideas are listed in [architecture/overview.md](../../docs/stems/architecture/overview.md#rejected). Do not bring them back without new facts.
 
 ## Workflow
