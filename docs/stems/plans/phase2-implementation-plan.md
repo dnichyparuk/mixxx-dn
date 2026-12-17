@@ -644,7 +644,7 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 - **Q13. CLOSED (P2-D46), recommendation accepted.** Does auto-generate also react when a track starts without a press of play (AutoDJ, deck clone, load onto a playing deck)? *Recommended: yes*, but never on cue preview.
 - **Q14. CLOSED (P2-D46), recommendation accepted.** With the device set to CPU, does a deck job wait until no deck plays? *Recommended: yes*, unless a preference allows it. It would use all cores.
 - **Q15.** Persistent generator process: build it only if a measurement shows at least 15 % less time per deck job? *Recommended: yes.*
-- **Q17.** On loud tracks the stem sum has very short errors, because "other" is limited (E30). Give the rest to the other stems? *Recommended: yes, a small change in the wrapper.* Stems that exist stay as they are until they are made again.
+- **Q17.** On loud tracks the stem sum has very short errors, because "other" is limited (E30). Give the rest to the drums? It makes the full mix exact and puts short clicks into the drums solo (E32). *Recommended: leave it, unless the user hears the error in the excerpts.* Stems that exist would stay as they are until they are made again.
 - **Q18.** Reverse that does not stop the deck (Censor) on Shift + Play of the MixTrack Go? The user will decide later.
 - **Q16.** After H1 passes, is the swap preference on by default? (Off until then, P2-D70.) *Recommended:* first a checkbox for own use, default on later.
 - **Q10. CLOSED (P2-D20).** Auto-generate on load. For every primary-deck load, or only when the deck is started?

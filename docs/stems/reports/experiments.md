@@ -438,8 +438,52 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 
 - Every place has a stem at full scale. So E9's "because 'other' is limited" is **not rare on loud music**. E9 had seen it only with a mix that was made too loud on purpose.
 - **Failed attempts:** comparing with the original file decoded by ffmpeg gave an offset of 1105 frames for an MP3, because ffmpeg and Mixxx treat the start of an MP3 differently. The mix inside the stem file is the right reference.
-- **Decision:** open. The rest could go to the other stems, see [generator notes](../technical/generation.md#stem-sum). The warning stays, it comes from upstream code.
+- **Decision:** open. Giving the rest to the other stems was studied in E32. The warning stays, it comes from upstream code.
 - **What it does not show:** whether anybody hears these places, and other presets than `default`.
+
+### E32. Can the rest that does not fit into "other" go to the other stems? (12-17)
+
+- **Question (from the user):** how large is the miss of E30 at the moment it happens, does sharing it contaminate the other stems, and does the quality preset matter?
+- **Setup:** five real tracks from the cache, four with errors and one without, named by the start of their cache key. All three presets on the GPU with the same input, with a private copy of the wrapper that also saved the stems before they are limited. Study by an Opus agent; the number of places, the largest errors and the local levels were calculated a second time with an own script and agree.
+- **Limit, set before any rule was computed:** a place is "at risk" if a change is above an estimated masking threshold in any frequency band. A rule passes if it puts fewer places at risk in the single stems than are at risk in the mix today. This is a model, not hearing.
+
+| Track | Preset | Places | Share of the track | Largest error | Error at the place against the mix, median and worst | At risk in the mix |
+|---|---|---|---|---|---|---|
+| 1219448e | `fast` | 93 | 0.0020% | 0.23 | -42, -28 dB | 38 |
+| | `default` | 104 | 0.0020% | 0.27 | -46, -26 dB | 37 |
+| | `quality` | 70 | 0.0013% | 0.17 | -44, -31 dB | 27 |
+| 229a6f02 | `fast` | 87 | 0.0012% | 0.47 | -46, -28 dB | 12 |
+| | `default` | 77 | 0.0010% | 0.47 | -48, -29 dB | 8 |
+| | `quality` | 70 | 0.0009% | 0.35 | -48, -29 dB | 8 |
+| c5b6d81e | `fast` | 462 | 0.0120% | 0.23 | -48, -30 dB | 40 |
+| | `default` | 414 | 0.0106% | 0.26 | -47, -30 dB | 41 |
+| | `quality` | 173 | 0.0041% | 0.21 | -50, -31 dB | 20 |
+| 88748c09 | `fast` | 242 | 0.0050% | 0.26 | -49, -31 dB | 14 |
+| | `default` | 177 | 0.0037% | 0.26 | -50, -32 dB | 11 |
+| | `quality` | 148 | 0.0030% | 0.22 | -50, -32 dB | 11 |
+| 850067fd | all | 0 | 0 | none | none | 0 |
+
+- **Cause:** mostly peaks of "other" itself, which the model puts above full scale.
+- **Presets:** `quality` has fewer places and a smaller largest error than `default` on all four tracks, but most of the difference comes from one. `fast` is worse than `default` on three of four. Likely reason: with `quality`, "other" is what remains, so the stems already sum to the mix (-150 dB against -25 to -32 dB) and only the limited peaks are missing.
+- **Rules for sharing,** `default`, 772 places:
+
+| Rule | Places at risk in drums, bass, vocals | In the mix |
+|---|---|---|
+| Today | 0, 0, 0 | 97 |
+| Equal parts | 569, 752, 736 | 0 |
+| By loudness at that moment | 203, 662, 95 | 0 |
+| Loudest stem first | 125, 594, 22 | 0 |
+| Louder one of drums and bass | 134, 610, 0 | 0 |
+| **Drums first, then bass, vocals last** | 684, 0, 0 | 0 |
+| The same, only where the mix is at risk | 108, 0, 0 | 0 |
+
+- **No rule passed the limit.** With "drums first" the sum is exact, also after ALAC, and bass and vocals got nothing in any run. But the change in the drums is up to 20 dB louder than the drums at that moment, where they are nearly silent: a click in the drums solo. Equal parts are worst for the vocals, up to 22 dB above them.
+- **What we accept already:** peaks of the drums above full scale go into "other" at 64 to 10516 places per track, by the same model nearly all at risk.
+- **Failed attempts:** a smooth transfer to the drums over 3 ms was worse. Lowering "other" for 12 ms still put 590 places of the bass at risk. The variant "only where the mix is at risk" was designed after the first results, narrowly misses the limit, and its sum is not exact.
+- **Decision:** nothing is changed until the user has compared the excerpts (Q17).
+- **What it does not show:** whether anybody hears the error of today or the clicks in the drums, AAC, other genres. Five tracks allow no general claim.
+
+Raw data: `residual-sharing-2026-12-17` in the folder below, excerpts in `listen`.
 
 ### E31. Tests of the deck preset, the preset in the tooltip and the new mapping names (12-16 and 12-17)
 
