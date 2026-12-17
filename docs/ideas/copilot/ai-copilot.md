@@ -246,7 +246,7 @@ cue points ------ cues ---------------> launch countdown, active loops, vocal en
 
 ### Order
 
-The order of work across all ideas is in [open-questions.md](../open-questions.md#предлагаемый-порядок). Here only what depends on what:
+The order of work across all ideas is in [priorities.md](../priorities.md). Here only what depends on what:
 
 | Piece | Needs | Does not need |
 |---|---|---|

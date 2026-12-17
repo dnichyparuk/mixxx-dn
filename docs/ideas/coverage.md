@@ -45,7 +45,7 @@ A, B, C and D with a number are the questions in open-questions.md, E33 is the e
 
 ## Priorities compared with specification 1
 
-Sections 3 and 4 of specification 1. Our earlier order is under review (question B5). The new one follows in `priorities.md`, so this table shows only what has changed the basis.
+Sections 3 and 4 of specification 1. Our earlier order is under review (question B5). The new proposal is in [priorities.md](priorities.md), so this table shows only what has changed the basis.
 
 | Function | Value in the matrix | Phase there | What we know now |
 |---|---|---|---|

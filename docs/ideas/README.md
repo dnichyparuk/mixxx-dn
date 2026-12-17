@@ -6,6 +6,7 @@ Designs for features that do not belong to the stem cache. **Nothing here is bui
 
 | File | Content |
 |---|---|
+| [priorities.md](priorities.md) | Proposed order of work by value, importance and effort (Russian) |
 | [open-questions.md](open-questions.md) | Questions and answers of all documents, gestures, checks by ear and on the controllers (Russian) |
 | [coverage.md](coverage.md) | Every proposal of the five source specifications and what became of it |
 | [inbox/](inbox) | The source specifications of the user (`.docx`, Russian) |
