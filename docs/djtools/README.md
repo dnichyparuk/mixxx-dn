@@ -4,7 +4,7 @@
 
 What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. Designs of everything else: [docs/ideas](../ideas/README.md). Rules: [fork-rules.md](../fork-rules.md). Where the code lives: [code-placement.md](../ideas/foundation/code-placement.md).
 
-**State of 2026-12-17: "Remember for next set" is on the branch `feat/remember-for-next-set`, the rest is in `develop`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
+**State of 2026-12-18: all of it is in `develop`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
 
 | Tool | Document | Where it acts | Not built yet |
 |---|---|---|---|
