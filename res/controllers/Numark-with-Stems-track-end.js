@@ -78,6 +78,14 @@ StemsTrackEnd.isHeld = function(group) {
     return engine.getValue(group, "loop_enabled") > 0 || engine.getValue(group, "repeat") > 0;
 };
 
+// A loop marked with "!" will catch the track, see docs/djtools/active-loops.md.
+// After a skip it will not, and the warning works again. Asked last, because a
+// build without DJ_TOOLS logs a warning about the missing control.
+StemsTrackEnd.activeLoopIsAhead = function(group) {
+    const state = engine.getValue(group, "active_loop_state");
+    return state === 1 || state === 2;
+};
+
 // deck: number of the deck. Returns NONE, SOON or NOW.
 StemsTrackEnd.level = function(deck, warningSeconds) {
     const group = `[Channel${deck}]`;
@@ -101,6 +109,9 @@ StemsTrackEnd.level = function(deck, warningSeconds) {
                     StemsTrackEnd.secondsLeft(otherGroup) > StemsTrackEnd.otherDeckSeconds)) {
             return StemsTrackEnd.NONE;
         }
+    }
+    if (StemsTrackEnd.activeLoopIsAhead(group)) {
+        return StemsTrackEnd.NONE;
     }
     return seconds <= StemsTrackEnd.urgentSeconds ? StemsTrackEnd.NOW : StemsTrackEnd.SOON;
 };

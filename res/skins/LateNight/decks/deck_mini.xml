@@ -196,6 +196,7 @@
                           <BindProperty>highlight</BindProperty>
                         </Connection>
                       </TrackProperty>
+                      <Template src="skins:LateNight/decks/active_loop.xml"/>
                       <Template src="skins:LateNight/decks/stems_ready.xml">
                         <SetVariable name="StemsReadyText">STEMS</SetVariable>
                       </Template>

@@ -5,13 +5,22 @@
 option(DJ_TOOLS "DJ tools of this fork, such as the Beatmasher effect" ON)
 if(DJ_TOOLS)
   target_compile_definitions(mixxx-lib PUBLIC __DJ_TOOLS__)
-  target_sources(mixxx-lib PRIVATE src/djtools/effects/beatmashereffect.cpp)
+  target_sources(
+    mixxx-lib
+    PRIVATE
+      src/djtools/djtools.cpp
+      src/djtools/effects/beatmashereffect.cpp
+      src/djtools/loops/deckloophold.cpp
+      src/djtools/loops/loopholdstate.cpp
+  )
   if(TARGET mixxx-test)
     target_sources(
       mixxx-test
       PRIVATE
         src/test/djtools/beatmashereffect_test.cpp
         src/test/djtools/beatmasherengine_test.cpp
+        src/test/djtools/deckloophold_test.cpp
+        src/test/djtools/loopholdstate_test.cpp
     )
   endif()
 endif()
