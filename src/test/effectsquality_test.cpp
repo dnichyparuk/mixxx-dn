@@ -7,6 +7,7 @@
 #include <tuple>
 #include <vector>
 
+#include "effects/backends/builtin/balanceeffect.h"
 #include "effects/backends/builtin/graphiceqeffect.h"
 #include "effects/backends/builtin/parametriceqeffect.h"
 #include "effects/backends/builtin/phasereffect.h"
@@ -130,6 +131,24 @@ TEST_P(EffectsQualityTest, ParametricEqStartsWithAGainOfOneDecibel) {
     EXPECT_NEAR(20 *
                     std::log10(rootMeanSquare(output, output.size() / 2) /
                             rootMeanSquare(input, output.size() / 2)),
+            1,
+            0.05);
+}
+
+TEST_P(EffectsQualityTest, BalanceTakesTheLastStepOfTheBypassFrequency) {
+    EffectProcessorDriver<BalanceEffect, BalanceGroupState> balance(m_sampleRate);
+    balance.set("midSide", -1); // mono
+    balance.set("bypassFreq", 500);
+    // Below the bypass frequency the side signal has to survive.
+    TestTone tone(60, 0.5, m_sampleRate);
+    auto input = tone.next(framesFor(1, m_sampleRate, m_frames));
+    for (std::size_t i = 0; i < input.size(); i += 2) {
+        input[i + 1] = -input[i];
+    }
+    balance.run(std::vector<CSAMPLE>(m_frames * 2), m_frames, EffectEnableState::Enabling);
+    const auto output = balance.run(input, m_frames);
+    EXPECT_NEAR(rootMeanSquare(output, output.size() / 2) /
+                    rootMeanSquare(input, output.size() / 2),
             1,
             0.05);
 }
