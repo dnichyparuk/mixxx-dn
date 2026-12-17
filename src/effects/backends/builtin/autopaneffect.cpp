@@ -114,6 +114,12 @@ void AutoPanEffect::processChannel(
         pGroupState->time = 0;
     }
 
+    if (enableState == EffectEnableState::Enabling) {
+        // Start in the middle, where nothing is delayed. From the last position
+        // it would play what is left in the delay line from before.
+        pGroupState->frac = RampedSample();
+    }
+
     // Normally, the position goes from 0 to 1 linearly. Here we make steps at
     // 0.25 and 0.75 to have the sound fully on the right or fully on the left.
     // At the end, the "position" value can describe a sinusoid or a square

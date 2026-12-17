@@ -1,26 +1,21 @@
 #pragma once
 
 #include "effects/backends/effectprocessor.h"
+#include "engine/filters/enginefiltersvf.h"
 #include "util/class.h"
 #include "util/samplebuffer.h"
 #include "util/types.h"
 
-class EngineFilterBiquad1Low;
-class EngineFilterBiquad1High;
-
 struct FilterGroupState : public EffectState {
     FilterGroupState(const mixxx::EngineParameters& engineParameters);
-    ~FilterGroupState() override;
-
-    void setFilters(mixxx::audio::SampleRate sampleRate, double lowFreq, double highFreq);
+    ~FilterGroupState() override = default;
 
     mixxx::SampleBuffer m_buffer;
-    EngineFilterBiquad1Low* m_pLowFilter;
-    EngineFilterBiquad1High* m_pHighFilter;
-
-    double m_loFreq;
-    double m_q;
-    double m_hiFreq;
+    EngineFilterSvf m_lowFilter;
+    EngineFilterSvf m_highFilter;
+    /// Whether the filter was heard at the end of the last buffer
+    bool m_lowActive;
+    bool m_highActive;
 };
 
 class FilterEffect : public EffectProcessorImpl<FilterGroupState> {

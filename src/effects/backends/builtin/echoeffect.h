@@ -32,6 +32,8 @@ class EchoGroupState : public EffectState {
         prev_delay_samples = 0;
         write_position = 0;
         ping_pong = 0;
+        prev_pingpong_amount = 0.0f;
+        ping_pong_left = 1.0f;
     };
 
     mixxx::SampleBuffer delay_buf;
@@ -40,6 +42,9 @@ class EchoGroupState : public EffectState {
     int prev_delay_samples;
     int write_position;
     int ping_pong;
+    CSAMPLE_GAIN prev_pingpong_amount;
+    // 1 while the repeats are on the left, 0 on the right, in between a fade
+    CSAMPLE_GAIN ping_pong_left;
 };
 
 class EchoEffect : public EffectProcessorImpl<EchoGroupState> {

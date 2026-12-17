@@ -119,7 +119,7 @@ void BalanceEffect::processChannel(
             (freq != m_pBypassFreqParameter->value())) {
         freq = m_pBypassFreqParameter->value();
         pGroupState->m_oldSampleRate = engineParameters.sampleRate();
-        pGroupState->setFilters(engineParameters.sampleRate(), pGroupState->m_freq);
+        pGroupState->setFilters(engineParameters.sampleRate(), freq);
     }
 
     if (pGroupState->m_freq > kMinCornerHz) {

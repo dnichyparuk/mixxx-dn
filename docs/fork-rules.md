@@ -18,7 +18,7 @@ Read the page for the area you change before you change it. A new module adds it
 3. **A build with the flag of a module switched off must work and pass the same tests as upstream.** Modules do not depend on each other.
 4. **On the engine thread our code does not allocate, lock, wait, log or build a `QString`.** Prepare everything on another thread and hand it over.
 5. **The user's audio files are never changed,** and audio, track titles and paths never leave the computer or enter the repository.
-6. **Every feature has detailed technical documentation, and its changes in the code are isolated as far as possible** (user, 2026-12-17). The document names the upstream files, the seam, what to check after a merge, and how to remove the feature.
+6. **Every feature has detailed technical documentation in a page of its own, small repairs of effects too, and its changes in the code are isolated as far as possible** (user, 2026-12-17). The document names the upstream files, the seam, what to check after a merge, and how to remove the feature.
 7. **A finished design is not an approval to build it.** The user decides when.
 
 ## Branches

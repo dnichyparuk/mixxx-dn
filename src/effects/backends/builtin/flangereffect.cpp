@@ -170,6 +170,13 @@ void FlangerEffect::processChannel(
             pState->prev_manual, manual, engineParameters.framesPerBuffer());
     pState->prev_manual = static_cast<CSAMPLE_GAIN>(manual);
 
+    // The delay line is empty when the effect is switched on. Fade the input
+    // in, or it arrives with a step after the delay.
+    RampingValue<CSAMPLE_GAIN> inputRamped(
+            enableState == EffectEnableState::Enabling ? 0.0f : 1.0f,
+            1.0f,
+            engineParameters.framesPerBuffer());
+
     CSAMPLE* delayLeft = pState->delayLeft;
     CSAMPLE* delayRight = pState->delayRight;
 
@@ -179,6 +186,7 @@ void FlangerEffect::processChannel(
             i += engineParameters.channelCount()) {
         CSAMPLE_GAIN mix_ramped = mixRamped.getNth(rampIndex);
         CSAMPLE_GAIN regen_ramped = regenRamped.getNth(rampIndex);
+        CSAMPLE_GAIN input_ramped = inputRamped.getNth(rampIndex);
         double width_ramped = widthRamped.getNth(rampIndex);
         double manual_ramped = manualRamped.getNth(rampIndex);
         ++rampIndex;
@@ -211,9 +219,11 @@ void FlangerEffect::processChannel(
         CSAMPLE delayedSampleLeft = prevLeft + frac * (nextLeft - prevLeft);
         CSAMPLE delayedSampleRight = prevRight + frac * (nextRight - prevRight);
 
-        delayLeft[pState->delayPos] = tanh_approx(pInput[i] + regen_ramped * delayedSampleLeft);
+        delayLeft[pState->delayPos] = tanh_approx(
+                input_ramped * pInput[i] + regen_ramped * delayedSampleLeft);
         delayRight[pState->delayPos] =
-                tanh_approx(pInput[i + 1] + regen_ramped * delayedSampleRight);
+                tanh_approx(
+                        input_ramped * pInput[i + 1] + regen_ramped * delayedSampleRight);
 
         pState->delayPos = (pState->delayPos + 1) % kBufferLenth;
 

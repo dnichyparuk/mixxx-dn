@@ -13,7 +13,7 @@ What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. D
 | Jog wheel for scratching | [scratch-jog.md](scratch-jog.md) | Mapping of the Mixtrack Pro II, no flag | Bank of scratch samples |
 | Track end light | [track-end-light.md](track-end-light.md) | Mapping of the Mixtrack Pro II, no flag | "Hold this track", automatic loop, MixTrack Go |
 
-Repairs of Mixxx itself, without a flag: [upstream-fixes.md](../stems/features/upstream-fixes.md).
+Repairs of Mixxx itself, without a flag: [upstream-fixes.md](../stems/features/upstream-fixes.md). The built-in effects: [docs/effects](../effects/README.md), one page for each.
 
 Tests: `mixxx-test --gtest_filter=*Beatmasher*:*LoopHold*:LoopLabel*` and `node tools/djtools/mixtrack2_sim.js`.
 

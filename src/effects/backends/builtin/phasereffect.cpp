@@ -162,7 +162,8 @@ void PhaserEffect::processChannel(
     CSAMPLE filterCoefLeft = 0;
     CSAMPLE filterCoefRight = 0;
 
-    CSAMPLE left = 0, right = 0;
+    CSAMPLE left = pState->oldLeft;
+    CSAMPLE right = pState->oldRight;
 
     CSAMPLE_GAIN oldDepth = pState->oldDepth;
     const CSAMPLE_GAIN depthDelta = (depth - oldDepth) / engineParameters.framesPerBuffer();
@@ -212,4 +213,6 @@ void PhaserEffect::processChannel(
     }
 
     pState->oldDepth = depth;
+    pState->oldLeft = left;
+    pState->oldRight = right;
 }

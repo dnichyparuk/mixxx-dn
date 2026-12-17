@@ -3073,7 +3073,9 @@ if(BUILD_TESTING)
     src/test/learningutilstest.cpp
     src/test/libraryscannertest.cpp
     src/test/librarytest.cpp
+    src/test/effectsquality_test.cpp
     src/test/engineeffectfade_test.cpp
+    src/test/filtereffect_test.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp
@@ -4943,6 +4945,9 @@ target_include_directories(Reverb PRIVATE src)
 target_link_libraries(Reverb PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 target_include_directories(mixxx-lib SYSTEM PRIVATE lib/reverb)
 target_link_libraries(mixxx-lib PRIVATE Reverb)
+if(BUILD_TESTING)
+  target_include_directories(mixxx-test SYSTEM PRIVATE lib/reverb)
+endif()
 
 # Rubberband
 option(RUBBERBAND "Enable the rubberband engine for pitch-bending" ON)
