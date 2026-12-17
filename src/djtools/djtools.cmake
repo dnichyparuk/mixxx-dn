@@ -12,6 +12,9 @@ if(DJ_TOOLS)
       src/djtools/effects/beatmashereffect.cpp
       src/djtools/loops/deckloophold.cpp
       src/djtools/loops/loopholdstate.cpp
+      src/djtools/related/referencedeck.cpp
+      src/djtools/related/relatedquery.cpp
+      src/djtools/related/relatedtracks.cpp
   )
   if(TARGET mixxx-test)
     target_sources(
@@ -21,6 +24,8 @@ if(DJ_TOOLS)
         src/test/djtools/beatmasherengine_test.cpp
         src/test/djtools/deckloophold_test.cpp
         src/test/djtools/loopholdstate_test.cpp
+        src/test/djtools/referencedeck_test.cpp
+        src/test/djtools/relatedtracks_test.cpp
     )
   endif()
 endif()

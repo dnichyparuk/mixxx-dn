@@ -10,20 +10,24 @@
 #include "track/track_decl.h"
 
 class ControlProxy;
+class Library;
 
 namespace mixxx {
 
 namespace djtools {
 
 class DeckLoopHold;
+class RelatedTracks;
 
 /// Owns the DJ tools of this fork that need a look at the decks, see
 /// docs/djtools/. Created by CoreServices when the decks exist, lives on the
-/// main thread, and is deleted after the controllers and before the decks.
+/// main thread, and is deleted after the controllers and before the decks and the
+/// library.
 class DjTools : public QObject {
     Q_OBJECT
   public:
-    explicit DjTools(UserSettingsPointer pConfig);
+    /// Without a library there is no search for related tracks.
+    explicit DjTools(UserSettingsPointer pConfig, Library* pLibrary = nullptr);
     ~DjTools() override;
 
     /// One look at every deck. Public for the tests.
@@ -34,10 +38,13 @@ class DjTools : public QObject {
             const TrackPointer& pNewTrack,
             const TrackPointer& pOldTrack);
     void addDecks();
+    void showInLibrary(const QString& query);
 
     const UserSettingsPointer m_pConfig;
+    Library* const m_pLibrary;
     std::unique_ptr<ControlProxy> m_pNumDecks;
     std::vector<std::unique_ptr<DeckLoopHold>> m_loopHolds;
+    std::unique_ptr<RelatedTracks> m_pRelatedTracks;
     QTimer m_timer;
 };
 
