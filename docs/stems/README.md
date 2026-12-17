@@ -51,6 +51,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | [reports/phase2-spike-report.md](reports/phase2-spike-report.md) | Hot-swap variant A: no-go |
 | [reports/phase2-variant-b-report.md](reports/phase2-variant-b-report.md) | Hot-swap variant B: accepted on condition of the listening test |
 | [reports/keylock-engine-crash-report.md](reports/keylock-engine-crash-report.md) | Crash when the keylock engine changes: cause, options, chosen fix |
+| [reports/stem-sum-residual-report.md](reports/stem-sum-residual-report.md) | Why the stems of loud tracks miss the original at a few places, and what sharing the rest does. With [all tables](reports/stem-sum-residual-tables.md) |
 | [reports/experiments.md](reports/experiments.md) | **All experiments** with setup, results and the decisions they led to, also the failed ones |
 | `docs/stems/ideas/*.docx` | Source ideas; review result in D32 and P2-D12 |
 | [ideas/auto-cue-points.md](ideas/auto-cue-points.md) | Suggested cue points from stems: rules, study, experiment before any code |

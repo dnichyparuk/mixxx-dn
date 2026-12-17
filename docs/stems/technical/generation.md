@@ -53,7 +53,7 @@ No case had a time offset. The fixture's mixdown seems to have been processed af
 
 - Separation errors, such as traces of the voice, move into "other".
 - **On loud tracks the sum is not exact everywhere.** If "other" reaches full scale it is limited, and an error remains. Four of seven real tracks had this in 77 to 414 very short places, at most 12 samples long and together 0.001 to 0.011% of the track (E30). The error is up to 0.47 of full scale there, on average -58 to -63 dB relative to the mix. The other three tracks are exact. Nobody has listened for it. The wrapper logs the peak.
-- **Giving the rest to the other stems makes the sum exact, but moves the fault:** from the full mix into the solo of the stem that gets it. Of the rules tried, only "drums first" keeps bass and vocals clean. None passed the limit set beforehand, so nothing was changed (E32).
+- **Giving the rest to the other stems makes the sum exact, but moves the fault:** from the full mix into the solo of the stem that gets it. Of the rules tried, only "drums first" keeps bass and vocals clean. None passed the limit set beforehand, so nothing was changed (E32, [report](../reports/stem-sum-residual-report.md)).
 - The preset `quality` had fewer and smaller errors than `default` on all four tracks, but not none.
 - AAC adds its own error after this step.
 - Files made before this change keep the old sum until they are generated again.

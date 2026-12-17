@@ -477,13 +477,13 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 | **Drums first, then bass, vocals last** | 684, 0, 0 | 0 |
 | The same, only where the mix is at risk | 108, 0, 0 | 0 |
 
-- **No rule passed the limit.** With "drums first" the sum is exact, also after ALAC, and bass and vocals got nothing in any run. But the change in the drums is up to 20 dB louder than the drums at that moment, where they are nearly silent: a click in the drums solo. Equal parts are worst for the vocals, up to 22 dB above them.
+- **No rule passed the limit.** With "drums first" the sum is exact, also after ALAC, and bass and vocals got nothing in any run. But the change in the drums is up to 20 dB louder than the drums at that moment, where they are nearly silent: a click in the drums solo. Equal parts are worst for the vocals, up to 22 dB above them (26 dB with `quality`).
 - **What we accept already:** peaks of the drums above full scale go into "other" at 64 to 10516 places per track, by the same model nearly all at risk.
 - **Failed attempts:** a smooth transfer to the drums over 3 ms was worse. Lowering "other" for 12 ms still put 590 places of the bass at risk. The variant "only where the mix is at risk" was designed after the first results, narrowly misses the limit, and its sum is not exact.
 - **Decision:** nothing is changed until the user has compared the excerpts (Q17).
 - **What it does not show:** whether anybody hears the error of today or the clicks in the drums, AAC, other genres. Five tracks allow no general claim.
 
-Raw data: `residual-sharing-2026-12-17` in the folder below, excerpts in `listen`.
+Full report with the evidence: [stem-sum-residual-report.md](stem-sum-residual-report.md). Raw data: `residual-sharing-2026-12-17` in the folder below, excerpts in `listen`.
 
 ### E31. Tests of the deck preset, the preset in the tooltip and the new mapping names (12-16 and 12-17)
 
