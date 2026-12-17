@@ -2,6 +2,8 @@
 
 # Scratching on the Mixtrack Pro II
 
+**Stage 1 is built (2026-12-17), see [scratch-jog.md](../../djtools/scratch-jog.md). Where the two differ, that page is right.** The rest of this page is the design as it was written before.
+
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built, and nothing was tried on a controller.** Line numbers refer to that commit. Marks used below:
 
 - **[source]**: read in the code.

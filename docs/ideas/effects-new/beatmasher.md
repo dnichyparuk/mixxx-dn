@@ -2,6 +2,8 @@
 
 # Beatmasher
 
+**Stage 1 is built (2026-12-17). What the code really does: [docs/djtools/beatmasher.md](../../djtools/beatmasher.md).**
+
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Design only: nothing was built, nothing ran in Mixxx, and nobody has listened to anything.** Paths without a folder are in `src/effects/backends/builtin/`.
 
 Marks: **[source]** read in the code, **[web]** read on GitHub, **[model]** result of a small offline Python model with synthetic sound, **[calc]** calculated, **[judgement]**, **[unmeasured]**, **[guess]**.
@@ -264,7 +266,7 @@ Gestures taken by the other documents are listed in [open-questions.md](../open-
 
 ### MixTrack Go
 
-- **Pads 1-3 in the pad mode for effects** start and stop the effect. With the chain of three they give three different repeats. Length is set on the screen.
+- **Pads 1-3 in the pad mode for effects** start and stop the effect. With the chain of three they give three different repeats. Length is MODE + FILTER/LOW in that mode (built, 2026-12-17).
 - The knob FILTER/LOW plays Length only if the Beatmasher is the QuickEffect, and then the filter is gone. Not recommended as a standard.
 
 ### Stage 3: a button that records before the press
@@ -396,20 +398,19 @@ The search was not complete. As a pull request this would be the effect with its
 
 ## Open questions for the user
 
-| # | Question | What it blocks | Planned unless decided otherwise |
-|---|---|---|---|
-| 1 | What do you want most: single stems, length on a knob, or patterns? | Order of stages 1 and 2 | Length and stems first |
-| 2 | Shall the loop roll come onto pads or buttons first, as a setting? On the Pro II it would replace the fixed loops on Shift + FX while the setting is on | Stage 0b | Yes, on the Go. Pro II after the controller log |
-| 3 | Play it with the knob, with the button, or both? | Stage 3 | Both, knob first |
-| 4 | May a hold go on when the fader closes, with Length or the Mix knob as the way out? | Nothing in stage 1. A "no" means changes in upstream's mixer | Yes |
-| 5 | Should pause end the hold? | Stage 1 | Yes, after 1/2 beat |
-| 6 | Release at once, or on the next beat? | Stage 1 | At once |
+None. The six questions were answered with the sections B and C (C41 to C46).
 
 ### Decided
 
 | Question | Decision |
 |---|---|
-| Is a Beatmasher wanted? | **Yes** (user, 2026-12-17) |
+| Is a Beatmasher wanted? | **Yes** (user, 2026-12-17). Confirmed after a comparison with the loop roll, which repeats only the whole deck. So the loop roll does not replace it |
+| First: stems, length or patterns? (question 1, C41) | **Length and single stems**, patterns later (user, 2026-12-17) |
+| Loop roll on buttons, as a setting? (2, C42) | **Yes, first on the Go.** The button waits for the layout (B4) (user, 2026-12-17) |
+| Knob, button or both? (3, C43) | **Both, knob first** (user, 2026-12-17) |
+| May a hold go on with the fader closed? (4, C44) | **Yes**, Length or Mix ends it (user, 2026-12-17) |
+| Does pause end the hold? (5, C45) | **Yes**, after 1/2 beat (user, 2026-12-17) |
+| Release (6, C46) | **At once** (user, 2026-12-17) |
 | Build it now? | **No.** Documents only for now (user, 2026-12-17) |
 
 Vinyl Brake and Pattern Gater: the user has not answered, so they are not worked out.

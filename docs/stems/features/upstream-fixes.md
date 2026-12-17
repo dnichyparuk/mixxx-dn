@@ -26,6 +26,27 @@ These are bugs of Mixxx itself, without any stem code. The fixes are **not** und
 | Evidence | E27, P2-D92, P2-D93 |
 | Depends on it | **Without it the swap refuses every `.m4a` file on Windows** |
 
+## Effects fade in and out
+
+| | |
+|---|---|
+| Problem | Switching an effect on made a step: the engine faded in with the fade-out function. Six effects claimed to fade by themselves and did not |
+| Fix | The right function, and the engine fades Distortion, Bitcrusher, Compressor, Auto Gain Control, White Noise and Loudness Contour too. Pitch Shift fills what RubberBand does not deliver with silence. A loop in the chain ran one sample too far |
+| From upstream | Engine, White Noise, Pitch Shift and the chain are the same change as in [#17169](https://github.com/mixxxdj/mixxx/pull/17169), an open draft on 2026-12-17. **If it is merged, take upstream's version.** The other five effects are ours |
+| Files | `src/engine/effects/engineeffect.cpp`, `engineeffectchain.cpp`, seven effects in `src/effects/backends/builtin/`, `src/test/engineeffectfade_test.cpp` |
+| Evidence | [effects-quality.md](../../ideas/effects-fixes/effects-quality.md), F1. Nine effects at 64 to 2048 frames, and Pitch Shift at 64 to 1024: all 39 cases failed before the fix. After it 36 pass, and three need the lighter check named below |
+| Still there | **Auto Pan and Flanger can click at small buffers.** Their delay line of a few ms is empty, or holds old audio in Auto Pan, and the fade is over before it is filled. Found by the test: Auto Pan at 64 and 256 frames, Flanger at 1024. The test checks only the fade itself for these two |
+
+## Loop survives a load
+
+| | |
+|---|---|
+| Problem | A loop that is on when another track is loaded could stay on, with the place of a saved loop of the new track. The new track then runs into a loop that nobody asked for |
+| Fix | Loading switches the loop off. A clone switches it on again by itself, as before |
+| Files | `src/engine/controls/loopingcontrol.cpp`, `src/test/djtools/deckloophold_test.cpp` |
+| Evidence | Test `OtherTrackIsNotCaughtByTheOldLoop`, which fails without the fix |
+| Depends on it | [Active loops](../../djtools/active-loops.md): a deck is usually left looping |
+
 ## Key notation in a test
 
 | | |

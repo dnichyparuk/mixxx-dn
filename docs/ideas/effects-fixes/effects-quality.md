@@ -2,6 +2,8 @@
 
 # Sound quality of the built-in effects
 
+**Change A is built (2026-12-17), see [upstream-fixes.md](../../stems/features/upstream-fixes.md#effects-fade-in-and-out).**
+
 Study of 2026-12-17 on `3fa7725987`. Design only: no code was changed or built, and nobody has listened to anything yet.
 
 Marks: **[source]** read in the code, **[repro]** measured in an offline Python reproduction, not in Mixxx, **[calc]** calculated, **[web]** read on GitHub through a summarising tool, **[judgement]**, **[guess]**.

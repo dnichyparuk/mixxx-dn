@@ -3073,6 +3073,7 @@ if(BUILD_TESTING)
     src/test/learningutilstest.cpp
     src/test/libraryscannertest.cpp
     src/test/librarytest.cpp
+    src/test/engineeffectfade_test.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp
@@ -3253,6 +3254,9 @@ endif() # BUILD_TESTING
 
 # Generated stems cache (needs mixxx-lib and mixxx-test to exist)
 include(src/stems/stems.cmake)
+
+# DJ tools of this fork (needs mixxx-lib and mixxx-test to exist)
+include(src/djtools/djtools.cmake)
 
 #
 # Resources

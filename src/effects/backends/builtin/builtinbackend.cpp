@@ -32,6 +32,9 @@
 #include "effects/backends/builtin/gaineffect.h"
 #include "effects/backends/builtin/tremoloeffect.h"
 #include "effects/backends/builtin/whitenoiseeffect.h"
+#ifdef __DJ_TOOLS__
+#include "djtools/effects/beatmashereffect.h"
+#endif
 
 BuiltInBackend::BuiltInBackend() {
     // Keep this list in a reasonable order
@@ -70,6 +73,9 @@ BuiltInBackend::BuiltInBackend() {
     registerEffect<CompressorEffect>();
     registerEffect<AutoGainControlEffect>();
     registerEffect<GainEffect>();
+#ifdef __DJ_TOOLS__
+    registerEffect<BeatmasherEffect>();
+#endif
 }
 
 std::unique_ptr<EffectProcessor> BuiltInBackend::createProcessor(

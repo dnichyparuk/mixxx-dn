@@ -19,7 +19,8 @@ EffectManifestPointer BitCrusherEffect::getManifest() {
     pManifest->setVersion("1.0");
     pManifest->setDescription(QObject::tr(
             "Adds noise by the reducing the bit depth and sample rate"));
-    pManifest->setEffectRampsFromDry(true);
+    // EngineEffect fades the effect in and out
+    pManifest->setEffectRampsFromDry(false);
 
     EffectManifestParameterPointer depth = pManifest->addParameter();
     depth->setId("bit_depth");
@@ -65,7 +66,7 @@ void BitCrusherEffect::processChannel(
         const mixxx::EngineParameters& engineParameters,
         const EffectEnableState,
         const GroupFeatureState&) {
-    // enableState is ignored: no need to ramp, it is just a bitcrusher ;-)
+    // enableState is ignored: EngineEffect ramps
     const auto downsample = static_cast<CSAMPLE>(
             m_pDownsampleParameter ? m_pDownsampleParameter->value() : 0.0);
 

@@ -1237,6 +1237,13 @@ void LoopingControl::repeatToggled(double value) {
 }
 
 void LoopingControl::trackLoaded(TrackPointer pNewTrack) {
+    if (m_bLoopingEnabled) {
+        // The loop belongs to the previous track. Without this it stays enabled
+        // if the loop restored below starts before the end of the old one.
+        // Cloning a deck enables the loop again, see BaseTrackPlayerImpl.
+        emit loopReset();
+        setLoopingEnabled(false);
+    }
     m_pTrack = pNewTrack;
     mixxx::BeatsPointer pBeats;
     if (pNewTrack) {

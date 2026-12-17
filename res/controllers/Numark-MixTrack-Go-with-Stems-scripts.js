@@ -30,6 +30,10 @@ MixTrackGo.jogSeekDivisor = 10000;
 // Pads 1-4, then Shift + pads 1-4.
 MixTrackGo.loopSizes = ["8", "4", "2", "1", "0.5", "0.25", "0.125", "0.0625"];
 
+// Shift + FILTER/LOW in the pad mode "effects": part of the meta knob's range per
+// part of the knob's range. 2: half a turn from the centre goes from 0 to the end.
+MixTrackGo.metaKnobFactor = 2;
+
 MixTrackGo.LED_ON = 0x7F;
 MixTrackGo.LED_DIM = 0x01;
 MixTrackGo.BLINK_MS = 250;
@@ -73,6 +77,10 @@ MixTrackGo.Deck = function(number) {
     this.shifted = false;
     this.filterIsLow = false;
     this.pitchMsb = 64;
+    // Effect (1-3) whose meta knob Shift + FILTER/LOW turns: the last one switched by a pad.
+    this.metaSlot = 1;
+    // Last position of the knob while it turns the meta knob, else null.
+    this.metaKnobValue = null;
     // Temporary stem selection: null, or the array of audible stem indexes.
     this.selection = null;
     this.savedMutes = [0, 0, 0, 0];
@@ -225,6 +233,7 @@ MixTrackGo.Deck.prototype.padLed = function(pad, value) {
 
 MixTrackGo.shift = MixTrackGo.button("shift", function(deck, pressed) {
     deck.shifted = pressed;
+    deck.metaKnobValue = null;
 });
 
 MixTrackGo.anyShift = function() {
@@ -310,11 +319,31 @@ MixTrackGo.updateModeToggleLeds = function() {
 MixTrackGo.filterLow = function(channel, control, value, status, group) {
     MixTrackGo.log("filter/low", channel, control, value, status);
     const deck = MixTrackGo.deckFromGroup(group);
+    if (deck.shifted && MixTrackGo.padModes[deck.mode].name === "effects") {
+        deck.turnMeta(value);
+        return;
+    }
     if (deck.filterIsLow) {
         engine.setParameter(`[EqualizerRack1_${deck.group}_Effect1]`, "parameter1", value / 127);
     } else {
         engine.setParameter(`[QuickEffectRack1_${deck.group}]`, "super1", value / 127);
     }
+};
+
+// The meta knob of an effect, which is Length in the Beatmasher. Only the movement
+// counts, because the knob stands where the filter needs it.
+// CHECK: expected to send the same control (0x1A) while MODE is held.
+MixTrackGo.Deck.prototype.turnMeta = function(value) {
+    if (this.metaKnobValue !== null) {
+        const group = `[EffectRack1_EffectUnit${this.number}_Effect${this.metaSlot}]`;
+        const change = (value - this.metaKnobValue) / 127 * MixTrackGo.metaKnobFactor;
+        engine.setParameter(group, "meta",
+            Math.min(1, Math.max(0, engine.getParameter(group, "meta") + change)));
+    }
+    this.metaKnobValue = value;
+    // Filter and low EQ stay as they are until the knob is back at their value.
+    engine.softTakeoverIgnoreNextValue(`[QuickEffectRack1_${this.group}]`, "super1");
+    engine.softTakeoverIgnoreNextValue(`[EqualizerRack1_${this.group}_Effect1]`, "parameter1");
 };
 
 // CHECK: 14-bit fader, coarse on 0x09 followed by fine on 0x29.
@@ -683,6 +712,7 @@ MixTrackGo.Deck.prototype.effectPad = function(index, shifted, pressed) {
     } else if (shifted) {
         engine.setValue(`${unit}_Effect${index + 1}]`, "next_effect", 1);
     } else {
+        this.metaSlot = index + 1;
         script.toggleControl(`${unit}_Effect${index + 1}]`, "enabled");
     }
 };
