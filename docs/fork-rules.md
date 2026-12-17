@@ -21,6 +21,24 @@ Read the page for the area you change before you change it. A new module adds it
 6. **Every feature has detailed technical documentation, and its changes in the code are isolated as far as possible** (user, 2026-12-17). The document names the upstream files, the seam, what to check after a merge, and how to remove the feature.
 7. **A finished design is not an approval to build it.** The user decides when.
 
+## Branches
+
+Decided by the user on 2026-12-17.
+
+| Branch | Purpose | Commits of our own |
+|---|---|---|
+| `main` | Exact copy of upstream's `main` | **Never** |
+| `develop` | This fork with all its modules. Test builds come from here | Only merges of feature branches and of `main`, and small changes of common documents |
+| `feat/...`, `fix/...`, `docs/...` | One branch per feature, repair or document | Yes |
+
+- **A new branch starts from `develop`** and is merged back into it. While a feature is built, nobody else works in its branch.
+- **Merge into `develop`** when both builds and the tests pass and the code has been reviewed. The test by the user on the real setup may follow there. Use `git merge --no-ff`, so that a feature stays visible and can be taken back as a whole.
+- **A version that the user has tested** gets a tag on `develop`: `dn-YYYY-MM-DD`.
+- **A newer Mixxx:** bring `main` up to upstream, as a fast-forward only. Then merge `main` into `develop` and follow [porting.md](stems/technical/porting.md). Never rebase `develop`.
+- **Something meant for upstream** starts from `main`, in a branch of its own, so that it contains nothing of ours.
+- **After the merge** delete the local branch with `git branch -d`, which refuses if something is not merged. Branches on GitHub are deleted only when the user asks.
+- Merging, pushing and tagging happen when the user asks for it, as with commits.
+
 ## Workflow
 
 - Read the design or plan and its decisions before coding. Record a new decision there, with its source (user, architect, agent) and date. Mark an old one as superseded; do not delete it.

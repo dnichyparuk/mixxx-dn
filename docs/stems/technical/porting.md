@@ -4,6 +4,8 @@
 
 For a merge with a newer upstream version, or for a port to another branch. This page has the order of work and what concerns all features. Each feature page lists its own upstream files, what to check after the move, and its tests.
 
+`main` is an exact copy of upstream, and our work is in `develop`: bring `main` up to upstream first, then merge it into `develop`, see [Branches](../../fork-rules.md#branches).
+
 State: 2026-12-17, branch `feat/stems-phase2`, based on upstream `main` `9110e86d24` (2026-12-10). On that day this was still the newest upstream commit, so **a merge over real upstream changes has not been tried yet**.
 
 ## Features
