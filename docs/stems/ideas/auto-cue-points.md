@@ -4,6 +4,8 @@
 
 Study of 2026-12-16 by an Opus agent, plus the user's decisions. Nothing was built or run on real tracks. Published numbers and licences come from the agent's reading of the linked sources and were not checked a second time.
 
+**Update of 2026-12-17: the experiment below was run without points marked by the user, see E33 in the [experiments](../reports/experiments.md). No-go for the rules as they are**, because the half of the bar is often wrong. No C++ until that is solved and the user has judged suggestions by ear.
+
 ## What the user wants
 
 - The user plays house on controllers with few hotcue pads.

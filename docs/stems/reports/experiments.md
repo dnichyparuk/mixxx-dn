@@ -492,6 +492,47 @@ Full report with the evidence: [stem-sum-residual-report.md](stem-sum-residual-r
 - **Failed attempt:** after the renaming, four mapping tests failed, because the list of mappings is fixed when CMake configures. After configuring again all 433 tests of mappings and controllers passed.
 - **What it does not show:** the look of the tooltip and of the preferences, and the mappings on the hardware.
 
+## Suggested cue points
+
+### E33. Do rules on the stems find the bass entry and the main drop? (12-17)
+
+- **Question:** is the [idea](../ideas/auto-cue-points.md) worth building? Run without points marked by the user beforehand, so this is evidence around the question and not the answer. A = the bass comes in, B = the drop after the main breakdown.
+- **Material:** 51 tracks of the user's library. 36 fit by style (tempo, length, kick on every beat, genre tag): 25 for the evaluation, 11 for tuning, drawn with a seed. The median length is 184 s, so most are radio edits with short intros. Also 20 synthetic tracks for tuning and 21 for the test, put together from 8-bar pieces of real stems of other tracks, so that the true points are known.
+- **Methods:** stem rules (`htdemucs`, Beat This! for the bars); the rules of [#17404](https://github.com/mixxxdj/mixxx/pull/17404) at `c1e7f4fe`, ported and fed with the beats of Beat This!; a plain grid of 32 bars. The PR does not name A or B, so the mapping is ours. Rules and limits were written down first, and the rules frozen before the evaluation.
+- **Change during tuning:** "the bass comes back after its longest pause" was wrong on two of the first three tuning tracks. The bass can play through the breakdown, or return before the kick. Now a bar counts only if bass **and** kick play.
+
+| Limit, set beforehand | Stem rules | #17404 | 32 bars | Passed |
+|---|---|---|---|---|
+| Synthetic, A found: at least 80% | 11 of 16, 69% (44 to 86) | 0 of 16 | 2 of 16 | **no** |
+| Synthetic, B found: at least 80% | 15 of 19, 79% (57 to 91) | 15 of 19 | 3 of 19 | **no** |
+| Silent where there is no point: at least 80% | A 5 of 5, B 2 of 2 | A 3 of 5, B 2 of 2 | none | yes, few cases |
+| Same answer after MP3 128 kbit/s, shift, less level: at least 90% | 44 of 50, 88% (76 to 94) | 33 of 50 | 31 of 50 | **no, narrowly** |
+| On a downbeat of a second tracker (madmom): at least 90% | 14 of 18, 78% | 11 of 19 | 18 of 22 | **no, only 11 of 25 tracks** |
+
+Ranges are 95% intervals. They are too narrow for the synthetic tracks, which come from only seven sources.
+
+- **The weak link is the bar, not the section.** On the synthetic test eight of nine misses have the true point on beat 3 of the detected bar; seven of them are exactly two beats off. On real tracks all four disagreements with madmom are two beats as well.
+- **#17404 cannot be compared on A by the synthetic tracks.** Their intro has the kick at full level, which hides the bass from a rule on the whole track. On B both are equal.
+- **Real tracks, descriptive only:** the stem rules suggest A on 21 and B on 19 of 25 tracks, #17404 on 20 and 24. Where both answer, they agree on 5 of 17 A and 7 of 18 B. An agent that marked the points from spectrograms, without seeing any suggestion, chose the same bar as the stem rules for 13 of 22 A and 14 of 24 B, as #17404 for 10 and 11, as the grid for 1 and 1. That is a reading of pictures, not hearing, and it uses the same bar lines.
+- **Phrases:** only 5 of 16 distances from A to B are multiples of 8 bars, although 15 of 16 are whole bars. Snapping to 8 bars would therefore move many points.
+- **An independent review by an agent** found errors in the scorer and in the kit (unequal tracks in the comparison, cards that gave a method away). All fixed, the rules were not touched. It also found real misplacements of the stem rules: one point two beats early, one a bar early, two probably early.
+- **Failed attempts:** madmom needed three tries (works on Python 3.9). The first measure of the start of the bass without the bar grid counted steps between silent beats. All-In-One was not tried: no Windows package for a library it needs, and its labels name neither point.
+- **No usable labels:** no Serato tags. Hotcues on four tracks only, which look like trials and were not used. The public EDM-CUE list has one of the tracks, in another version.
+- **Result by the protocol: no-go for these rules as they are,** because the synthetic limit failed for both points. This does not show that the idea fails: the cause is one known fault. The 70% limit of the idea, "kept without moving", is **not measured**.
+- **What it does not show:** what the user would keep, club versions with long intros, the presets `quality` and `fast`, the beats of Mixxx itself, Serato cues.
+
+**Open, with the planned default:**
+
+| Question | Default |
+|---|---|
+| Does the user keep the suggestions? | The blind kit: 17 tracks, 67 cards, about 30 minutes by estimate. No C++ before that |
+| How to fix the half-bar error? | Only if the rating is promising: use the start of bass and kick to choose the half of the bar, then test on new tracks, because these are used up |
+| Are stems needed at all? | If the rating does not show 10 points over #17404, follow the PR instead |
+| Is A the bass entry, or the kick entry if the bass plays from the start? | Bass and kick together, until the user's answers say otherwise |
+| Finish madmom and the preset `quality`? | Only if the rating is promising |
+
+Raw data, protocol, change log and kit: `cue-points-2026-12-17` in the folder below. Titles and audio stay there.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
