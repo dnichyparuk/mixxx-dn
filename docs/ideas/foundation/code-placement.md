@@ -2,7 +2,7 @@
 
 # Where the code of the new tools lives
 
-Common decision of 2026-12-17 for every feature in `docs/ideas` that needs C++. It was part of the [Dub Echo](../effects-new/dub-echo.md) design before. **Nothing is built yet.** Line numbers refer to `3fa7725987`.
+Common decision of 2026-12-17 for every feature in `docs/ideas` that needs C++. It was part of the [Dub Echo](../effects-new/dub-echo.md) design before. **The common part is built since 2026-12-17**, see [below](#what-is-built). Line numbers refer to `3fa7725987`.
 
 ## Where the code lives
 
@@ -65,6 +65,19 @@ Engine and widgets:
 Skin files are counted apart: template calls in the two or three files of `res/skins/LateNight/decks/` already used by `stems_ready.xml`, up to 9 lines for each indicator.
 
 **If everything were built, this would be about 70 lines, more than twice the guide.** But nobody plans everything: the tools with the highest rank (bass swap, scratch, warning light, jumps) need none at all. The common part, 17 lines, comes with the first tool in C++. The tail on load is the largest single piece, so its document has to justify it.
+
+### What is built
+
+State of 2026-12-17: `djtools.*`, `effects/beatmashereffect.*`, `loops/`. The other folders above are still plans. Lines in upstream's program files:
+
+| File | Lines | Estimated |
+|---|---|---|
+| `CMakeLists.txt` | 3 | 3 |
+| `src/coreservices.cpp`, `.h` | 18 | 14 |
+| `builtinbackend.cpp` | 6 | 6 |
+| **All together** | **27** | 23 |
+
+The next tool adds a class to `DjTools` and needs no new line in `coreservices`.
 
 To split one off as a clean pull request: move its files to the usual upstream folder, add them to the source list, drop the guard. No feature calls another one's private classes; `deckaudibility` is the only shared part and would go with the first that needs it.
 

@@ -244,7 +244,7 @@ A state variable filter in the trapezoidal form. With the same cutoff and Q its 
 | Stage | Content | Needed before |
 |---|---|---|
 | 0 | Find the buffer size the laptop holds with two stem decks, keylock and effects (D9). Then the listening test with the files of that size | Nothing |
-| **1** | **A**. The reversed fade in `engineeffect.cpp` is also repaired by upstream's [#17169](https://github.com/mixxxdj/mixxx/pull/17169) (diff read on 2026-12-17; it also changes Pitch Shift, White Noise and `engineeffectchain.cpp`). Check its state first, and use the same change so that a later merge is easy | Nothing. Useful alone |
+| **1**, **built** | **A**. The reversed fade in `engineeffect.cpp` is also repaired by upstream's [#17169](https://github.com/mixxxdj/mixxx/pull/17169) (diff read on 2026-12-17; it also changes Pitch Shift, White Noise and `engineeffectchain.cpp`). Check its state first, and use the same change so that a later merge is easy | Nothing. Useful alone |
 | **2** | **B**, if the buffer gets smaller than 1024 | Stage 0. **Up to 512 frames it is recommended even if the test is close**, because the difference grows with every halving [judgement]. At 1024 only if it is heard |
 | 3 | C1, C3, C4 | Nothing. C1 before Phaser HP |
 | 4 | C2 | Dub Echo has files of its own, so nobody else edits `echoeffect.*` |

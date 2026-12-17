@@ -6,7 +6,7 @@ For a merge with a newer upstream version, or for a port to another branch. This
 
 `main` is an exact copy of upstream, and our work is in `develop`: bring `main` up to upstream first, then merge it into `develop`, see [Branches](../../fork-rules.md#branches).
 
-State: 2026-12-17, branch `feat/stems-phase2`, based on upstream `main` `9110e86d24` (2026-12-10). On that day this was still the newest upstream commit, so **a merge over real upstream changes has not been tried yet**.
+State: 2026-12-17, branch `develop`, based on upstream `main` `9110e86d24` (2026-12-10). On that day this was still the newest upstream commit, so **a merge over real upstream changes has not been tried yet**.
 
 ## Features
 
@@ -43,7 +43,7 @@ git diff --stat --diff-filter=M $(git merge-base HEAD <upstream main>) HEAD
 1. Branch off, merge upstream, and write down which files conflicted. Solve a conflict in upstream's favour, then add our guarded lines again.
 2. Configure CMake again. Otherwise new or renamed mapping files are not tested.
 3. Build with `STEM_CACHE=OFF` first and run the suite. An error here comes from upstream or from one of our fixes.
-4. Build with `STEM_CACHE=ON` and run the suites: [testing](testing.md#suites).
+4. Build with `STEM_CACHE=ON` and run the suites: [testing](testing.md#suites). The DJ tools are a module of their own: build once with `DJ_TOOLS=OFF`, then go through [their pages](../../djtools/README.md) as well.
 5. Go through "Check after a move" on every feature page, **also if there was no conflict**.
 6. Open a **copy** of a profile with cached stems. The stems must be found, and the settings in `[Stems]` kept.
 7. Have a person test the swap, seeks and both controllers: [manual testing guide](../manuals/manual-testing-guide-ru.md).

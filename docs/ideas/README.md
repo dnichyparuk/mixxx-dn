@@ -2,9 +2,9 @@
 
 # Ideas for DJ features
 
-Designs for features that do not belong to the stem cache. **Nothing here is built, and a finished design is no approval to build it.** The user decides when and in which order.
+Designs for features that do not belong to the stem cache. **A finished design is no approval to build it.** The user decides when and in which order.
 
-**Exceptions, built at stage 1** (user, 2026-12-17): [Beatmasher](../djtools/beatmasher.md), [active loops](../djtools/active-loops.md), [jog wheel for scratching](../djtools/scratch-jog.md) and [track end light](../djtools/track-end-light.md) on the Mixtrack Pro II. The [effects also fade in and out without a step](../stems/features/upstream-fixes.md#effects-fade-in-and-out).
+**Built at stage 1 and merged into `develop`** (user, 2026-12-17), list in [docs/djtools](../djtools/README.md): [Beatmasher](../djtools/beatmasher.md), [active loops](../djtools/active-loops.md), [jog wheel for scratching](../djtools/scratch-jog.md) and [track end light](../djtools/track-end-light.md) on the Mixtrack Pro II. The [effects also fade in and out without a step](../stems/features/upstream-fixes.md#effects-fade-in-and-out).
 
 | File | Content |
 |---|---|

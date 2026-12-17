@@ -71,7 +71,7 @@ The price: some things take a detour through a seam, the guards make upstream fi
 9. Build and test with the option on and off.
 10. Write a page in [features/](../README.md#features-one-page-each), and the decision in the plan.
 
-For the music providers this means `src/providers/` with the option `MUSIC_PROVIDERS`, independent of the stem cache, and connectors as external programs. The plan is on the branch `feat/music-providers`; nothing is built.
+For the music providers this means `src/providers/` with the option `MUSIC_PROVIDERS`, independent of the stem cache, and connectors as external programs. The plan is in [docs/providers](../../providers/implementation-plan.md); nothing is built.
 
 ## Where it was decided
 

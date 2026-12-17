@@ -7,7 +7,7 @@ For everything this fork adds to Mixxx: the stem cache, the DJ tools, and every 
 | Module | Folders | Build flag | Documents | Own rules |
 |---|---|---|---|---|
 | Stem cache | `src/stems/`, `src/test/stems/`, `tools/stems/` | `STEM_CACHE` | [docs/stems/](stems/README.md) | [src/stems/AGENTS.md](../src/stems/AGENTS.md) |
-| DJ tools | `src/djtools/`, `src/test/djtools/` | `DJ_TOOLS` | `docs/djtools/`, designs in [docs/ideas/](ideas/README.md) | [Where the code lives](ideas/foundation/code-placement.md) |
+| DJ tools | `src/djtools/`, `src/test/djtools/` | `DJ_TOOLS` | [docs/djtools/](djtools/README.md), designs in [docs/ideas/](ideas/README.md) | [Where the code lives](ideas/foundation/code-placement.md) |
 
 Read the page for the area you change before you change it. A new module adds its line here.
 

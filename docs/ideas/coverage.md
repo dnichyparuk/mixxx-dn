@@ -23,7 +23,7 @@ A topic that occurs in two specifications is counted in both. Single controls an
 
 | Status | Meaning |
 |---|---|
-| Worked out | A design or a clear answer exists, also if it differs from the proposal. **Nothing is built, and it is no approval to build** |
+| Worked out | A design or a clear answer exists, also if it differs from the proposal. **It is no approval to build.** What is built since then: [docs/djtools](../djtools/README.md) |
 | Partly | The remark says what is missing |
 | Exists already | In Mixxx or in this fork |
 | Rejected by the user | The decision is recorded, or follows directly from one. Three rows rest on D2 and P2-D25, whose log names the user but no date |
@@ -298,7 +298,7 @@ Scratching, effects, the launch countdown and the bass clash are not in this spe
 | 3.2 | Start and stop on the beat | worked out | [beatmasher: Timing](effects-new/beatmasher.md#timing) | Starts on a line of the beatgrid, also if pressed late. Ends at once with a fade |
 | 3.2 | Reading with a fractional step | recommended against | [beatmasher: Claims of the source specification](effects-new/beatmasher.md#claims-of-the-source-specification) | The Beatmasher reads at its own speed. A Vinyl Brake would need it |
 | 3.2 | Crossfade of 5 to 10 ms at the seams | worked out | [beatmasher: Seams](effects-new/beatmasher.md#seams) | 5 ms, ends on the seam |
-| 3.2 | **Beatmasher / Loop Roll** as an effect | worked out | [beatmasher: Design](effects-new/beatmasher.md#design) | **Wanted by the user (2026-12-17).** Building not approved. For a whole deck the loop roll does most of it |
+| 3.2 | **Beatmasher / Loop Roll** as an effect | worked out | [beatmasher: Design](effects-new/beatmasher.md#design) | **Wanted by the user (2026-12-17), stage 1 is [built](../djtools/beatmasher.md).** For a whole deck the loop roll does most of it |
 | 3.2 | Division from 2 beats to 1/32 | worked out | [beatmasher: Parameters](effects-new/beatmasher.md#parameters) | 2 beats to 1/16. The loop roll on the deck goes to 1/32. Checked: `src/engine/controls/loopingcontrol.cpp` 26-27, 2166 |
 | 3.2 | Gate/Decay | worked out | [beatmasher: Parameters](effects-new/beatmasher.md#parameters) | Gate, stage 2 |
 | 3.2 | Reverse | worked out | [beatmasher: Patterns](effects-new/beatmasher.md#patterns) | Stage 2 |
