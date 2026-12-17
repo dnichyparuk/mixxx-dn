@@ -4,7 +4,7 @@
 
 What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. Designs of everything else: [docs/ideas](../ideas/README.md). Rules: [fork-rules.md](../fork-rules.md). Where the code lives: [code-placement.md](../ideas/foundation/code-placement.md).
 
-**State of 2026-12-17: the first four are in `develop`, the others are on the branch `feat/bass-swap-and-related-tracks`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
+**State of 2026-12-17: all of it is in `develop` and passes the automatic tests. Nothing has been tried on a controller or judged by ear yet.**
 
 | Tool | Document | Where it acts | Not built yet |
 |---|---|---|---|
