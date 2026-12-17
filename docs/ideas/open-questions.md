@@ -29,7 +29,7 @@
 | A8 | Distortion | Нет | Не делаем | [effects-quality](effects-fixes/effects-quality.md) |
 | A9 | Меньший аудиобуфер | Да | Новый Filter важнее, чем был. Проверить, какой буфер тянет ноутбук, см. D9 | [effects-quality](effects-fixes/effects-quality.md) |
 | A10 | Обрыв эха при загрузке трека | Хотелось бы избежать | Нужен вариант для загрузки: настройка, по умолчанию выключена | [effect-tails](effects-fixes/effect-tails.md) |
-| A11 | Beatmasher | **Нужен** | Проект готов. О Vinyl Brake и Pattern Gater ответа не было, отдельно не прорабатываем | [beatmasher](effects-new/beatmasher.md) |
+| A11 | Beatmasher | **Нужен,** подтверждено после сравнения с loop roll | Проект готов, стоит в первой волне. О Vinyl Brake и Pattern Gater ответа не было, отдельно не прорабатываем | [beatmasher](effects-new/beatmasher.md) |
 | A12 | Вокал | Да | Метка входа вокала и обмен вокалом входят в план | [vocal-cues](loops-and-phrases/vocal-cues.md), [stem-macros](mixing/stem-macros.md) |
 | A13 | Библиотека rekordbox | Нет | Импорт активных лупов не делаем | [active-loops](loops-and-phrases/active-loops.md) |
 | A14 | Кнопки стем-макросов | Контроллер | Кнопок на экране не делаем | [stem-macros](mixing/stem-macros.md) |
@@ -197,7 +197,7 @@
 | D7 | Лог контроллера Pro II: Shift с PFL, Sync, Scratch, Loop, Reloop, `0x76`, `0x77`, Tap с FX, подсветка Stutter, тики джога на оборот | Выполнима ли раскладка |
 | D8 | То же на MixTrack Go: FADE FX и Shift + BROWSE | Выполнимы ли жесты Go |
 | D9 | Уменьшить аудиобуфер до 512, затем 256: две деки со стемами, keylock, эффекты. Следить за счётчиком обрывов в настройках звука | Какой буфер выдерживает ноутбук |
-| D10 | Послушать 13 файлов в `D:\projects\mixxx-stems-experiments\beatmasher-2026-12-17\listen`, потом открыть `key\ANSWERS.txt`. В LateNight попробовать loop roll: правый клик по кнопке лупа | Нужен ли эффект сверх готового loop roll |
+| D10 | Послушать 13 файлов в `D:\projects\mixxx-stems-experiments\beatmasher-2026-12-17\listen`, потом открыть `key\ANSWERS.txt`. В LateNight попробовать loop roll: правый клик по кнопке лупа | Решено 2026-12-17: нужен. Примеры ещё полезны, чтобы выбрать паттерны |
 | D11 | Посмотреть, включён ли quantize на деках (кнопка с магнитом в скине), и включить или выключить его на пробу | Нужен ли он подсказке запуска и переходу по кнопке |
 | D12 | По желанию, около 30 минут: слепая оценка меток, открыть `D:\projects\mixxx-stems-experiments\cue-points-2026-12-17\kit\index.html`, затем запустить `rezultat.cmd` рядом | Продолжать ли авторазметку. Правила в нынешнем виде пороги не прошли (E33), до оценки никакого C++ |
 

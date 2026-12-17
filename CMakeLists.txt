@@ -3254,6 +3254,9 @@ endif() # BUILD_TESTING
 # Generated stems cache (needs mixxx-lib and mixxx-test to exist)
 include(src/stems/stems.cmake)
 
+# DJ tools of this fork (needs mixxx-lib and mixxx-test to exist)
+include(src/djtools/djtools.cmake)
+
 #
 # Resources
 #
