@@ -18,6 +18,8 @@ class PhaserGroupState final : public EffectState {
         leftPhase = 0;
         rightPhase = 0;
         oldDepth = 0;
+        oldLeft = 0;
+        oldRight = 0;
         SampleUtil::clear(oldInLeft, MAXSTAGES);
         SampleUtil::clear(oldOutLeft, MAXSTAGES);
         SampleUtil::clear(oldInRight, MAXSTAGES);
@@ -31,6 +33,9 @@ class PhaserGroupState final : public EffectState {
     CSAMPLE leftPhase;
     CSAMPLE rightPhase;
     CSAMPLE_GAIN oldDepth;
+    // Last output of the filters, for the feedback
+    CSAMPLE oldLeft;
+    CSAMPLE oldRight;
 };
 
 class PhaserEffect : public EffectProcessorImpl<PhaserGroupState> {
