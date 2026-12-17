@@ -37,6 +37,7 @@ Decided by the user on 2026-12-17.
 - **A newer Mixxx:** bring `main` up to upstream, as a fast-forward only. Then merge `main` into `develop` and follow [porting.md](stems/technical/porting.md). Never rebase `develop`.
 - **Something meant for upstream** starts from `main`, in a branch of its own, so that it contains nothing of ours.
 - **After the merge** delete the local branch with `git branch -d`, which refuses if something is not merged. Branches on GitHub are deleted only when the user asks.
+- **GitHub Actions stay switched off in the fork** (user, 2026-12-17). Do not enable them, and do not rely on them: builds and tests run on this computer. The workflow files are upstream's and stay unchanged.
 - Merging, pushing and tagging happen when the user asks for it, as with commits.
 
 ## Workflow
