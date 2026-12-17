@@ -2,7 +2,9 @@
 
 # Sound quality of the built-in effects
 
-**Change A is built (2026-12-17), see [upstream-fixes.md](../../stems/features/upstream-fixes.md#effects-fade-in-and-out).**
+**Built on 2026-12-17: everything except D.** That is A, B, C1 to C4, the clicks of Auto Pan and Flanger, the phase of the Tremolo and the late repeats of the Echo. One page for each effect: [docs/effects](../../effects/README.md). Nobody has listened yet.
+
+The findings below describe the code **before** the repairs, with the line numbers of `3fa7725987`. Notes marked **[built]** correct them.
 
 Study of 2026-12-17 on `3fa7725987`. Design only: no code was changed or built, and nobody has listened to anything yet.
 
@@ -144,7 +146,9 @@ Separately, a change of Stages is not faded. Upstream has this as [#8705](https:
 
 At each half of the ping-pong period the gains of both sides change from one sample to the next (`echoeffect.cpp:215-231`). [source]
 
-440 Hz tone, default send and feedback [repro]: largest jump 0.063 at Ping Pong 0.17, 0.171 at 0.5 and 0.340 at 1, against 0.018 elsewhere. With drums the moment of the switch is often quiet; with pads and vocals it is not. The shipped preset "Smooth Growl" uses 0.17. Ping Pong itself is not ramped either. The default is 0 and has no defect.
+440 Hz tone, default send and feedback [repro]: largest jump 0.063 at Ping Pong 0.17, 0.171 at 0.5 and 0.340 at 1, against 0.018 elsewhere. With drums the moment of the switch is often quiet; with pads and vocals it is not. The shipped preset "Smooth Growl" uses 0.17. Ping Pong itself is not ramped either. The default is 0 and has no defect of this kind.
+
+**[built] Another defect, at any setting, found by a test, repaired after the decision of the user.** `prev_read_position` advances only when it differs from `read_position` (`:184-196`). With a steady delay they are equal at the first frame of a buffer and differ by one frame from then on. So each buffer fades from "one frame late" to "on time". Calculated, the part beside the tone is -35 dB at 440 Hz, -28 dB at 1 kHz and -13 dB at 5 kHz, for every repeat and at every buffer size [calc]. It is loudest in hats and voices. Advancing both positions always would repair it. That changes the sound at rest. **The user approved it on 2026-12-17.**
 
 **The limiter in the delay line is not counted as a defect.** At one beat, default send and feedback, kicks add up. From a kick peak of 0.5 the delay line clips: 0.6% of the samples, and 3.4% at 0.7 [repro]. The comment at `:205` says that this is wanted. A softer curve is the subject of `dub-echo.md`.
 
@@ -180,11 +184,11 @@ Users may like the result as it is. Every repair here is heard at rest, so none 
 
 All [source]:
 
-- **Parametric and Graphic EQ:** the neutral gain is set to 1.0, but the unit is dB (`parametriceqeffect.cpp:158`, `graphiceqeffect.cpp:165-169`). Switching off fades to +1 dB and then steps to dry.
-- **Balance:** `setFilters()` gets the old frequency (`balanceeffect.cpp:122`), so the last knob step never takes effect.
+- **Parametric and Graphic EQ:** the neutral gain is set to 1.0, but the unit is dB (`parametriceqeffect.cpp:158`, `graphiceqeffect.cpp:165-169`). Switching off fades to +1 dB and then steps to dry. **[built]** Not a one-line error: at 0 dB a filter was paused at once, so the fade needed one more buffer. Turning a band to exactly 0 dB stepped for the same reason.
+- **Balance:** `setFilters()` gets the old frequency (`balanceeffect.cpp:122`), so the last knob step never takes effect. **[built]** It is more: a preset loaded with a Bypass Frequency kept the filters at 16 Hz for good. So the repair **does change the sound at rest** when that knob is not at its minimum.
 - **Pitch Shift:** if RubberBand delivers fewer frames than asked, the rest of the output buffer is not written (`pitchshifteffect.cpp:236-248`) and may contain older audio. How often this happens was not measured. Its delay is known upstream as [#12053](https://github.com/mixxxdj/mixxx/issues/12053), and the maintainers see no simple cure [web].
 - **Graphic EQ and Pitch Shift** keep per-channel information in the effect instead of the channel (`graphiceqeffect.cpp:154`, `pitchshifteffect.cpp:138`). Only the first channel gets a changed sample rate or formant option.
-- **Tremolo:** with Phase above 0 an unsigned subtraction goes below zero (`tremoloeffect.cpp:176`), and the position is wrong until the phase offset is reached.
+- **Tremolo:** with Phase above 0 an unsigned subtraction goes below zero (`tremoloeffect.cpp:176`), and the position is wrong until the phase offset is reached. **[built] Repaired after the decision of the user.** This happened in **every** period, not only after switching on: for Phase 0.25 a quarter of the time, for 0.5 half of it. The gain is then off by up to 0.5 at 120 BPM, and up to 1 at other tempos [calc]. A repair is one line, `currentFrame + framePerPeriod - phaseOffsetFrame`, and it changes the sound at rest of every preset with a Phase.
 - **`EngineEffectChain`:** the loop that adds the dry signal runs one sample too far (`engineeffectchain.cpp:268`, `<=`). Not audible, but with a buffer of the maximum size it writes outside.
 - **The delay compensation of a chain is shared by all channels** (`engineeffectchain.h:77`). No built-in effect reports a delay today, so nothing happens. **A new effect must not report a delay before this is fixed**, or the dry signals of two decks get mixed up.
 
@@ -204,7 +208,7 @@ None adds latency. None changes a parameter, an ID or the preset format. "Merge"
 | **C1** | Keep the Phaser's feedback in its state | Fix in place | Same at feedback 0. **Above 0 the buzz goes away** | `phasereffect.*` | Very low |
 | **C2** | Fade the sides of the ping-pong over 5 ms, ramp Ping Pong | Fix in place | Same at Ping Pong 0 | `echoeffect.*` | Low |
 | **C3** | `frames / 2` steps in the send ramp | Fix in place | Same | `Reverb.cc` | Very low |
-| **C4** | The one-line errors of F7: neutral gain, Balance, loop limit, clear the rest of the Pitch Shift output | Fix in place, one commit each | Same | One file each | Very low |
+| **C4** | The small errors of F7: neutral gain, Balance, loop limit, clear the rest of the Pitch Shift output | Fix in place, one commit each | Same. **Balance changes** if its Bypass Frequency is used | One file each | Very low |
 | **D** | EQ filters that ramp their coefficients and keep their state | New class for the biquad EQs | Same | New file; two EQ effects | Medium |
 
 Fixes in place carry no `__STEM_CACHE__` guard, like the other [fixes of upstream bugs](../../stems/features/upstream-fixes.md). Each gets an entry there, which is also where the change of sound is announced.
@@ -212,6 +216,8 @@ Fixes in place carry no `__STEM_CACHE__` guard, like the other [fixes of upstrea
 **This holds for B and D too**, although they bring a new class. The default filter losing its state is a defect of upstream, a guard would mean keeping two versions of `FilterEffect`, and the sound at rest is the same. So B is not a tool in `src/djtools/`, and a build with `DJ_TOOLS=OFF` equals upstream **except for the listed fixes**.
 
 ### B in detail
+
+**[built]** As described here, with four differences. The coefficients are interpolated, not the tangent, because that costs less. A filter that is switched off stays at its cutoff while it fades, instead of moving to the neutral end. The low pass has to start settled at the first sample, or it clicks at 44.1 kHz. Two limits were not fully met, see [filter.md](../../effects/filter.md#tests) and [its cost](../../effects/filter.md#processor-time).
 
 A state variable filter in the trapezoidal form. With the same cutoff and Q its response at rest is the one of today's biquad: in the reproduction both differ by less than -250 dB [repro]. So a setting that stands still sounds the same.
 
@@ -245,14 +251,16 @@ A state variable filter in the trapezoidal form. With the same cutoff and Q its 
 |---|---|---|
 | 0 | Find the buffer size the laptop holds with two stem decks, keylock and effects (D9). Then the listening test with the files of that size | Nothing |
 | **1**, **built** | **A**. The reversed fade in `engineeffect.cpp` is also repaired by upstream's [#17169](https://github.com/mixxxdj/mixxx/pull/17169) (diff read on 2026-12-17; it also changes Pitch Shift, White Noise and `engineeffectchain.cpp`). Check its state first, and use the same change so that a later merge is easy | Nothing. Useful alone |
-| **2** | **B**, if the buffer gets smaller than 1024 | Stage 0. **Up to 512 frames it is recommended even if the test is close**, because the difference grows with every halving [judgement]. At 1024 only if it is heard |
-| 3 | C1, C3, C4 | Nothing. C1 before Phaser HP |
-| 4 | C2 | Dub Echo has files of its own, so nobody else edits `echoeffect.*` |
+| **2**, **built** | **B**, if the buffer gets smaller than 1024 | Stage 0. **Up to 512 frames it is recommended even if the test is close**, because the difference grows with every halving [judgement]. At 1024 only if it is heard |
+| 3, **built** | C1, C3, C4 | Nothing. C1 before Phaser HP |
+| 4, **built** | C2 | Dub Echo has files of its own, so nobody else edits `echoeffect.*` |
 | 5 | D | Only if the EQ is heard in a test at the new buffer size |
 
 B moved from third to second place after the user's answer about the buffer. It does not depend on C.
 
 ## Tests
+
+**[built]** `effectsquality_test.cpp` has C1 to C4, `filtereffect_test.cpp` has B, `engineeffectfade_test.cpp` the switching. Not written: the test of the presets. No parameter, range or ID was touched.
 
 `nativeeffects_test.cpp` is switched off with `#if 0`, so the built-in effects have no working tests of their own there. Add `src/test/effectsquality_test.cpp`. It can drive `processChannel()` and `EngineEffect` directly. Run all cases at 64, 256, 1024 and 2048 frames, at 44.1 and 96 kHz.
 
@@ -340,6 +348,7 @@ None.
 
 | Question | Decision |
 |---|---|
+| Tremolo, Echo and the limit of the Filter (C72 to C74) | **Yes to all three** (user, 2026-12-17): repair the phase, repair the late repeats, accept the limit with the slope of the fade |
 | Is Distortion used? (question 4) | **No.** Neither a repair nor a replacement is planned (user, 2026-12-17) |
 | Repair defects in place if the sound at rest stays the same? (questions 2 and 3, B6) | **Yes**, each one noted in the list of fixes. The Phaser with feedback loses its buzz, also in saved presets (user, 2026-12-17) |
 | Smaller audio buffer? (question 1) | **Yes, wanted.** The test profile uses 1024 frames at 48 kHz. The new Filter moved to stage 2. Still to be tried: how small the buffer can be on this laptop with stems and keylock without dropouts (user, 2026-12-17) |

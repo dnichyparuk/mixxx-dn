@@ -35,7 +35,13 @@ These are bugs of Mixxx itself, without any stem code. The fixes are **not** und
 | From upstream | Engine, White Noise, Pitch Shift and the chain are the same change as in [#17169](https://github.com/mixxxdj/mixxx/pull/17169), an open draft on 2026-12-17. **If it is merged, take upstream's version.** The other five effects are ours |
 | Files | `src/engine/effects/engineeffect.cpp`, `engineeffectchain.cpp`, seven effects in `src/effects/backends/builtin/`, `src/test/engineeffectfade_test.cpp` |
 | Evidence | [effects-quality.md](../../ideas/effects-fixes/effects-quality.md), F1. Nine effects at 64 to 2048 frames, and Pitch Shift at 64 to 1024: all 39 cases failed before the fix. After it 36 pass, and three need the lighter check named below |
-| Still there | **Auto Pan and Flanger can click at small buffers.** Their delay line of a few ms is empty, or holds old audio in Auto Pan, and the fade is over before it is filled. Found by the test: Auto Pan at 64 and 256 frames, Flanger at 1024. The test checks only the fade itself for these two |
+| Auto Pan, Flanger | Their clicks had another cause, see [Auto Pan](../../effects/auto-pan.md) and [Flanger](../../effects/flanger.md) |
+
+## Single effects
+
+Nine effects have further repairs, each with a page of its own: problem, change of the sound, tests, what to check after a merge, removal. See [docs/effects](../../effects/README.md).
+
+**At rest these sound different, also in saved presets:** Echo always, Tremolo with Phase, Phaser with Feedback, Balance with Bypass Frequency.
 
 ## Loop survives a load
 
