@@ -2,7 +2,7 @@
 
 # AGENTS.md: stem cache
 
-Rules for work on the stem cache: `src/stems/`, `src/test/stems/`, `tools/stems/`, the code under `__STEM_CACHE__` in upstream files, the stem controller mappings, and `docs/stems/`. The [root AGENTS.md](../../AGENTS.md) applies as well, and wins on AI policy, commits and pull requests.
+Rules for work on the stem cache: `src/stems/`, `src/test/stems/`, `tools/stems/`, the code under `__STEM_CACHE__` in upstream files, the stem controller mappings, and `docs/stems/`. **The [rules for all modules](../../docs/fork-rules.md) apply first**: workflow, subagents, checks, style. This page only adds what is special about stems. The [root AGENTS.md](../../AGENTS.md) wins on AI policy, commits and pull requests.
 
 Background and the document index: [docs/stems/README.md](../../docs/stems/README.md). Read the page for the area you change before you change it.
 
@@ -21,55 +21,12 @@ The approach behind these rules, with a checklist for a new feature: [architectu
 
 Rejected ideas are listed in [architecture/overview.md](../../docs/stems/architecture/overview.md#rejected). Do not bring them back without new facts.
 
-## Workflow
+## Workflow and checks
 
-- Read the plan entry and the decision log before coding. Record a new decision in the log of the current plan, with its source (user, architect, agent). Mark an old one as superseded; do not delete it.
-- A user decision is binding. If a new finding contradicts it, ask.
-- Split commits: module code, then one seam commit per upstream file, docs separately. Every commit builds with `STEM_CACHE` on and off.
-- Only one agent edits a given set of files. Two agents in the same engine code will collide.
-- Builds and timing runs are sequential: one build directory at a time, at most `-j 4`, and nothing heavy during a timing run.
-- The user tests with Mixxx on the same computer. Check for a running `mixxx` process before every build, test or timing run, and wait if it is not yours. Never touch the user's test build or profiles while it runs.
-- Add files to a commit by explicit path, never `git add docs`, `git add .` or `-A`, and read the file list before you commit. Private audio belongs in `docs/private/`, which Git ignores.
-- Push only when the user asks for it.
-- Put temporary files, logs and downloaded models outside the repository.
+In addition to the [rules for all modules](../../docs/fork-rules.md#workflow):
 
-## Delegating to subagents
-
-The goal is to save effort and tokens without losing quality. Agents may start subagents under the same rules.
-
-| Work | Model |
-|---|---|
-| Searches over many files, mechanical edits | Haiku |
-| Well-specified code, tests, documents | Sonnet |
-| Engine-thread code, cause analysis, design questions | Opus |
-| Design questions that Opus answers only weakly | Fable |
-
-- Delegate only when it saves effort. A small edit or a lookup is cheaper done directly. Do not restart running work just to change the model.
-- Set the model explicitly. Give a narrow brief: the goal, the files to read, what is ruled out, and the limits of this page.
-- If a smaller model gets stuck, hand the task to a larger one instead of repeating it.
-- Whoever starts a subagent checks its result. Engine-thread code is always reviewed by the agent in charge.
-- Parallel agents need separate files. Builds and timing runs stay sequential across all agents.
-
-## Before you say it works
-
-- Build `mixxx` and `mixxx-test` in both trees, and run the suites. Compare with the known failures in [technical/testing.md](../../docs/stems/technical/testing.md#known-failures).
-- Check that the tests really cover your change. New controller mapping files are not tested until CMake is configured again.
-- **Update the page of the feature** in [docs/stems/features/](../../docs/stems/README.md#features-one-page-each) in the same piece of work: behaviour, settings, changed upstream files, what to check after a move to a newer Mixxx. A new feature gets a page of its own.
-- A change in an upstream file needs an entry there. A fix of an upstream bug goes outside `__STEM_CACHE__`, into a commit of its own, and into `features/upstream-fixes.md`.
-- After a merge with upstream follow [technical/porting.md](../../docs/stems/technical/porting.md).
-- Record every experiment, also a failed one, with its setup in [reports/experiments.md](../../docs/stems/reports/experiments.md).
-- What the user finds in a real session is an experiment too. Copy the logs before Mixxx replaces them, and leave titles and paths of tracks out of the report.
-- Check a claim about sound quality on several real, loud tracks, not only on the test clip.
-- Set a limit before measuring, and never move it to fit the result. If a limit turns out to be wrong, report the failure and propose a new limit for the user to decide.
-- Compare against a baseline: an unswapped deck, or a seek on the same deck. Run "before" and "after" in the same session.
-- Check an unexpected result on realistic data before you draw a conclusion. Our test fixture is not typical of generated stems.
-- Report separately: measured offline, calculated, and not tested. Sound quality, clicks and controller behaviour need a person with the hardware.
-
-## Text and style
-
-- Frame AI-written docs and commit bodies with the disclaimer from the root file. New source files start with `// AI-generated: this file was autonomously generated by an AI agent.`
-- User manuals are in Russian (`*-ru.md`), technical documents and code comments in English.
-- Format C++ with the clang-format version pinned in `.pre-commit-config.yaml`.
-- Do not write names, e-mail addresses or secrets into documents.
+- Decisions go into the log of the current [plan](../../docs/stems/README.md), experiments into [reports/experiments.md](../../docs/stems/reports/experiments.md), and each feature has its page in [docs/stems/features/](../../docs/stems/README.md#features-one-page-each).
+- Compare a swap against an unswapped deck, or a seek on the same deck.
+- Our test fixture is not typical of generated stems. Check an unexpected result on realistic ones.
 
 > AI-generated: this text was autonomously generated by an AI agent.
