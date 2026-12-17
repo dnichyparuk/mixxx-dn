@@ -625,7 +625,7 @@ void CoreServices::initialize() {
     // the uninitialized singleton instance!
     m_pPlayerManager->bindToLibrary(m_pLibrary.get());
 #ifdef __DJ_TOOLS__
-    m_pDjTools = std::make_unique<mixxx::djtools::DjTools>(pConfig);
+    m_pDjTools = std::make_unique<mixxx::djtools::DjTools>(pConfig, m_pLibrary.get());
 #endif
 
     bool musicDirAdded = false;
