@@ -3075,6 +3075,7 @@ if(BUILD_TESTING)
     src/test/librarytest.cpp
     src/test/effectsquality_test.cpp
     src/test/engineeffectfade_test.cpp
+    src/test/filtereffect_test.cpp
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp

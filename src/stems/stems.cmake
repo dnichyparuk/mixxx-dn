@@ -89,6 +89,7 @@ if(STEM_CACHE)
     src/test/stems/stempublish_test.cpp
     src/test/stems/dlgprefstems_test.cpp
     src/test/stems/stemproviderselftest_test.cpp
+    src/test/stems/filtereffect_rt_test.cpp
     src/test/stems/stemhotswap_rtprobe.cpp
     src/test/stems/stemhotswap_test.cpp
     src/test/stems/stemswapowner_test.cpp

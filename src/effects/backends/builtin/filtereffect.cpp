@@ -2,12 +2,43 @@
 
 #include "effects/backends/effectmanifest.h"
 #include "engine/effects/engineeffectparameter.h"
-#include "engine/filters/enginefilterbiquad1.h"
 #include "util/math.h"
+#include "util/sample.h"
 
 namespace {
 constexpr double kMinCorner = 13;    // Hz
 constexpr double kMaxCorner = 22050; // Hz
+
+/// Limit Q to ~4 in case of overlap
+/// Determined empirically at 1000 Hz
+double limitQ(double hpf, double lpf, double q) {
+    double ratio = hpf / lpf;
+    if (ratio < 1.414 && ratio >= 1) {
+        ratio -= 1;
+        return math_min(q, 2 + ratio * ratio * ratio * 29);
+    } else if (ratio < 1 && ratio >= 0.7) {
+        return math_min(q, 2.0);
+    } else if (ratio < 0.7 && ratio > 0.1) {
+        ratio -= 0.1;
+        return math_min(q, 4 - 2 / 0.6 * ratio);
+    }
+    return q;
+}
+
+/// Over one buffer, from dry when the filter starts and to dry when it stops
+void crossfade(CSAMPLE* pFiltered,
+        const CSAMPLE* pDry,
+        SINT numSamples,
+        bool wasActive,
+        bool isActive) {
+    if (!isActive) {
+        SampleUtil::linearCrossfadeBuffersOut(
+                pFiltered, pDry, numSamples, mixxx::kEngineChannelOutputCount);
+    } else if (!wasActive) {
+        SampleUtil::linearCrossfadeBuffersIn(
+                pFiltered, pDry, numSamples, mixxx::kEngineChannelOutputCount);
+    }
+}
 } // anonymous namespace
 
 // static
@@ -67,17 +98,9 @@ EffectManifestPointer FilterEffect::getManifest() {
 }
 
 FilterGroupState::FilterGroupState(const mixxx::EngineParameters& engineParameters)
-        : m_loFreq(kMaxCorner),
-          m_q(0.707106781),
-          m_hiFreq(kMinCorner) {
-    m_buffer = mixxx::SampleBuffer(engineParameters.samplesPerBuffer());
-    m_pLowFilter = new EngineFilterBiquad1Low(engineParameters.sampleRate(), m_loFreq, m_q, true);
-    m_pHighFilter = new EngineFilterBiquad1High(engineParameters.sampleRate(), m_hiFreq, m_q, true);
-}
-
-FilterGroupState::~FilterGroupState() {
-    delete m_pLowFilter;
-    delete m_pHighFilter;
+        : m_buffer(engineParameters.samplesPerBuffer()),
+          m_lowActive(false),
+          m_highActive(false) {
 }
 
 void FilterEffect::loadEngineEffectParameters(
@@ -94,79 +117,50 @@ void FilterEffect::processChannel(
         const mixxx::EngineParameters& engineParameters,
         const EffectEnableState enableState,
         const GroupFeatureState&) {
-    double hpf;
-    double lpf;
-    double q = m_pQ->value();
+    const SINT numSamples = engineParameters.samplesPerBuffer();
+    const auto sampleRate = engineParameters.sampleRate();
+    const double hpf = m_pHPF->value();
+    const double lpf = m_pLPF->value();
+    const double q = limitQ(hpf, lpf, m_pQ->value());
 
-    if (enableState == EffectEnableState::Disabling) {
-        // Ramp to dry, when disabling, this will ramp from dry when enabling as well
-        hpf = kMinCorner;
-        lpf = kMaxCorner;
-    } else {
-        hpf = m_pHPF->value();
-        lpf = m_pLPF->value();
-    }
+    // At its neutral end a filter is bypassed. When disabling, both fade to dry,
+    // this will fade from dry when enabling as well.
+    const bool disabling = enableState == EffectEnableState::Disabling;
+    const bool highActive = !disabling && hpf > kMinCorner;
+    const bool lowActive = !disabling && lpf < kMaxCorner;
+    const bool processHigh = highActive || pState->m_highActive;
+    const bool processLow = lowActive || pState->m_lowActive;
 
-    if ((pState->m_loFreq != lpf) ||
-            (pState->m_q != q) ||
-            (pState->m_hiFreq != hpf)) {
-        // limit Q to ~4 in case of overlap
-        // Determined empirically at 1000 Hz
-        double ratio = hpf / lpf;
-        double clampedQ = q;
-        if (ratio < 1.414 && ratio >= 1) {
-            ratio -= 1;
-            double qmax = 2 + ratio * ratio * ratio * 29;
-            clampedQ = math_min(clampedQ, qmax);
-        } else if (ratio < 1 && ratio >= 0.7) {
-            clampedQ = math_min(clampedQ, 2.0);
-        } else if (ratio < 0.7 && ratio > 0.1) {
-            ratio -= 0.1;
-            double qmax = 4 - 2 / 0.6 * ratio;
-            clampedQ = math_min(clampedQ, qmax);
+    const CSAMPLE* pLowInput = pInput;
+    if (processHigh) {
+        CSAMPLE* pHighOutput = processLow ? pState->m_buffer.data() : pOutput;
+        if (!pState->m_highActive) {
+            // Glide in from the neutral end
+            pState->m_highFilter.reset(sampleRate, kMinCorner, q);
         }
-        pState->m_pLowFilter->setFrequencyCorners(engineParameters.sampleRate(), lpf, clampedQ);
-        pState->m_pHighFilter->setFrequencyCorners(engineParameters.sampleRate(), hpf, clampedQ);
-    }
-
-    const CSAMPLE* pLpfInput = pState->m_buffer.data();
-    CSAMPLE* pHpfOutput = pState->m_buffer.data();
-    if (lpf >= kMaxCorner && pState->m_loFreq >= kMaxCorner) {
-        // Lpf disabled Hpf can write directly to output
-        pHpfOutput = pOutput;
-        pLpfInput = pHpfOutput;
-    }
-
-    if (hpf > kMinCorner) {
-        // hpf enabled, fade-in is handled in the filter when starting from pause
-        pState->m_pHighFilter->process(pInput, pHpfOutput, engineParameters.samplesPerBuffer());
-    } else if (pState->m_hiFreq > kMinCorner) {
-        // hpf disabling
-        pState->m_pHighFilter->processAndPauseFilter(pInput,
-                pHpfOutput,
-                engineParameters.samplesPerBuffer());
-    } else {
-        // paused LP uses input directly
-        pLpfInput = pInput;
-    }
-
-    if (lpf < kMaxCorner) {
-        // lpf enabled, fade-in is handled in the filter when starting from pause
-        pState->m_pLowFilter->process(pLpfInput, pOutput, engineParameters.samplesPerBuffer());
-    } else if (pState->m_loFreq < kMaxCorner) {
-        // hpf disabling
-        pState->m_pLowFilter->processAndPauseFilter(pLpfInput,
-                pOutput,
-                engineParameters.samplesPerBuffer());
-    } else if (pLpfInput == pInput) {
-        // Both disabled
-        if (pOutput != pInput) {
-            // We need to copy pInput pOutput
-            SampleUtil::copy(pOutput, pInput, engineParameters.samplesPerBuffer());
+        if (highActive) {
+            // A filter that fades out stays where it is.
+            pState->m_highFilter.setTarget(sampleRate, hpf, q);
         }
+        pState->m_highFilter.processHigh(pInput, pHighOutput, numSamples);
+        crossfade(pHighOutput, pInput, numSamples, pState->m_highActive, highActive);
+        pLowInput = pHighOutput;
     }
 
-    pState->m_loFreq = lpf;
-    pState->m_q = q;
-    pState->m_hiFreq = hpf;
+    if (processLow) {
+        if (!pState->m_lowActive) {
+            pState->m_lowFilter.reset(sampleRate, kMaxCorner, q);
+            pState->m_lowFilter.settleAt(pLowInput[0], pLowInput[1]);
+        }
+        if (lowActive) {
+            pState->m_lowFilter.setTarget(sampleRate, lpf, q);
+        }
+        pState->m_lowFilter.processLow(pLowInput, pOutput, numSamples);
+        crossfade(pOutput, pLowInput, numSamples, pState->m_lowActive, lowActive);
+    } else if (!processHigh && pOutput != pInput) {
+        SampleUtil::copy(pOutput, pInput, numSamples);
+    }
+
+    pState->m_highActive = highActive;
+    pState->m_lowActive = lowActive;
 }
