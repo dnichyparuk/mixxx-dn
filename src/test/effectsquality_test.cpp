@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "effects/backends/builtin/phasereffect.h"
+#include "effects/backends/builtin/reverbeffect.h"
 #include "test/effectprocessordriver.h"
 
 namespace {
@@ -35,6 +36,30 @@ TEST_P(EffectsQualityTest, PhaserKeepsItsFeedbackBetweenBuffers) {
     const auto expected = process(kLongBuffer);
     EXPECT_LT(largestDifference(process(m_frames), expected),
             kMinus60dB * rootMeanSquare(expected));
+}
+
+TEST_P(EffectsQualityTest, ReverbSendRampsToTheEndOfTheBuffer) {
+    EffectProcessorDriver<ReverbEffect, ReverbGroupState> moved(m_sampleRate);
+    EffectProcessorDriver<ReverbEffect, ReverbGroupState> reference(m_sampleRate);
+    const std::vector<CSAMPLE> silence(m_frames * 2);
+    moved.set("send_amount", 0);
+    moved.run(silence, m_frames, EffectEnableState::Enabling);
+    reference.set("send_amount", 1);
+    reference.run(silence, m_frames, EffectEnableState::Enabling);
+
+    // The reverb is linear, so a send that moves in equal steps is the same as
+    // an input that does.
+    TestTone tone(440, 0.5, m_sampleRate);
+    const auto input = tone.next(framesFor(0.5, m_sampleRate, m_frames));
+    auto ramped = input;
+    for (int i = 0; i < m_frames * 2; ++i) {
+        ramped[i] *= static_cast<CSAMPLE>(i / 2) / m_frames;
+    }
+    moved.set("send_amount", 1);
+    const auto output = moved.run(input, m_frames);
+    const auto expected = reference.run(ramped, m_frames);
+    ASSERT_GT(rootMeanSquare(expected), 0.01);
+    EXPECT_LT(largestDifference(output, expected), 1e-4 * rootMeanSquare(expected));
 }
 
 INSTANTIATE_TEST_SUITE_P(BuiltIn,
