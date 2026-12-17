@@ -45,7 +45,7 @@ A, B, C and D with a number are the questions in open-questions.md, E33 is the e
 
 ## Priorities compared with specification 1
 
-Sections 3 and 4 of specification 1. Our earlier order is under review (question B5). The new proposal is in [priorities.md](priorities.md), so this table shows only what has changed the basis.
+Sections 3 and 4 of specification 1. The user accepted a new order on 2026-12-17 (question B5), see [priorities.md](priorities.md), so this table shows only what has changed the basis.
 
 | Function | Value in the matrix | Phase there | What we know now |
 |---|---|---|---|
@@ -141,7 +141,7 @@ Scratching, effects, the launch countdown and the bass clash are not in this spe
 | 2.6 | Optional panel to the right of the track list | recommended against | [related-tracks: Claims of the source specifications](library/related-tracks.md#claims-of-the-source-specifications) | Work in every skin, and again for 3.0 |
 | 2.6 | Filter buttons: tempo, key, genre, history | worked out | [related-tracks: Quick filters](library/related-tracks.md#quick-filters) | Genre only as an option that is off. A further filter shows tracks that are not analysed |
 | 2.6 | Widen or narrow the list with one click, without typing | worked out | [related-tracks: Quick filters](library/related-tracks.md#quick-filters) | Mouse only, the controllers have no free place |
-| 3 | Matrix of effort and value of the six functions | worked out | [open-questions: B. Общие решения](open-questions.md#b-общие-решения) | Our order is under review (B5) and follows in `priorities.md`. [Comparison](#priorities-compared-with-specification-1) |
+| 3 | Matrix of effort and value of the six functions | worked out | [open-questions: B. Общие решения](open-questions.md#b-общие-решения) | Our order is in [priorities.md](priorities.md), accepted by the user (B5). [Comparison](#priorities-compared-with-specification-1) |
 | 3 | Smart Fader interpolates per audio buffer in `EngineMixer` | recommended against | [smart-fader: Where it runs](mixing/smart-fader.md#where-it-runs) | Full design without the engine, B3 is open |
 | 4 | Phase 1: phrase navigation with countdown | worked out | [phrase-navigation: Stages](loops-and-phrases/phrase-navigation.md#stages) | The light for the next cue belongs to stage 1 now |
 | 4 | Phase 1: stem macros | worked out | [stem-macros: Stages](mixing/stem-macros.md#stages) | Acapella and instrumental exist |
@@ -280,7 +280,7 @@ Scratching, effects, the launch countdown and the bass clash are not in this spe
 
 | Section | Topic | Status | Where | Remark |
 |---|---|---|---|---|
-| 1 | Order of the five directions | worked out | [open-questions: B. Общие решения](open-questions.md#b-общие-решения) | Our order is under review (B5) and follows in `priorities.md` |
+| 1 | Order of the five directions | worked out | [open-questions: B. Общие решения](open-questions.md#b-общие-решения) | Our order is in [priorities.md](priorities.md), accepted by the user (B5) |
 | 1 | Old mappings and sounds stay as they are | worked out | [effects-quality: Chosen improvements](effects-fixes/effects-quality.md#chosen-improvements) | Defects are repaired in place, accepted (B6). Phaser with feedback and Echo with ping-pong will sound different |
 | 3.1 | Echo and Reverb without the bass | exists already | [fx-frequency-isolation: Stage 0: presets, no code](effects-new/fx-frequency-isolation.md#stage-0-presets-no-code) | **Existing means, decided by the user on 2026-12-17** |
 | 3.1 | The same for effects that replace the sound | worked out | [band-limited-effects: Result](effects-new/band-limited-effects.md#result) | The user chose Flanger, Phaser, Tremolo, Bitcrusher on 2026-12-17. Building not approved |
@@ -526,9 +526,9 @@ All of 2026-12-17. The wording is in [open-questions.md](open-questions.md), the
 |---|---|
 | B3: Smart Fader | The user decides after reading [smart-fader.md](mixing/smart-fader.md#options-for-the-decision). C71 belongs to it |
 | B4: layout of the controllers, with C60 | Postponed by the user |
-| B5: order of work | A new proposal follows |
-| C64, C70: marking by hand | C64 is postponed by the user. C70 is a question of ours, put beside it |
-| C67, C68, C69: start of a set, tracks that are not analysed, short shouts as vocals | Not answered |
+| B5: order of work | Accepted on 2026-12-17, see [priorities.md](priorities.md) |
+| C64, C70: marking by hand | Postponed by the user. Cues that exist already are used |
+| C67, C68, C69: start of a set, tracks that are not analysed, short shouts as vocals | Accepted as planned on 2026-12-17 |
 | D12: blind rating of the cues, about 30 minutes, optional | Until then no C++ for automatic cues |
 
 The [Phase 2 plan](../stems/plans/phase2-implementation-plan.md) still lists "which changes do you intend to submit" as open (Q9, P2-D24).

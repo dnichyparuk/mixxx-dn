@@ -632,14 +632,14 @@ All questions of the first version are answered, see below. New:
 
 | # | Question | Blocks | Planned unless decided otherwise |
 |---|---|---|---|
-| 13 | Is a pause of 60 minutes right as the beginning of a new set, with a click to correct it? | Stage 2a | Yes |
-| 14 | Tracks that are not analysed: the prepared ones and those of the last 7 days, at most 20? | Stage 1 | Yes |
 | 3, 9 | Which buttons open the list, pin and set aside? **Postponed** with the layout of the controllers | Mappings of stages 1 to 2a | The proposal under [Controllers](#controllers) |
 
 ### Decided
 
 | Question | Decision |
 |---|---|
+| Beginning of a new set (question 13, C67) | **The first track after a pause of 60 minutes**, corrected with a click (user, 2026-12-17) |
+| Tracks that are not analysed, in stage 1 (question 14, C68) | **The prepared ones and those of the last 7 days**, if these are at most 20 (user, 2026-12-17) |
 | What a "dynamic playlist" is | Direction: "a list of similar tracks with the possibility to pin is quite an interesting variant" (user, 2026-12-17) |
 | Marking the origin | Direction: tracks that the application adds may be marked differently by where they come from, for example chosen by similarity or on the basis of learning (user, 2026-12-17) |
 | Adding by force | Direction: the DJ can add tracks to this list by force, whatever the ranking says (user, 2026-12-17) |
