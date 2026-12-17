@@ -12,6 +12,7 @@ The first is a copy of upstream's mapping with a stem layer, the second was writ
 ## Behaviour
 
 - MixTrack Go: ACAPELLA and INSTRUMENTAL start the generation on a deck without stems (states 0 and 6) and promote a batch job (state 7). While a job runs a second press is ignored, only Shift with the button (notes 0x47 and 0x49) cancels. In the pad mode STEMS the pads of a deck without stems do the same and show `stem_gen_progress`, the next pad blinks. Checked with a simulated engine, not on the controller.
+- MixTrack Go, not about stems: in the pad mode for effects, Shift (MODE held) + FILTER/LOW moves the meta knob of the effect last switched by a pad, for the Length of the [Beatmasher](../../djtools/beatmasher.md). Only the movement counts (`metaKnobFactor`), and the filter waits until the knob is back at its value. Before, the knob was the filter there as well; everywhere else nothing changed. Assumes that the knob sends 0x1A also while MODE is held. Checked with a simulated engine, not on the controller.
 - Known gap: in state 7 the Mixtrack Pro II mapping ignores Shift + pad. The button in the engine would promote the job.
 - Mixtrack Pro II: during a job the pads fill up with the progress and the next one blinks; all four are lit while the stems are added to the deck (state 4).
 

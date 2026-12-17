@@ -266,7 +266,7 @@ Gestures taken by the other documents are listed in [open-questions.md](../open-
 
 ### MixTrack Go
 
-- **Pads 1-3 in the pad mode for effects** start and stop the effect. With the chain of three they give three different repeats. Length is set on the screen.
+- **Pads 1-3 in the pad mode for effects** start and stop the effect. With the chain of three they give three different repeats. Length is MODE + FILTER/LOW in that mode (built, 2026-12-17).
 - The knob FILTER/LOW plays Length only if the Beatmasher is the QuickEffect, and then the filter is gone. Not recommended as a standard.
 
 ### Stage 3: a button that records before the press

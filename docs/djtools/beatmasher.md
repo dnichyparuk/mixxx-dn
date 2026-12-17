@@ -18,7 +18,7 @@ Length is the only parameter. The meta knob of the slot moves it.
 
 | | Mixtrack Pro II | MixTrack Go |
 |---|---|---|
-| **Knob** | The effect stays on, the FX knob of the slot is all the way down. Turn it up to hold, further up for shorter pieces, all the way down to release | Length on the screen |
+| **Knob** | The effect stays on, the FX knob of the slot is all the way down. Turn it up to hold, further up for shorter pieces, all the way down to release | The same, with the effect on: in the pad mode for effects hold MODE and turn FILTER/LOW, right is shorter, left to the end is Off |
 | **Button** | Set the length first, with the effect off. The FX button starts and stops the hold | The same with pads 1-3 in the pad mode for effects |
 | Mix | Beats knob | On the screen |
 
@@ -26,7 +26,7 @@ With the **knob** the effect already knows the past: a press that is a little la
 
 **Single stem:** load the Beatmasher as the quick effect of the stem. Its quick effect knob is then Length, and all the way down is Off.
 
-No mapping was changed for this.
+The mapping of the Pro II is unchanged. On the Go, MODE + FILTER/LOW was added (user, 2026-12-17): `turnMeta()` in `Numark-MixTrack-Go-with-Stems-scripts.js` moves the meta knob of the effect last switched by a pad, see [controllers.md](../stems/features/controllers.md). Checked with a simulated engine, not on the device.
 
 ## Behaviour
 
