@@ -6,7 +6,7 @@ Branch `feat/stems-phase2`. The sections from §0 on were written for `feat/stem
 
 Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and §12 decision log D1–D33 stay binding), `architecture/plugin-cache-architecture.md` (§9 Wave 2), `architecture/architecture-and-stems-analysis.md`. Where this plan contradicts §9 Wave 2 of the architecture document, this plan wins; §9 was updated to match.
 
-**Status, 2026-12-16:** see the order table in §0A, which is binding together with "Other slices" and the decision log. §4 to §10 are partly history. An architect reviewed the plan again on 2026-12-16 (P2-D76).
+**Status, 2026-12-17:** see the order table in §0A, which is binding together with "Other slices" and the decision log. §4 to §10 are partly history. An architect reviewed the plan again on 2026-12-16 (P2-D76).
 
 ## 0A. Revision after the plan review
 
@@ -20,9 +20,9 @@ Baseline documents: `plans/phase1-implementation-plan.md` (§11 amendments and �
 | 2 | P2-2a quality preset (specialists) | P2-1, same files | **built 2026-12-15**, listening open, see E19 in the [experiment log](../reports/experiments.md) |
 | 3 | P2-3 production hot-swap | 0; only "on by default" needs H1 | **built 2026-12-16 before H1** (P2-D48), the "go" is still open, see E21 in the [experiment log](../reports/experiments.md); 1 to 2 days more if the stem filter needs a gradual start with keylock |
 | 3a | Keylock engine crash (P2-D54) | P2-3 | **built 2026-12-16**, see E22 in the [experiment log](../reports/experiments.md); the dialog still needs a try by hand |
-| 4 | P2-4 coordinator | P2-1, P2-3 | **built 2026-12-16 before H1** (P2-D70), see E23 in the [experiment log](../reports/experiments.md); not tried in the app yet |
+| 4 | P2-4 coordinator | P2-1, P2-3 | **built 2026-12-16 before H1** (P2-D70), see E23 in the [experiment log](../reports/experiments.md); five swaps by the user in the app worked (E29), the sound is not judged yet |
 | 4a | P2-9 export stems from the cache (order: user) | P2-4 | **built 2026-12-16**; the dialogs still need a try by hand |
-| 4b | P2-2d find the stem tools without a start script (user) | P2-4 | **built 2026-12-16**, see E26 in the [experiment log](../reports/experiments.md); a generation without the start script is still to be tried |
+| 4b | P2-2d find the stem tools without a start script (user) | P2-4 | **built 2026-12-16**, see E26 in the [experiment log](../reports/experiments.md); generations in the app worked (E29) |
 | 5 | P2-5b align the mapping, fixes after hardware | P2-1, H1 | 0.3, reserve 0.5 |
 | 6 | **H2: second session** | P2-4, P2-5b | 0.5 for the user |
 | 7 | P2-6 stress and acceptance | all above | 3 |
@@ -37,7 +37,7 @@ About 7 days remain after P2-2d, without P2-8 and the user's sessions. P2-2c, th
 
 ### P2-1: corrections to §5
 
-Built as described here and in P2-D46, except point 6, which depends on G6. Choices made on the way: P2-D47. How it works now: [generation notes](../technical/generation.md#jobs).
+Built as described here and in P2-D46, except point 6, which depends on G6. Choices made on the way: P2-D47. How it works now: [generation notes](../features/stem-generation.md#jobs).
 
 1. **Requeue.** The scheduler keeps no reference to a running job's track (R18b), so a cancelled batch job cannot be put back today. `RunningJob` keeps settings, origin and a `preempted` flag. `StemService::setTrackLoader()`, set in `coreservices.cpp` next to `setWaveformCleanup` (about 3 guarded lines, the one new seam), loads the track again by id. A preempted job that ends as `Cancelled` returns to the head of the batch queue. It is dropped with a log line if the track cannot be loaded. It is not requeued after a user cancel, after it succeeded anyway, or during `stop()`.
 2. **Deck settings.** (Superseded by P2-D95: decks have their own preset preference.) No `deck_preset` preference (P2-D19). `deckGenerationSettingsFromConfig()` takes provider, device, codec and segment from the preferences, always uses preset `default`, and ignores `generator_model`. The reason for preemption is a quality job of 2.5 to 3.5 minutes, not 13.
@@ -82,7 +82,7 @@ Cause, options and tests are in the [crash report](../reports/keylock-engine-cra
 - **P2-4:** built, see [hot-swap.md](../architecture/hot-swap.md#what-starts-a-swap). The requirements were: timeout, `stem_count` and the unload of the first reader already exist. To do: triggers; preconditions, including "this original was loaded with the preference on", otherwise state 1 stays until the next load; stem information after an abort; stem colours (E5); waveform job; bypass rules of §7.3; states 4 and 5; one track on two decks.
 - **P2-2a:** built, with the model id `htdemucs_ft_specialists`. The requirements were: the specialists must report their own model id, for example `htdemucs_ft_specialists`. Otherwise old `htdemucs_ft` entries pass as the new preset. Progress must not go back between the three model runs. Reference script: `ft_specialists.py` in the raw data of the [experiment log](../reports/experiments.md). The residual (§8.3) is done.
 - **P2-2b:** saves at most about 11 of 59 seconds per track, and a deck job that cancels another one ends the process anyway. Measure before building.
-- **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping without a generate layer; its MIDI codes come from a third party.
+- **P2-5:** both parts are written, also the cancel of P2-D18 and the double Shift switch to the samplers. Hold-and-turn (§9.2, §9.7, E8) is not built (P2-D16). The MixTrack Go has its own mapping, since 2026-12-16 also with a generate layer (P2-D94); its MIDI codes come from a third party.
 - **P2-8:** hotcues 2 (bass comes in) and 3 (drop after the main breakdown) for tracks with stems and without cues of the user's own, hotcue 1 stays free, with a setting. Rules, study and experiment are in [auto-cue-points.md](../ideas/auto-cue-points.md). No C++ before the experiment has passed.
 - **P2-9, export stems (user's request, 2026-12-16):** "Export Stems..." in the Stems submenu of the track menu, for one or more tracks with cached stems. Separate from the export of the music provider cache, which is planned on `feat/music-providers`. It needs no external tool and no upstream lines.
     - **Choices:** the complete `.stem.mp4`; single stems as WAV or FLAC; the instrumental, that is drums + bass + other. The folder is picked by the user. The stem cache itself is refused as a target, because its startup sweep deletes unknown files.
@@ -644,6 +644,8 @@ Slices 2, 3 and 4 do not depend on the spike and can proceed whatever its result
 - **Q13. CLOSED (P2-D46), recommendation accepted.** Does auto-generate also react when a track starts without a press of play (AutoDJ, deck clone, load onto a playing deck)? *Recommended: yes*, but never on cue preview.
 - **Q14. CLOSED (P2-D46), recommendation accepted.** With the device set to CPU, does a deck job wait until no deck plays? *Recommended: yes*, unless a preference allows it. It would use all cores.
 - **Q15.** Persistent generator process: build it only if a measurement shows at least 15 % less time per deck job? *Recommended: yes.*
+- **Q17.** On loud tracks the stem sum has very short errors, because "other" is limited (E30). Give the rest to the other stems? *Recommended: yes, a small change in the wrapper.* Stems that exist stay as they are until they are made again.
+- **Q18.** Reverse that does not stop the deck (Censor) on Shift + Play of the MixTrack Go? The user will decide later.
 - **Q16.** After H1 passes, is the swap preference on by default? (Off until then, P2-D70.) *Recommended:* first a checkbox for own use, default on later.
 - **Q10. CLOSED (P2-D20).** Auto-generate on load. For every primary-deck load, or only when the deck is started?
 

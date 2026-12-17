@@ -14,8 +14,10 @@ Short version of [the design document](plugin-cache-architecture.md), with the d
 | `cache/` | Database, in-memory index, leases, validation, alignment check, audio fingerprint |
 | `providers/` | Runs the external generator and reads its progress; process tree control |
 | `scheduler/` | Job queue with priority for decks, worker thread, re-verification |
-| `ui/` | Preferences page, track menu, library status |
-| `engine/` | Hot-swap prototype, off by default. See [hot-swap.md](hot-swap.md) |
+| `export/` | Writes cached stems to a folder |
+| `ui/` | Preferences page, track menu, library status, export dialog |
+| `stemswapowner.*` | Decides when stems are added to a playing deck |
+| `engine/` | Carries the swap out, off by default. See [hot-swap.md](hot-swap.md) |
 
 `tools/stems/mixxx_stem_cli.py` is the generator wrapper. `stems.cmake` holds all build configuration; `CMakeLists.txt` only includes it.
 
@@ -32,11 +34,11 @@ Substitution is opt-in so that a forgotten caller gets the original, never a ste
 A **deck job** is requested for a track on a deck, by a button or by auto-generate. A **batch job** comes from the library menu. One worker runs one job at a time.
 
 - Deck jobs run first, in order of request. A running batch job is cancelled for them and goes back to the head of the batch queue with its settings. It starts again from zero.
-- Deck jobs always use the preset `default`. Batch jobs use the preset from the preferences.
+- Deck jobs and batch jobs each have their own quality preset in the preferences (P2-D95).
 - A track can have one deck job and one batch job with other settings. With equal settings there is only one job, and the deck gets it.
 - Batch jobs can be paused during playback. Deck jobs run during playback, except on the CPU.
 
-The rules in detail: [technical/generation.md](../technical/generation.md#jobs). The controls: [technical/controller-mappings.md](../technical/controller-mappings.md#generation-controls).
+The rules in detail: [features/stem-generation.md](../features/stem-generation.md#jobs). The controls: [features/deck-generation.md](../features/deck-generation.md#controls).
 
 ## Cache model
 

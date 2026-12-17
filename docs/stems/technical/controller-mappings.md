@@ -17,37 +17,7 @@ Stem order: 1 drums, 2 bass, 3 other, 4 vocals.
 - A control that may not exist in this build has to be checked before use.
 - `[Mixer Profile],stem_auto_reset` resets mute and volume at load. A script that keeps its own solo state must follow that.
 
-## Generation controls
-
-Made by `StemDeckControls` for every deck, only in builds with the stem cache. Samplers and preview decks do not have them.
-
-| Control | Meaning |
-|---|---|
-| `[ChannelN],stem_generate` | Push button. Requests stems for the loaded track, ahead of all batch jobs |
-| `[ChannelN],stem_gen_cancel` | Push button. Cancels the deck job of the loaded track or its swap in state 4, never a batch job |
-| `[ChannelN],stem_gen_state` | Read only, see below |
-| `[ChannelN],stem_gen_progress` | Read only, 0 to 1; 0 while no percentage is known |
-| `[ChannelN],stem_gen_ready` | Read only. 1 while the deck plays the original and loading the track again would give stems |
-
-| State | Meaning | `stem_generate` |
-|---|---|---|
-| 0 | No stems | Starts a job |
-| 1 | Cached, but the deck plays the original | Adds the stems without a reload, only with `[Stems],hot_swap` on and the track loaded since then. Otherwise nothing |
-| 2 | Deck job queued | Nothing |
-| 3 | Deck job running | Nothing |
-| 4 | The stems are being added to the deck | Nothing |
-| 5 | The deck plays stems | Nothing |
-| 6 | The last job failed | Tries again |
-| 7 | Queued or running as a batch job | Makes it a deck job |
-
-- The first match counts, in the order 5, 3, 2, 1, 7, 6, 0. A track with usable stems shows 1, also while a batch job makes better ones.
-- `stem_generate` does nothing for a bypassed track, a native stem file, a track that is not in the library, and with the cache switched off.
-- Progress is also given in state 7.
-- `stem_gen_ready` is stricter than state 1: it is 0 for a bypassed track, with the cache switched off, and while another job of the track is queued or running. The LateNight skin shows a label on the deck for it (`decks/stems_ready.xml`); the other skins do not. The Mixtrack Pro II mapping runs a light over the pads, only if it saw a job on the loaded track.
-- The same track on two decks shows one job on both, and either deck can cancel it.
-- The controls exist until the engine closes, but after the shutdown of the stem service the buttons do nothing.
-- MixTrack Go: ACAPELLA and INSTRUMENTAL start the generation on a deck without stems (states 0 and 6) and promote a batch job (state 7). While a job runs a second press is ignored, only Shift with the button (notes 0x47 and 0x49) cancels. In the pad mode STEMS the pads of a deck without stems do the same and show `stem_gen_progress`, the next pad blinks. Checked with a simulated engine, not on the controller.
-- Known gap: in state 7 the Mixtrack Pro II mapping ignores Shift + pad. The button in the engine would promote the job.
+The controls that start the generation: [deck generation](../features/deck-generation.md#controls). The mappings themselves: [controllers](../features/controllers.md).
 
 ## Files
 

@@ -401,6 +401,53 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 - **What it does not show:** the swap by ear on these files, and whether cues set by ear in such a file with an older build are 0.1 s off.
 - **Why our tests missed it:** the swap tests use generated files, and none was an `.m4a` read by Media Foundation.
 
+## First use with real tracks
+
+### E29. Does the swap work in the app, with a sound device? (12-16, 18:09 to 22:36)
+
+- **Question:** do generation from the app and the live swap work for the user on real tracks, and does the sound drop out?
+- **Setup:** the user's own sessions with the test builds, development computer with the MX450, WASAPI, 48 kHz, 1024 frames, MixTrack Go, keylock off, `hot_swap` on, `hot_swap_auto` off, `--developer`. Evaluated afterwards from the logs.
+- **Generation:** five jobs with `htdemucs` on the GPU, all succeeded, also while Mixxx was in use. The wrapper took 23 to 39 s, about 0.16 of the length of the track. Peak graphics memory 543 MiB. Python, ffmpeg and the wrapper were found without the start script setting a `PATH`, which E26 had left open.
+- **Swaps:** five, on both decks, all carried out:
+
+| Time | Deck | Latency | `prepare()` | Chain set up before | Slowest callback of our code |
+|---|---|---|---|---|---|
+| 22:06 | 2 | 76 ms | 2.6 ms | 37 ms | 0.08 ms |
+| 22:12 | 1 | 40 ms | 1.6 ms | 28 ms | 0.09 ms |
+| 22:27 | 2 | 48 ms | 2.8 ms | 31 ms | 0.11 ms |
+| 22:30 | 2 | 70 ms | 2.2 ms | 31 ms | 0.10 ms |
+| 22:36 | 1 | 63 ms | 2.5 ms | 30 ms | 0.11 ms |
+
+- **No dropout at any swap:** the overload counter was the same before and after each of them, and no `underflowHappened` is near. The waveform analysis after the swap, with eight threads, caused none either.
+- **Failed attempts:** in the first session (18:09) no swap was possible and a deck went silent. Cause and fix: E27.
+- **Not explained:** five dropouts in 1.6 s at 22:03:56. A job had started 8 s before, and a track with stems was being loaded by dragging it to a deck. Two more at 18:10:01, when an analysis started. In the last session three jobs ran without any. The user should try to repeat it.
+- **Decision:** none. The swap stays off by default until the user has judged the sound.
+- **What it does not show:** how the swap sounds, keylock on, the Mixtrack Pro II, the preset `quality`, the export, longer sets, and a computer other than this one.
+
+### E30. Is the warning about a moved first sound right, and is the stem sum exact on real tracks? (12-17)
+
+- **Question:** at every load of stems the log says `First sound has been moved! The beatgrid and other annotations are no longer valid`. Is the grid wrong? And does E9 hold on the user's tracks?
+- **Setup:** the seven stem files in the cache of the test profile, decoded completely with ffmpeg and compared with the mix inside the same file. First sound: the first sample of at least 0.001, as in Mixxx.
+- **The warning is a false alarm.** In all seven files the first sound of the mix and of the stem sum lies exactly at the frame that Mixxx has stored. But single stems reach 0.001 earlier, mostly in the first 600 frames, with sound that cancels out in the sum. Mixxx looks at each of the 8 channels.
+- **The stem sum:**
+
+| Tracks | Largest error | Average error relative to the mix | Places |
+|---|---|---|---|
+| 3 | rounding | -120 dB and less | 0 |
+| 4 | 0.26 to 0.47 | -58 to -63 dB | 77 to 414 per track, at most 12 samples long, together 0.001 to 0.011% of the track |
+
+- Every place has a stem at full scale. So E9's "because 'other' is limited" is **not rare on loud music**. E9 had seen it only with a mix that was made too loud on purpose.
+- **Failed attempts:** comparing with the original file decoded by ffmpeg gave an offset of 1105 frames for an MP3, because ffmpeg and Mixxx treat the start of an MP3 differently. The mix inside the stem file is the right reference.
+- **Decision:** open. The rest could go to the other stems, see [generator notes](../technical/generation.md#stem-sum). The warning stays, it comes from upstream code.
+- **What it does not show:** whether anybody hears these places, and other presets than `default`.
+
+### E31. Tests of the deck preset, the preset in the tooltip and the new mapping names (12-16 and 12-17)
+
+- **Question:** do P2-D95 to P2-D97 work, does an existing cache survive, and does a build without the stem cache still pass after the fix of E27?
+- **Result:** `build` 1733 passed and one skipped, the separate test build 1729 passed. `build-nocache` passed 1378 without a failure, for the first time since that fix. One new test opens a database without the new column.
+- **Failed attempt:** after the renaming, four mapping tests failed, because the list of mappings is fixed when CMake configures. After configuring again all 433 tests of mappings and controllers passed.
+- **What it does not show:** the look of the tooltip and of the preferences, and the mappings on the hardware.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
@@ -423,7 +470,7 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 
 ## Raw data
 
-Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (228 MB), not in Git. The four gigabytes of stems of the whole track were not kept, they can be generated again.
+Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (about 350 MB), not in Git. The logs of E29, the programs of E27 and E30 and the mapping simulations are in `first-real-swaps-2026-12-16`. The four gigabytes of stems of the whole track were not kept, they can be generated again.
 
 ## Adding an experiment
 

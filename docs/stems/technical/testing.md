@@ -30,13 +30,28 @@ The functional suite consists of plain tests (`TEST_F`) on purpose. GoogleTest r
 
 ### Known failures
 
-None, if the suite is run as in the table. Explanation: E24 in the [experiment log](../reports/experiments.md).
+None, if the suite is run as in the table. `StemToolLocatorTest.SymlinkedVenvPythonKeepsItsPath` is skipped on Windows without the right to make symbolic links. Explanation: E24 in the [experiment log](../reports/experiments.md).
 
 - `QmlStartupSmokeTest` crashes when the whole suite has run before it in the same process. It passes on its own.
 - `QmlEffectsProxyTest.LiveParameterPreviewPreservesDelegatesAndCancels` is unstable. If it fails, run it alone.
 - Upstream runs every test in a process of its own. A test that passes there can still leave something behind for the next one here.
 
 In the hot-swap measurements, variant B fails G1 and G2 keylock narrowly. Variant A fails G1, G2 keylock, G8 and `SwapWithStemQuickEffects`.
+
+## Reading the log of a session
+
+The log of Mixxx is `mixxx.log` in the profile, older ones are `mixxx.log.1` and so on. Copy them before they are replaced.
+
+| Line | Meaning |
+|---|---|
+| `STEMSWAP committed` | A swap with its times, only with `--developer`. `fade_callbacks` above 1: the long fade without keylock |
+| `Not adding the stems of track` | A swap was refused, with the reason |
+| `CliStemGeneratorProvider` ... `done:` | Model, device and time of a job |
+| `Committed generated stems` | The stems are in the cache |
+| `underflowHappened` | A dropout. Codes 10, 11 and 25 came at the start and end of the sound device and mean nothing |
+| `First sound has been moved!` | For a stem file a false alarm (E30) |
+
+Titles and paths of tracks are private. Leave them out of reports.
 
 ## Measuring time
 

@@ -22,6 +22,12 @@ What we learned about the real-time path. Line numbers are in section 1 of the [
 - **Upstream problem, fixed in this fork only:** `EngineBuffer::slotKeylockEngineChanged()` rebuilt the active scaler on the GUI thread while the engine used it, and lost the tempo. It now does so under `m_pause`. See the [crash report](../reports/keylock-engine-crash-report.md).
 - SoundTouch and linear need so little time that their ratios are mostly noise.
 
+## Decoders on Windows
+
+- **Check with ffmpeg what a decoder reports, not only what it decodes.** Media Foundation decoded FLAC in `.m4a` right, but gave its position one block (4608 frames) too late (E27).
+- The wish for "up to 8 channels" is an upper limit. Media Foundation took it as an order.
+- Test files made by our tools do not show such bugs. Use files from a real library as well.
+
 ## Readers and position
 
 - A `CachingReader` is self-contained: own thread, 80 chunks, about 21 MB with 8 channels. A second one per deck is affordable.

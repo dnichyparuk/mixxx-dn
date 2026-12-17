@@ -13,14 +13,32 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 | [architecture/plugin-cache-architecture.md](architecture/plugin-cache-architecture.md) | The full design document. Where it differs, the decision logs win |
 | [architecture/architecture-and-stems-analysis.md](architecture/architecture-and-stems-analysis.md) | How Mixxx itself handles stems |
 
+## Features: one page each
+
+Behaviour, settings, code, changed upstream files, what to check after a move to a newer Mixxx, tests and evidence.
+
+| Document | Feature |
+|---|---|
+| [features/cached-playback.md](features/cached-playback.md) | Cached stems play in place of the original; cache and its data |
+| [features/stem-generation.md](features/stem-generation.md) | Jobs, presets, finding Python, Demucs and ffmpeg |
+| [features/deck-generation.md](features/deck-generation.md) | Controls of a deck, auto-generate, "stems ready" label |
+| [features/live-swap.md](features/live-swap.md) | Adding stems to a playing deck |
+| [features/export.md](features/export.md) | Export to a folder |
+| [features/library-and-preferences.md](features/library-and-preferences.md) | Icon, tooltip, track menu, preferences |
+| [features/controllers.md](features/controllers.md) | Mixtrack Pro II and MixTrack Go |
+| [features/upstream-fixes.md](features/upstream-fixes.md) | Bugs of Mixxx fixed here |
+
+**Moving all this to a newer Mixxx:** [technical/porting.md](technical/porting.md).
+
 ## Technical: how to work on it and what to watch out for
 
 | Document | Read it for |
 |---|---|
 | [technical/engine.md](technical/engine.md) | Engine thread, readers, scalers, EQ position |
 | [technical/cache-and-tracks.md](technical/cache-and-tracks.md) | Track metadata, database, threads, shutdown |
-| [technical/generation.md](technical/generation.md) | Demucs, GPU, stem file format, stem sum |
-| [technical/controller-mappings.md](technical/controller-mappings.md) | Stem controls, mapping scripts, tests |
+| [technical/generation.md](technical/generation.md) | The generator: Demucs, GPU, stem file format, stem sum |
+| [technical/controller-mappings.md](technical/controller-mappings.md) | Writing a mapping: stem controls, script traps, tests |
+| [technical/porting.md](technical/porting.md) | Merge with a newer Mixxx: order of work, risks |
 | [technical/testing.md](technical/testing.md) | Builds, suites, measurements, known failures |
 
 ## Plans, decisions and results
@@ -49,6 +67,7 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 ## Where to add something
 
 - Why a part is built this way, or who owns what: `architecture/`.
+- What a feature does, its settings, its upstream files: its page in `features/`.
 - A trap, a command, a format detail, a measured property: `technical/`.
 - A decision: the decision log of the current plan.
 - Results of one experiment: an entry in `reports/experiments.md`, with a dated report next to it if it is long. Move only the lasting lesson to `technical/`.

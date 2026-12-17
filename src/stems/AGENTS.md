@@ -52,7 +52,12 @@ The goal is to save effort and tokens without losing quality. Agents may start s
 
 - Build `mixxx` and `mixxx-test` in both trees, and run the suites. Compare with the known failures in [technical/testing.md](../../docs/stems/technical/testing.md#known-failures).
 - Check that the tests really cover your change. New controller mapping files are not tested until CMake is configured again.
+- **Update the page of the feature** in [docs/stems/features/](../../docs/stems/README.md#features-one-page-each) in the same piece of work: behaviour, settings, changed upstream files, what to check after a move to a newer Mixxx. A new feature gets a page of its own.
+- A change in an upstream file needs an entry there. A fix of an upstream bug goes outside `__STEM_CACHE__`, into a commit of its own, and into `features/upstream-fixes.md`.
+- After a merge with upstream follow [technical/porting.md](../../docs/stems/technical/porting.md).
 - Record every experiment, also a failed one, with its setup in [reports/experiments.md](../../docs/stems/reports/experiments.md).
+- What the user finds in a real session is an experiment too. Copy the logs before Mixxx replaces them, and leave titles and paths of tracks out of the report.
+- Check a claim about sound quality on several real, loud tracks, not only on the test clip.
 - Set a limit before measuring, and never move it to fit the result. If a limit turns out to be wrong, report the failure and propose a new limit for the user to decide.
 - Compare against a baseline: an unswapped deck, or a seek on the same deck. Run "before" and "after" in the same session.
 - Check an unexpected result on realistic data before you draw a conclusion. Our test fixture is not typical of generated stems.
