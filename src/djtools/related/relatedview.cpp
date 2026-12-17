@@ -2,8 +2,11 @@
 #include "djtools/related/relatedview.h"
 
 #include <QBoxLayout>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDateTime>
 #include <QLabel>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
 #include <QPushButton>
@@ -139,6 +142,10 @@ RelatedView::RelatedView(WLibrary* pParent,
     pLastSetRow->setContentsMargins(4, 0, 0, 0);
     m_pLastSetText = new QLabel(m_pLastSet);
     pLastSetRow->addWidget(m_pLastSetText, 1);
+    m_pRemember = addButton(m_pLastSet,
+            tr("Remember for next set"),
+            tr("Adds tracks you pinned in the last set to the crate of the core"));
+    connect(m_pRemember, &QPushButton::clicked, this, &RelatedView::showRememberDialog);
     connect(addButton(m_pLastSet,
                     tr("Keep as crate"),
                     tr("Renames the crates of the last set and begins with empty ones")),
@@ -250,6 +257,7 @@ void RelatedView::refresh() {
     m_pSet->setText(RelatedText::set(result));
     m_pLastSetText->setText(RelatedText::lastSet(result));
     m_pLastSet->setVisible(result.oldByHand + result.oldLater > 0);
+    m_pRemember->setVisible(!result.oldPinned.empty());
 }
 
 void RelatedView::showActionResult(int result) {
@@ -281,9 +289,58 @@ void RelatedView::showActionResult(int result) {
     case ActionResult::NotNowRemoved:
         text = tr("No longer hidden");
         break;
+    case ActionResult::Remembered:
+        text = tr("Added to the core for the next set");
+        break;
     }
     m_pStatus->setText(text);
     m_pStatus->setToolTip(text);
+}
+
+QList<TrackId> RelatedView::chooseTracksToRemember() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Remember for next set"));
+    auto* pLayout = new QVBoxLayout(&dialog);
+    auto* pText = new QLabel(
+            tr("These tracks were pinned by hand in the last set. The checked ones go "
+               "into the crate of the core and are on top in the next set."),
+            &dialog);
+    pText->setWordWrap(true);
+    pLayout->addWidget(pText);
+    auto* pList = new QListWidget(&dialog);
+    for (const RelatedOldPin& pin : m_pSession->result().oldPinned) {
+        auto* pItem = new QListWidgetItem(pin.played
+                        ? tr("%1, played").arg(pin.title)
+                        : tr("%1, not played").arg(pin.title),
+                pList);
+        pItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        pItem->setCheckState(pin.played ? Qt::Checked : Qt::Unchecked);
+        pItem->setData(Qt::UserRole, pin.trackId);
+    }
+    pLayout->addWidget(pList);
+    auto* pButtons = new QDialogButtonBox(
+            QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    pButtons->button(QDialogButtonBox::Ok)->setText(tr("Remember"));
+    connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    pLayout->addWidget(pButtons);
+    QList<TrackId> result;
+    if (dialog.exec() != QDialog::Accepted || !m_pSession) {
+        return result;
+    }
+    for (int i = 0; i < pList->count(); ++i) {
+        if (pList->item(i)->checkState() == Qt::Checked) {
+            result << TrackId(pList->item(i)->data(Qt::UserRole));
+        }
+    }
+    return result;
+}
+
+void RelatedView::showRememberDialog() {
+    const QList<TrackId> tracks = chooseTracksToRemember();
+    if (!tracks.isEmpty() && m_pSession) {
+        m_pSession->rememberForNextSet(tracks);
+    }
 }
 
 void RelatedView::showSetMenu() {

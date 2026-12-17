@@ -19,7 +19,7 @@ namespace djtools {
 
 /// The two crates that hold the choice of the user for tonight, see
 /// docs/djtools/pinned-tracks.md and set-aside.md. Never changes the crate of the
-/// core, nor a locked one: a refused action changes nothing. Lives on the
+/// core by itself, nor a locked one: a refused action changes nothing. Lives on the
 /// main thread.
 class SetCrates {
   public:
@@ -48,6 +48,10 @@ class SetCrates {
     Result put(Kind kind, const QList<TrackId>& trackIds);
     Result remove(Kind kind, const QList<TrackId>& trackIds);
     Result removeFromBoth(const QList<TrackId>& trackIds);
+
+    /// Adds the tracks to the crate of the core and creates it if needed. Only on
+    /// a click of the user, never removes anything.
+    Result addToCore(const QList<TrackId>& trackIds);
 
     /// Renames both, so that the next set begins without them.
     Result keepAs(const QDate& day);

@@ -35,13 +35,14 @@ Then the list shows the line "Last set: 4 by hand, 6 for later" instead of the o
 
 | Button | |
 |---|---|
+| **Remember for next set** | Adds chosen pins of that set to `Set core`, see [remember-for-next-set.md](remember-for-next-set.md). The line stays |
 | **Keep as crate** | Renames them to `Set 2026-12-17, by hand` and `Set 2026-12-17, later`, with the day on which the old set began |
 | **Forget** | Empties them |
 | No answer | The first action of the next set does the same as "Keep". Nothing is lost, nothing old appears |
 
 If a new set begins earlier, the tracks go on, and the line stands beside them until the next action. A track that is put into such an old crate in the sidebar begins the new one as well.
 
-**"Add to core" from the design is not built**, because our actions must never change the core crate. A question to the user.
+"Add to core" from the design is built as [Remember for next set](remember-for-next-set.md) (C75).
 
 ## Settings
 

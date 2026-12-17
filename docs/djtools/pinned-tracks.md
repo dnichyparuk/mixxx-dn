@@ -10,7 +10,7 @@ Stage 1b of the design [related-tracks.md](../ideas/library/related-tracks.md#pi
 
 | Origin | Where it is kept | Who changes it |
 |---|---|---|
-| **Core** | Crate `Set core`, prepared at home. Everything in it is pinned | Only the DJ, with the means of Mixxx. **Our actions never change it** |
+| **Core** | Crate `Set core`, prepared at home. Everything in it is pinned | Only the DJ: with the means of Mixxx, or after a set with [Remember for next set](remember-for-next-set.md), which only adds. **Nothing else of ours changes it** |
 | **By hand** | Crate `Set tonight`, made with the first pin | The pin action, and the DJ with the means of Mixxx |
 
 **Pin** puts the selected track into `Set tonight` and takes it out of [`Set later`](set-aside.md). **The same again takes it out.** Any track can be pinned: one that does not fit, is not analysed, or was played.
@@ -40,7 +40,7 @@ The control `related_pinned_show` fills the search box with `crate:"Set core" ~b
 |---|---|
 | `related_pin_toggle` | Push button |
 | `related_pinned_show` | Push button, answers in `related_result` |
-| `related_action_result` | Read only. 0 working, 1 pinned, 2 pin removed, 3 set aside, 4 no longer, 5 no track selected, 6 refused, 7 not now, 8 no longer |
+| `related_action_result` | Read only. 0 working, 1 pinned, 2 pin removed, 3 set aside, 4 no longer, 5 no track selected, 6 refused, 7 not now, 8 no longer, 9 [remembered for the next set](remember-for-next-set.md) |
 
 On the Pro II both library lights are lit for 0.4 s after a pin, dark for 0.4 s after an undo, and flash three times if nothing was done.
 

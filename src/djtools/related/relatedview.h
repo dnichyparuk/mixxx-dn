@@ -92,6 +92,9 @@ class RelatedView : public QWidget, public virtual LibraryView {
             RelatedFilters::Only only);
     void addAction(QWidget* pParent, const QString& text, const QString& toolTip, int action);
     void showSetMenu();
+    /// Empty if the user cancels.
+    QList<TrackId> chooseTracksToRemember();
+    void showRememberDialog();
     void showActionResult(int result);
 
     /// Null when Mixxx is closing.
@@ -102,6 +105,7 @@ class RelatedView : public QWidget, public virtual LibraryView {
     QPushButton* m_pSet;
     QWidget* m_pLastSet;
     QLabel* m_pLastSetText;
+    QPushButton* m_pRemember;
     /// Their state follows the filters, their text the numbers.
     std::vector<std::pair<QPushButton*, std::function<void(QPushButton*)>>> m_buttons;
 };

@@ -723,6 +723,77 @@ TEST_F(RelatedSessionTest, KeepTheLastSet) {
     EXPECT_EQ(0, m_pSession->result().oldByHand);
 }
 
+std::vector<int> oldPinned(const RelatedResult& result) {
+    std::vector<int> trackIds;
+    for (const RelatedOldPin& pin : result.oldPinned) {
+        trackIds.push_back(pin.trackId);
+    }
+    return trackIds;
+}
+
+TEST_F(RelatedSessionTest, RememberForNextSet) {
+    const auto played = insert();
+    const auto notPlayed = insert();
+    const auto inCore = insert();
+    makeCrate(kCore, {inCore});
+    pin(notPlayed);
+    pin(played);
+    pin(inCore);
+    play(played);
+    EXPECT_TRUE(m_pSession->result().oldPinned.empty());
+    m_now += 7 * kHour;
+    calculate();
+    // The played one first, nothing that is in the core already
+    EXPECT_EQ((std::vector<int>{idOf(played), idOf(notPlayed)}),
+            oldPinned(m_pSession->result()));
+    EXPECT_TRUE(m_pSession->result().oldPinned[0].played);
+    EXPECT_FALSE(m_pSession->result().oldPinned[1].played);
+
+    const int answers = m_answers;
+    EXPECT_EQ(ActionResult::Remembered, m_pSession->rememberForNextSet({played}));
+    ASSERT_TRUE(waitForAnswer(answers + 1));
+    EXPECT_EQ((QList<TrackId>{played, inCore}), inCrate(kCore));
+    // The crates still belong to the last set.
+    EXPECT_EQ(3, m_pSession->result().oldByHand);
+    EXPECT_EQ(std::vector<int>{idOf(notPlayed)}, oldPinned(m_pSession->result()));
+    // Twice adds nothing.
+    EXPECT_EQ(ActionResult::Remembered, m_pSession->rememberForNextSet({played, played}));
+    EXPECT_EQ((QList<TrackId>{played, inCore}), inCrate(kCore));
+    EXPECT_EQ(ActionResult::NoTrack, m_pSession->rememberForNextSet({}));
+
+    // The first pin of the new set puts the old crate away as before.
+    const auto fresh = insert();
+    EXPECT_EQ(ActionResult::Pinned, pin(fresh));
+    EXPECT_EQ(QList<TrackId>{fresh}, inCrate(kTonight));
+    EXPECT_EQ(3, inCrate(QStringLiteral("Set 2026-12-17, by hand")).size());
+    calculate();
+    EXPECT_TRUE(m_pSession->result().oldPinned.empty());
+    // In the core it is on top of the next set.
+    EXPECT_TRUE(rows(Group::Core).contains(played));
+}
+
+TEST_F(RelatedSessionTest, RememberForNextSetRespectsALockedCore) {
+    const auto inCore = insert();
+    const auto track = insert();
+    makeCrate(kCore, {inCore});
+    lock(kCore);
+    pin(track);
+    m_now += 7 * kHour;
+    calculate();
+    EXPECT_EQ(ActionResult::Refused, m_pSession->rememberForNextSet({track}));
+    EXPECT_EQ(QList<TrackId>{inCore}, inCrate(kCore));
+}
+
+TEST_F(RelatedSessionTest, RememberForNextSetMakesTheCore) {
+    const auto track = insert();
+    pin(track);
+    m_now += 7 * kHour;
+    calculate();
+    EXPECT_FALSE(hasCrate(kCore));
+    EXPECT_EQ(ActionResult::Remembered, m_pSession->rememberForNextSet({track}));
+    EXPECT_EQ(QList<TrackId>{track}, inCrate(kCore));
+}
+
 TEST_F(RelatedSessionTest, ForgetTheLastSet) {
     pin(insert());
     later(insert());
