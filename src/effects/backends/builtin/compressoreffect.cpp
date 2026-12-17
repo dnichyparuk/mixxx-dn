@@ -35,7 +35,8 @@ EffectManifestPointer CompressorEffect::getManifest() {
     pManifest->setAuthor("The Mixxx Team");
     pManifest->setVersion("1.0");
     pManifest->setDescription("A single-band compressor effect");
-    pManifest->setEffectRampsFromDry(true);
+    // EngineEffect fades the effect in and out
+    pManifest->setEffectRampsFromDry(false);
     pManifest->setMetaknobDefault(0.0);
 
     EffectManifestParameterPointer autoMakeUp = pManifest->addParameter();

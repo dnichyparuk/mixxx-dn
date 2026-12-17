@@ -33,7 +33,8 @@ EffectManifestPointer LoudnessContourEffect::getManifest() {
     pManifest->setDescription(QObject::tr(
             "Amplifies low and high frequencies at low volumes to compensate "
             "for reduced sensitivity of the human ear."));
-    pManifest->setEffectRampsFromDry(true);
+    // EngineEffect fades the effect in and out
+    pManifest->setEffectRampsFromDry(false);
     pManifest->setMetaknobDefault(1.0);
 
     EffectManifestParameterPointer loudness = pManifest->addParameter();

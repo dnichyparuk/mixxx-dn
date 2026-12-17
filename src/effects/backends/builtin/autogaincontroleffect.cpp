@@ -32,7 +32,8 @@ EffectManifestPointer AutoGainControlEffect::getManifest() {
     pManifest->setDescription(QObject::tr(
             "Auto Gain Control (AGC) automatically adjusts the gain of an "
             "audio signal to maintain a consistent output level."));
-    pManifest->setEffectRampsFromDry(true);
+    // EngineEffect fades the effect in and out
+    pManifest->setEffectRampsFromDry(false);
     pManifest->setMetaknobDefault(0.0);
 
     EffectManifestParameterPointer threshold = pManifest->addParameter();

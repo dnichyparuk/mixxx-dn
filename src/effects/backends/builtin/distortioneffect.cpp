@@ -25,7 +25,8 @@ EffectManifestPointer DistortionEffect::getManifest() {
     pManifest->setDescription(
             "A Distortion effect with several modes ranging from soft to hard "
             "clipping.");
-    pManifest->setEffectRampsFromDry(true);
+    // EngineEffect fades the effect in and out
+    pManifest->setEffectRampsFromDry(false);
     pManifest->setMetaknobDefault(0.0);
 
     EffectManifestParameterPointer mode = pManifest->addParameter();
