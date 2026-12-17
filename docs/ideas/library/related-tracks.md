@@ -2,7 +2,7 @@
 
 # Related Tracks
 
-**Stage 1, the button, is built (2026-12-17), see [related-tracks.md](../../djtools/related-tracks.md).**
+**Stages 1, 1b and 2a are built (2026-12-17), not tried on the controller:** the [button](../../djtools/related-tracks.md), [pins](../../djtools/pinned-tracks.md), [Later and Not now](../../djtools/set-aside.md), [the list](../../djtools/related-list.md), [beginning and end of the set](../../djtools/set-detection.md). Those pages say what is true now, also where it differs from this design.
 
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was tried in a set.** Line numbers refer to that commit. Marks: **[source]** read in the code or at the named web page, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
@@ -522,6 +522,8 @@ Only in our own mappings "with Stems". **The layout of the gestures was postpone
 
 ## Stages
 
+**The gates of stages 1b and 2a were lifted by the user on 2026-12-17:** the whole list is built at once, without waiting for practice sets. The gate in the row of 2a is superseded. Those of 2b, 3 and 4 hold.
+
 | Stage | Size | Content | Accepted when |
 |---|---|---|---|
 | **1** | **S** | Button, reference rule, query, both mappings | All rows of the reference table pass as tests. In a practice set of an hour the DJ uses it for at least half of the track choices, and the reference is right, or right after a second press, every time |
@@ -634,7 +636,8 @@ All questions of the first version are answered, see below. New:
 
 | # | Question | Blocks | Planned unless decided otherwise |
 |---|---|---|---|
-| 3, 9 | Which buttons open the list, pin and set aside? **Postponed** with the layout of the controllers | Mappings of stages 1 to 2a | The proposal under [Controllers](#controllers) |
+| 3, 9 | Which buttons open the list, pin and set aside? **Decided for the Pro II**, open for the Go | Mapping of the MixTrack Go | The proposal under [Controllers](#controllers) |
+| 15 (C75) | "Add to core" after the end of a set contradicts "our actions never change the core". Build it all the same? | Nothing | Not built. "Keep as crate" and the track menu do the same in two steps |
 
 ### Decided
 
@@ -654,7 +657,8 @@ All questions of the first version are answered, see below. New:
 | Tracks added by hand (question 8) | For this set. The prepared core is never changed by our actions. Order by tempo |
 | "Not now" (question 11) | Yes, with the mouse only |
 | "Not this pair" (question 12) | Yes, with stage 3 |
-| Gestures on the controllers (questions 3 and 9) | **Postponed.** Holding `0x76` and `0x77` stays a proposal |
+| Gestures on the controllers (questions 3 and 9) | **Postponed.** Holding `0x76` and `0x77` stays a proposal. Superseded for the Pro II on the same day: holding `0x77` pins, holding `0x76` sets aside, each can be switched off (user, 2026-12-17). Open for the Go |
+| **Gate of stage 2a**, "only after two practice sets with stage 1b" | **Lifted.** Stages 1b and 2a are built completely and at once (user, 2026-12-17) |
 | Documentation and isolation | Every feature comes with detailed technical documentation, and code changes are isolated as far as possible |
 | **Building** | **Stage 1 on the button `0x77` of the Pro II is approved and built** (user, 2026-12-17). Before: nothing of this is approved for building. The answers of 2026-12-17 are accepted directions for the design |
 | Size and state of the library (question 1) | **No number. Analysed tracks gather over time or ad hoc.** So new tracks are often not analysed when they are needed: stage 1 only, and a missing tempo or key must be shown, not hidden (user, 2026-12-17) |

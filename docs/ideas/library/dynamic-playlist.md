@@ -2,7 +2,9 @@
 
 # Dynamic playlist
 
-Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built or tried in a set.** Marks: **[source]** read in the code, **[web]** read at the linked page on 2026-12-17, **[judgement]** our opinion.
+**Built on 2026-12-17 as the list "Related Tracks", see [related-list.md](../../djtools/related-list.md). Not tried in a set.**
+
+Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. When it was written, nothing was built or tried in a set. Marks: **[source]** read in the code, **[web]** read at the linked page on 2026-12-17, **[judgement]** our opinion.
 
 **The question:** would a playlist that changes by itself help a DJ who prepares a basic selection, the core of the mix, and whose other tracks gather ad hoc?
 
@@ -51,7 +53,7 @@ Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built
 | Where a track comes from | Column "From": `By hand`, `Core`, `Later`, `Fits`, one day `History 3x` and `Sound` | [Origin](related-tracks.md#where-a-row-comes-from) |
 | Auto DJ | Select rows and use "Add to Auto DJ Queue", as in every track table. **We never write into the queue.** The core crate can also be an Auto DJ source; then the choice is random | |
 | Real playlist or a view? | A view in the sidebar. Core, tracks by hand and tracks for later are real crates, which an official Mixxx shows too | |
-| Pro II and Go | **Proposal, the layout is postponed:** one button opens it, holding it pins, holding another one sets aside | [Controllers](related-tracks.md#controllers) |
+| Pro II and Go | One button opens it, holding it pins, holding another one sets aside. **Built for the Pro II**, a proposal for the Go | [Controllers](related-tracks.md#controllers) |
 | Stages | Today with crates and a search, then 1b (pin), 2a (list), 2b (ranking), 3 (history) | [Stages](related-tracks.md#stages) |
 | Tests, upstream files | As there. No upstream file beyond the common seam | [Tests](related-tracks.md#tests), [seams](related-tracks.md#upstream-files-and-seams) |
 
