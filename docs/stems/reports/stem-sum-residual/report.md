@@ -2,14 +2,14 @@
 
 # Stem sum: what is missing, and can the other stems take it?
 
-Study of 2026-12-17, experiment [E32](experiments.md). Follows E8, E9 and E30. State of the code: `e4ce3d752c`.
+Study of 2026-12-17, experiment [E32](../experiments.md). Follows E8, E9 and E30. State of the code: `e4ce3d752c`.
 
 ## Result
 
 - On loud tracks the four stems do not add up exactly to the original, at 70 to 462 very short places per track. One of the five tracks is exact.
 - The quality preset matters: `quality` has fewer and smaller errors than `default` on all four affected tracks, but not none.
 - Giving the missing part to the other stems makes the sum exact, **and contaminates the stem that gets it**. The fault moves from the full mix into a solo.
-- No rule passed the limit that was set beforehand. **Nothing was changed.** The user decides after listening (Q17 in the [plan](../plans/phase2-implementation-plan.md)).
+- No rule passed the limit that was set beforehand. **Nothing was changed.** The user decides after listening (Q17 in the [plan](../../plans/phase2-implementation-plan.md)).
 
 ## Questions
 
@@ -119,7 +119,7 @@ What "drums first" changes for a DJ, places at risk with `default`:
 
 ## Failed attempts
 
-- **Smooth transfer to the drums over 3 ms:** reported as worse than the short one. `default` only, and not checked again.
+- **Smooth transfer to the drums over 3 ms:** 747 places of the drums at risk against 684 with the short one, and 3 of the bass. `default` only. It lasts longer, so it is louder against the drums.
 - **Lowering "other" for 12 ms** and giving the removed part to the loudest stem: 150, 590 and 21 places at risk in drums, bass and vocals with `default`.
 - **"Drums first", only where the mix is at risk:** 108, 0 and 0 places, against 97 allowed. It was designed after the first results were seen, and its sum is not exact.
 
@@ -141,16 +141,17 @@ for j in (0, 1, 3):  # drums, bass, vocals
 
 - The largest error left is 0.00000018, and 0.00000048 after encoding to 24 bit ALAC and back (`default` and `quality`, all tracks).
 - The time for a track of five minutes stays at 0.5 to 1.0 s.
-- Stems that exist would stay as they are until they are made again. The [cache key](../features/cached-playback.md) holds no version of the wrapper, so nothing would show which files are old. Adding one would make every stored file unreachable.
+- Stems that exist would stay as they are until they are made again. The [cache key](../../features/cached-playback.md) holds no version of the wrapper, so nothing would show which files are old. Adding one would make every stored file unreachable.
 
 ## Checks
 
 | Check | Result |
 |---|---|
-| The table of the miss, calculated again from the raw stems with an own script (`chk.py`) | Same places and largest errors in all 15 runs, levels within 1 dB |
+| The table of the miss, calculated again from the raw stems with an own script ([check_raw.py](tools/check_raw.py)) | Same places and largest errors in all 15 runs, levels within 1 dB |
 | "Drums first", calculated again | Same levels in the drums, nothing in bass and vocals, nothing left over |
-| The user's own cached files, decoded and added up (`cache_check.py`) | 104, 77, 414, 177 and 0 places, the same as in the new `default` runs |
-| The masking model, and the other rules | **Not checked a second time** |
+| The user's own cached files, decoded and added up ([check_cache.py](tools/check_cache.py)) | 104, 77, 414, 177 and 0 places, the same as in the new `default` runs |
+| The whole study run again with the cleaned [tools](tools/README.md) | All 171 lines of the tables the same |
+| The masking model, and the other rules, by an independent calculation | **Not done.** The second run uses the same formulas |
 
 The third check matters most: the error is in the files that are played, not only in the experiment.
 
@@ -161,21 +162,12 @@ The third check matters most: the error is in the files that are played, not onl
 
 ## Evidence
 
-In this repository: [all result tables](stem-sum-residual-tables.md), with every rule, track and preset.
+In this folder:
 
-On the user's computer, in `mixxx-stems-experiments/residual-sharing-2026-12-17`. The sound is private music and stays out of the repository.
+- [tables.md](tables.md): the results for every rule, track and preset.
+- [tools/](tools/README.md): the scripts, the limit as it was written beforehand, and how to repeat the experiment.
 
-| File | Content | SHA-256, start |
-|---|---|---|
-| `criterion.txt` | The limit, as written before the rules were computed | `187a14a48cc2cb33` |
-| `an3.py`, `res/` | Analysis, and its results as JSON | `8f9e7f0a049cc52e` |
-| `rule.py`, `rule-quality.txt` | Rule, time, ALAC check, excerpts | `fda201d5e11988ad`, `90dd0c2ad06d67ce` |
-| `result-tables.md` | Source of the tables | `cd264e97d8758f83` |
-| `chk.py`, `cache_check.py`, `ex.py` | Second calculation, cached files, the example above | `3c00a131715ef688`, `011a478ab77fd5dc`, `109d1889aa6bf651` |
-| `cli_raw.py` | Wrapper that saves the raw stems | `b15866d781a4b06e` |
-| `listen/` | 80 excerpts of 4 s, `default` and `quality` | |
-
-**To repeat it:** run `cli_raw.py` with the folder for the raw stems in `RAWDIR` (`run2.sh` and `run3.sh` show the calls), then `an3.py` and `final.py`. The raw stems, several GB, were deleted after the second calculation.
+On the user's computer, in `mixxx-stems-experiments/residual-sharing-2026-12-17`: the scripts as they were on the day of the study, the results as JSON, and 80 excerpts of 4 s in `listen`. The sound is private music and stays out of the repository. The raw stems were deleted, step 1 of the tools makes them again.
 
 **To listen:** start with `229a6f02-default-largest-*`, the error is 2 s in. Compare `mix-original` with `mix-of-stems-today`, then `drums-today` with `drums-shared`.
 

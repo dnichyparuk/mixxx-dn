@@ -1,0 +1,2 @@
+﻿diffq-fixed ; sys_platform == 'never'
+beartype==0.23.1

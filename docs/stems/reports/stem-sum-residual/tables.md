@@ -2,11 +2,12 @@
 
 # Stem sum study: complete result tables
 
-Output of `final.py`, unchanged. Explained in the [report](stem-sum-residual-report.md). Columns with two values are median/worst or median/95th percentile, as the heading says; levels are in dB. `nmr` is the distance to the estimated masking threshold in dB. The nine numbers after "at risk" follow the order in the line "modes".
+Output of [tools/3_tables.py](tools/README.md), explained in the [report](report.md). Columns with two values are median/worst or median/95th percentile, as the heading says; levels are in dB. `nmr` is the distance to the estimated masking threshold in dB. The nine numbers after "at risk" follow the order in the line "modes".
 
 ## Miss today and baseline
 
 |track preset|places|runs/10ms|%frames|longest|max err|med err|local med/worst|at risk in mix|nmr worst|raw drum pk|raw other pk|want pk|raw sum err|other change whole|other local med/p95|other local at places med/worst|risk%|drum clip places|risk other|risk drums|drums lvl med/worst|from clip|
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 |1219448e fast|93|58|0.0020|10|0.23|0.040|-42/-28|38|19|1.28|1.23|1.23|-25|-17|-14/5|-22/-17|100|10578|10437|4318|-48/-24|-43|
 |1219448e default|104|67|0.0020|10|0.27|0.032|-46/-26|37|17|1.28|1.23|1.27|-25|-17|-15/5|-23/-17|100|10516|10367|4297|-48/-27|-43|
 |1219448e quality|70|49|0.0013|10|0.17|0.038|-44/-31|27|14|1.31|1.17|1.17|-151|-42|-144/-29|-42/-29|6|11599|11435|4790|-48/-22|-42|
@@ -28,6 +29,7 @@ Output of `final.py`, unchanged. Explained in the [report](stem-sum-residual-rep
 modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass, other
 
 ### louder of d/b, vocals last
+
 - 1219448e fast: at risk [0, 0, 1, 39, 86, 0, 5, 89, 70] drums 6 places, max 0.04, whole -88 dB, local -31/-26, risk 5, nmr 19/24; bass 89 places, max 0.23, whole -53 dB, local -33/-16, risk 89, nmr 36/49
 - 1219448e default: at risk [0, 0, 3, 38, 99, 0, 9, 96, 64] drums 12 places, max 0.04, whole -84 dB, local -29/-13, risk 9, nmr 24/36; bass 96 places, max 0.27, whole -54 dB, local -33/-14, risk 96, nmr 35/48
 - 1219448e quality: at risk [0, 0, 3, 27, 61, 0, 3, 67, 49] drums 3 places, max 0.16, whole -72 dB, local -34/-23, risk 3, nmr 19/39; bass 67 places, max 0.17, whole -56 dB, local -35/-16, risk 67, nmr 36/48
@@ -42,6 +44,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 12, 130, 0, 17, 126, 15] drums 19 places, max 0.10, whole -70 dB, local -41/-32, risk 17, nmr 16/33; bass 129 places, max 0.22, whole -55 dB, local -40/-23, risk 126, nmr 34/50
 
 ### HF-louder of d/b, vocals last
+
 - 1219448e fast: at risk [0, 0, 37, 13, 86, 0, 72, 19, 70] drums 75 places, max 0.20, whole -63 dB, local -21/0, risk 72, nmr 24/45; bass 20 places, max 0.23, whole -56 dB, local -33/-21, risk 19, nmr 37/47
 - 1219448e default: at risk [0, 0, 35, 11, 99, 0, 76, 25, 64] drums 82 places, max 0.27, whole -63 dB, local -19/1, risk 76, nmr 27/45; bass 28 places, max 0.20, whole -58 dB, local -35/-21, risk 25, nmr 37/47
 - 1219448e quality: at risk [0, 0, 30, 10, 61, 0, 47, 21, 49] drums 51 places, max 0.16, whole -65 dB, local -21/4, risk 47, nmr 23/47; bass 24 places, max 0.17, whole -59 dB, local -35/-23, risk 21, nmr 38/46
@@ -56,6 +59,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 11, 4, 130, 0, 100, 34, 15] drums 116 places, max 0.19, whole -61 dB, local -26/2, risk 100, nmr 17/40; bass 36 places, max 0.22, whole -60 dB, local -42/-27, risk 34, nmr 31/49
 
 ### HF-loudest of three
+
 - 1219448e fast: at risk [0, 35, 28, 3, 40, 46, 40, 4, 70] drums 42 places, max 0.20, whole -65 dB, local -23/0, risk 40, nmr 24/45; bass 5 places, max 0.12, whole -69 dB, local -36/-33, risk 4, nmr 32/40; vocals 48 places, max 0.23, whole -52 dB, local -20/-6, risk 46, nmr 20/41
 - 1219448e default: at risk [0, 34, 23, 2, 45, 56, 42, 5, 64] drums 47 places, max 0.27, whole -63 dB, local -22/1, risk 42, nmr 26/45; bass 7 places, max 0.06, whole -76 dB, local -54/-37, risk 5, nmr 24/36; vocals 59 places, max 0.20, whole -54 dB, local -22/-7, risk 56, nmr 18/35
 - 1219448e quality: at risk [0, 18, 26, 3, 31, 31, 35, 3, 49] drums 36 places, max 0.16, whole -66 dB, local -24/4, risk 35, nmr 22/47; bass 3 places, max 0.06, whole -74 dB, local -38/-34, risk 3, nmr 38/38; vocals 36 places, max 0.17, whole -55 dB, local -22/-6, risk 31, nmr 22/41
@@ -70,6 +74,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 11, 4, 130, 0, 100, 34, 15] drums 116 places, max 0.19, whole -61 dB, local -26/2, risk 100, nmr 17/40; bass 36 places, max 0.22, whole -60 dB, local -42/-27, risk 34, nmr 31/49
 
 ### equal
+
 - 1219448e fast: at risk [0, 19, 15, 7, 85, 83, 85, 91, 70] drums 93 places, max 0.08, whole -69 dB, local -29/-7, risk 85, nmr 18/35; bass 93 places, max 0.08, whole -63 dB, local -42/-25, risk 91, nmr 26/39; vocals 93 places, max 0.08, whole -59 dB, local -26/-2, risk 83, nmr 20/42
 - 1219448e default: at risk [0, 21, 16, 5, 97, 88, 97, 102, 64] drums 104 places, max 0.09, whole -70 dB, local -26/-7, risk 97, nmr 19/36; bass 104 places, max 0.09, whole -63 dB, local -41/-22, risk 102, nmr 25/39; vocals 104 places, max 0.09, whole -60 dB, local -27/1, risk 88, nmr 16/45
 - 1219448e quality: at risk [0, 8, 13, 2, 59, 58, 64, 69, 49] drums 70 places, max 0.06, whole -72 dB, local -26/-3, risk 64, nmr 20/39; bass 70 places, max 0.06, whole -65 dB, local -44/-25, risk 69, nmr 27/38; vocals 70 places, max 0.06, whole -62 dB, local -29/-4, risk 58, nmr 17/40
@@ -84,6 +89,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 0, 125, 143, 112, 143, 15] drums 148 places, max 0.07, whole -69 dB, local -31/6, risk 112, nmr 10/39; bass 148 places, max 0.07, whole -64 dB, local -49/-3, risk 143, nmr 24/40; vocals 148 places, max 0.07, whole -58 dB, local 5/26, risk 143, nmr 27/45
 
 ### local energy
+
 - 1219448e fast: at risk [0, 4, 2, 33, 84, 23, 33, 90, 70] drums 92 places, max 0.09, whole -76 dB, local -51/-26, risk 33, nmr -6/37; bass 93 places, max 0.22, whole -54 dB, local -35/-21, risk 90, nmr 34/49; vocals 91 places, max 0.02, whole -78 dB, local -51/-31, risk 23, nmr -8/14
 - 1219448e default: at risk [0, 8, 3, 31, 96, 33, 40, 99, 64] drums 104 places, max 0.12, whole -73 dB, local -51/-23, risk 40, nmr -8/38; bass 104 places, max 0.19, whole -55 dB, local -35/-22, risk 99, nmr 32/48; vocals 102 places, max 0.03, whole -76 dB, local -48/-26, risk 33, nmr -5/18
 - 1219448e quality: at risk [0, 1, 2, 23, 59, 20, 22, 67, 49] drums 63 places, max 0.08, whole -78 dB, local -57/-29, risk 22, nmr -12/34; bass 70 places, max 0.17, whole -56 dB, local -36/-23, risk 67, nmr 36/48; vocals 69 places, max 0.01, whole -80 dB, local -52/-34, risk 20, nmr -6/16
@@ -98,6 +104,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 7, 130, 0, 30, 142, 15] drums 118 places, max 0.10, whole -70 dB, local -60/-29, risk 30, nmr -23/33; bass 148 places, max 0.22, whole -56 dB, local -42/-27, risk 142, nmr 32/50; vocals 1 places, max 0.00, whole -134 dB, local -75/-75, risk 0, nmr -22/-22
 
 ### drums,bass,vocals
+
 - 1219448e fast: at risk [0, 0, 50, 0, 86, 0, 91, 0, 70] drums 93 places, max 0.23, whole -60 dB, local -19/3, risk 91, nmr 27/45
 - 1219448e default: at risk [0, 0, 47, 0, 99, 0, 101, 0, 64] drums 104 places, max 0.27, whole -61 dB, local -17/3, risk 101, nmr 28/45
 - 1219448e quality: at risk [0, 0, 41, 0, 61, 0, 68, 0, 49] drums 70 places, max 0.17, whole -63 dB, local -16/7, risk 68, nmr 30/49
@@ -112,6 +119,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 14, 0, 130, 0, 133, 0, 15] drums 148 places, max 0.22, whole -59 dB, local -21/16, risk 133, nmr 20/49
 
 ### loudest first
+
 - 1219448e fast: at risk [0, 4, 1, 37, 81, 5, 4, 85, 70] drums 5 places, max 0.04, whole -88 dB, local -33/-26, risk 4, nmr 16/24; bass 85 places, max 0.23, whole -53 dB, local -33/-20, risk 85, nmr 37/49; vocals 5 places, max 0.02, whole -81 dB, local -31/-29, risk 5, nmr 10/20
 - 1219448e default: at risk [0, 8, 1, 33, 91, 7, 7, 88, 64] drums 8 places, max 0.04, whole -84 dB, local -29/-20, risk 7, nmr 24/28; bass 88 places, max 0.27, whole -54 dB, local -33/-17, risk 88, nmr 36/48; vocals 8 places, max 0.03, whole -77 dB, local -30/-25, risk 7, nmr 8/14
 - 1219448e quality: at risk [0, 1, 3, 27, 59, 1, 3, 65, 49] drums 3 places, max 0.16, whole -72 dB, local -34/-23, risk 3, nmr 19/39; bass 65 places, max 0.17, whole -56 dB, local -35/-23, risk 65, nmr 37/48; vocals 2 places, max 0.01, whole -92 dB, local -43/-37, risk 1, nmr -1/3
@@ -126,6 +134,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 12, 130, 0, 17, 126, 15] drums 19 places, max 0.10, whole -70 dB, local -41/-32, risk 17, nmr 16/33; bass 129 places, max 0.22, whole -55 dB, local -40/-23, risk 126, nmr 34/50
 
 ### min dev from raw
+
 - 1219448e fast: at risk [0, 19, 15, 7, 85, 83, 85, 91, 70] drums 93 places, max 0.08, whole -69 dB, local -29/-7, risk 85, nmr 18/35; bass 93 places, max 0.08, whole -63 dB, local -42/-25, risk 91, nmr 26/39; vocals 93 places, max 0.08, whole -59 dB, local -26/-2, risk 83, nmr 20/42
 - 1219448e default: at risk [0, 21, 16, 5, 97, 88, 97, 102, 64] drums 104 places, max 0.09, whole -70 dB, local -26/-7, risk 97, nmr 19/36; bass 104 places, max 0.09, whole -63 dB, local -41/-22, risk 102, nmr 25/39; vocals 104 places, max 0.09, whole -60 dB, local -27/1, risk 88, nmr 16/45
 - 1219448e quality: at risk [0, 8, 13, 2, 59, 58, 64, 69, 49] drums 70 places, max 0.06, whole -72 dB, local -26/-3, risk 64, nmr 20/39; bass 70 places, max 0.06, whole -65 dB, local -44/-25, risk 69, nmr 27/38; vocals 70 places, max 0.06, whole -62 dB, local -29/-4, risk 58, nmr 17/40
@@ -140,6 +149,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 0, 125, 143, 112, 143, 15] drums 148 places, max 0.07, whole -69 dB, local -31/6, risk 112, nmr 10/39; bass 148 places, max 0.07, whole -64 dB, local -49/-3, risk 143, nmr 24/40; vocals 148 places, max 0.07, whole -58 dB, local 5/26, risk 143, nmr 27/45
 
 ### min dev, 4 stems
+
 - 1219448e fast: at risk [0, 20, 17, 8, 90, 91, 92, 93, 77] drums 93 places, max 0.08, whole -69 dB, local -27/-7, risk 92, nmr 19/35; bass 93 places, max 0.08, whole -63 dB, local -41/-25, risk 93, nmr 27/39; other 65 places, max 0.05, whole -71 dB, local -53/-42, risk 27, nmr -2/19; vocals 93 places, max 0.08, whole -59 dB, local -24/-2, risk 91, nmr 21/42
 - 1219448e default: at risk [0, 20, 17, 5, 101, 98, 102, 104, 73] drums 104 places, max 0.09, whole -70 dB, local -24/-7, risk 102, nmr 20/36; bass 104 places, max 0.09, whole -63 dB, local -40/-22, risk 104, nmr 26/39; other 76 places, max 0.05, whole -71 dB, local -55/-44, risk 23, nmr -5/17; vocals 104 places, max 0.09, whole -60 dB, local -26/1, risk 98, nmr 19/45
 - 1219448e quality: at risk [0, 8, 13, 2, 59, 58, 64, 69, 49] drums 70 places, max 0.06, whole -72 dB, local -26/-3, risk 64, nmr 20/39; bass 70 places, max 0.06, whole -65 dB, local -44/-25, risk 69, nmr 27/38; vocals 70 places, max 0.06, whole -62 dB, local -29/-4, risk 58, nmr 17/40
@@ -154,6 +164,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 0, 125, 143, 112, 143, 15] drums 148 places, max 0.07, whole -69 dB, local -31/6, risk 112, nmr 10/39; bass 148 places, max 0.07, whole -64 dB, local -49/-3, risk 143, nmr 24/40; vocals 148 places, max 0.07, whole -58 dB, local 5/26, risk 143, nmr 27/45
 
 ### drums first, gated
+
 - 1219448e fast: at risk [0, 20, 50, 1, 42, 0, 42, 0, 70] drums 46 places, max 0.23, whole -61 dB, local -12/3, risk 42, nmr 33/45
 - 1219448e default: at risk [0, 15, 47, 2, 40, 0, 40, 0, 64] drums 44 places, max 0.27, whole -62 dB, local -14/3, risk 40, nmr 33/45
 - 1219448e quality: at risk [0, 6, 41, 0, 30, 0, 30, 0, 49] drums 32 places, max 0.17, whole -64 dB, local -10/7, risk 30, nmr 37/49
@@ -168,6 +179,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 14, 1, 12, 0, 12, 0, 15] drums 14 places, max 0.22, whole -62 dB, local -14/16, risk 12, nmr 33/49
 
 ### dip 12 ms to loudest
+
 - 1219448e fast: at risk [0, 0, 0, 21, 85, 4, 3, 84, 13] drums 3 places, max 0.04, whole -74 dB, local -16/-7, risk 3, nmr 40/45; bass 85 places, max 0.23, whole -43 dB, local -21/-11, risk 84, nmr 32/53; other 93 places, max 0.19, whole -44 dB, local -29/-18, risk 70, nmr 5/15; vocals 5 places, max 0.02, whole -69 dB, local -18/-13, risk 4, nmr 16/32
 - 1219448e default: at risk [0, 0, 0, 14, 92, 8, 8, 86, 10] drums 8 places, max 0.04, whole -71 dB, local -14/-8, risk 8, nmr 39/46; bass 88 places, max 0.27, whole -43 dB, local -20/-9, risk 86, nmr 32/53; other 104 places, max 0.21, whole -45 dB, local -32/-17, risk 62, nmr 4/15; vocals 8 places, max 0.03, whole -65 dB, local -18/-13, risk 8, nmr 13/21
 - 1219448e quality: at risk [0, 0, 0, 4, 63, 1, 3, 64, 10] drums 3 places, max 0.16, whole -62 dB, local -21/-13, risk 3, nmr 41/55; bass 65 places, max 0.17, whole -45 dB, local -23/-12, risk 64, nmr 28/52; other 70 places, max 0.14, whole -46 dB, local -29/-21, risk 50, nmr 4/15; vocals 2 places, max 0.01, whole -80 dB, local -31/-24, risk 1, nmr -1/4
@@ -182,6 +194,7 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 quality: at risk [0, 0, 0, 12, 144, 0, 19, 127, 11] drums 19 places, max 0.10, whole -55 dB, local -25/-16, risk 19, nmr 24/44; bass 130 places, max 0.22, whole -41 dB, local -24/-8, risk 127, nmr 39/53; other 148 places, max 0.16, whole -44 dB, local -33/-18, risk 18, nmr -9/7
 
 ### TODAY
+
 - 1219448e fast: at risk [38, 58, 50, 39, 0, 0, 0, 0, 70]
 - 1219448e default: at risk [37, 52, 47, 39, 0, 0, 0, 0, 64]
 - 1219448e quality: at risk [27, 34, 41, 27, 0, 0, 0, 0, 49]
@@ -195,18 +208,45 @@ modes: full, instrumental, no drums, no bass, drums+bass, acapella, drums, bass,
 - 88748c09 default: at risk [11, 11, 12, 11, 0, 0, 0, 0, 12]
 - 88748c09 quality: at risk [11, 11, 14, 12, 0, 0, 0, 0, 15]
 
-## Sums: solo stems d/b/v at risk, full mix at risk, per preset
-louder of d/b, vocals last {'fast': [159, 688, 0, 0], 'default': [134, 610, 0, 0], 'quality': [46, 403, 0, 0]}
-HF-louder of d/b, vocals last {'fast': [566, 222, 0, 0], 'default': [519, 167, 0, 0], 'quality': [305, 96, 0, 0]}
-HF-loudest of three {'fast': [507, 165, 116, 0], 'default': [461, 107, 119, 0], 'quality': [274, 49, 75, 0]}
-equal {'fast': [659, 862, 862, 0], 'default': [569, 752, 736, 0], 'quality': [313, 446, 431, 0]}
-local energy {'fast': [242, 768, 94, 0], 'default': [203, 662, 95, 0], 'quality': [100, 440, 81, 0]}
-drums,bass,vocals {'fast': [783, 0, 0, 0], 'default': [684, 0, 0, 0], 'quality': [399, 0, 0, 0]}
-loudest first {'fast': [150, 675, 24, 0], 'default': [125, 594, 22, 0], 'quality': [41, 397, 10, 0]}
-min dev from raw {'fast': [659, 862, 862, 0], 'default': [569, 752, 736, 0], 'quality': [313, 446, 431, 0]}
-min dev, 4 stems {'fast': [714, 881, 879, 0], 'default': [609, 768, 757, 0], 'quality': [313, 446, 431, 0]}
-drums first, gated {'fast': [121, 0, 0, 0], 'default': [108, 0, 0, 0], 'quality': [70, 0, 0, 0]}
-dip 12 ms to loudest {'fast': [174, 677, 21, 0], 'default': [150, 590, 21, 0], 'quality': [50, 393, 11, 0]}
-TODAY {'fast': [0, 0, 0, 104], 'default': [0, 0, 0, 97], 'quality': [0, 0, 0, 66]}
+## Sums over the tracks: places at risk
+
+|Rule, preset|drums|bass|vocals|full mix|
+|---|---|---|---|---|
+|louder of d/b, vocals last, fast|159|688|0|0|
+|louder of d/b, vocals last, default|134|610|0|0|
+|louder of d/b, vocals last, quality|46|403|0|0|
+|HF-louder of d/b, vocals last, fast|566|222|0|0|
+|HF-louder of d/b, vocals last, default|519|167|0|0|
+|HF-louder of d/b, vocals last, quality|305|96|0|0|
+|HF-loudest of three, fast|507|165|116|0|
+|HF-loudest of three, default|461|107|119|0|
+|HF-loudest of three, quality|274|49|75|0|
+|equal, fast|659|862|862|0|
+|equal, default|569|752|736|0|
+|equal, quality|313|446|431|0|
+|local energy, fast|242|768|94|0|
+|local energy, default|203|662|95|0|
+|local energy, quality|100|440|81|0|
+|drums,bass,vocals, fast|783|0|0|0|
+|drums,bass,vocals, default|684|0|0|0|
+|drums,bass,vocals, quality|399|0|0|0|
+|loudest first, fast|150|675|24|0|
+|loudest first, default|125|594|22|0|
+|loudest first, quality|41|397|10|0|
+|min dev from raw, fast|659|862|862|0|
+|min dev from raw, default|569|752|736|0|
+|min dev from raw, quality|313|446|431|0|
+|min dev, 4 stems, fast|714|881|879|0|
+|min dev, 4 stems, default|609|768|757|0|
+|min dev, 4 stems, quality|313|446|431|0|
+|drums first, gated, fast|121|0|0|0|
+|drums first, gated, default|108|0|0|0|
+|drums first, gated, quality|70|0|0|0|
+|dip 12 ms to loudest, fast|174|677|21|0|
+|dip 12 ms to loudest, default|150|590|21|0|
+|dip 12 ms to loudest, quality|50|393|11|0|
+|TODAY, fast|0|0|0|104|
+|TODAY, default|0|0|0|97|
+|TODAY, quality|0|0|0|66|
 
 > AI-generated: this text was autonomously generated by an AI agent.

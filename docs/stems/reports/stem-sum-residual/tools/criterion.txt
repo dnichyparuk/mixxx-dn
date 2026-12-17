@@ -1,0 +1,10 @@
+Fixed before any sharing rule was computed (2026-12-17).
+A change d in a stem s carries "audible contamination risk" at a place if, in any
+Bark band (512 sample Hann window, centred on the place, worst channel), the energy
+of d is above the masking threshold: band energy of s (before the change), spread
+with +25 dB/Bark below and -10 dB/Bark above, minus 16 dB; but at least the floor
+of -90 dBFS per band (assumes that full scale is played at about 100 dB SPL or less).
+Same test for today's error r against the mix, and for "other" today against raw "other".
+Broadband level beside it: 10 ms RMS of d / 10 ms RMS of s, centred on the place.
+A rule is acceptable if fewer places are at risk in all stems together than places
+are at risk in the mix today, and vocals at risk is as small as possible.

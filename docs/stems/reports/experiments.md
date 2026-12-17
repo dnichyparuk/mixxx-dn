@@ -147,7 +147,7 @@ On the whole track overlap 0.1 took 604 s against 572 s before, so there was **n
 
 ### E7. Alignment check for generated files (12-14)
 
-Question: how can a wrong or shifted stem file be detected? Comparing single stems with the mix fails even on the lossless fixture, so only the sum of the stems is compared. Correct files gave a correlation of about 0.97, a wrong track 0.05 to 0.09. **Decision:** minimum 0.5 (D20, D21).
+Question: how can a wrong or shifted stem file be detected? Comparing single stems with the mix fails even on the lossless fixture, so only the sum of the stems is compared. Correct files gave a correlation of about 0.97 (0.971 and 0.972), a wrong track 0.05 to 0.09 (0.051 and 0.093). **Decision:** minimum 0.5 (D20, D21).
 
 ### E8. Why the stems do not sum to the original (12-15, about 12:30)
 
@@ -228,7 +228,7 @@ Context that matters when the numbers are used again:
 ### E18. Do the rules of P2-1 hold, and what does `play_latched` do? (12-15, 19:50 to 20:50)
 
 - **Questions:** does `play_latched` change at every start that auto-generate needs, and not at a preview? Does each test fail when its rule is broken? How long does a deck job wait for the fingerprint step?
-- **Setup:** RelWithDebInfo build, mains power, development computer. Decks and engine are the real ones, driven without a sound device. The generator is a fake that copies a fixture file. For the second question a temporary build could switch off one of 37 rules at a time; 50 tests ran for each.
+- **Setup:** RelWithDebInfo build, mains power, development computer. Decks and engine are the real ones, driven without a sound device. The generator is a fake that copies a fixture file. For the second question a temporary build could switch off one of 37 rules at a time; 50 tests and one probe ran for each.
 
 | Start | `play_latched` |
 |---|---|
@@ -240,7 +240,7 @@ Context that matters when the numbers are used again:
 - **Result, rules:** 34 of the 37 switched-off rules made at least one test fail.
     - The trigger for a newly announced track was not covered: with real decks `play_latched` changed once more after the load. A test with plain controls was added. It fails without the trigger.
     - Two are not shown by a test, because other code gives the same protection: the check for "stopped" before the next job starts, and the disconnecting of the deck controls at shutdown.
-- **Result, waiting time:** 31 to 32 ms for a 5-minute WAV and 31 to 47 ms for an MP3 of the same length, 5 runs each, from the request to the start of the deck job. The clock steps by about 16 ms.
+- **Result, waiting time:** 31 to 32 ms for a 5-minute WAV and 31 to 47 ms for an MP3 of the same length, 5 runs each (63 ms once in an earlier probe), from the request to the start of the deck job. The clock steps by about 16 ms.
 - **Failed attempts:**
     - The first tests with real decks timed out. A track only finishes loading while the engine runs.
     - The first measurement of the waiting time cancelled the job before the fingerprint step had begun, so it showed nothing. It was repeated with the request 20 ms after the start of that step.
@@ -483,7 +483,7 @@ Raw data: `p2-3-2026-12-16` in the folder below.
 - **Decision:** nothing is changed until the user has compared the excerpts (Q17).
 - **What it does not show:** whether anybody hears the error of today or the clicks in the drums, AAC, other genres. Five tracks allow no general claim.
 
-Full report with the evidence: [stem-sum-residual-report.md](stem-sum-residual-report.md). Raw data: `residual-sharing-2026-12-17` in the folder below, excerpts in `listen`.
+Full report with the evidence: [report](stem-sum-residual/report.md), with the [scripts](stem-sum-residual/tools/README.md). Raw data: `residual-sharing-2026-12-17` in the folder below, excerpts in `listen`.
 
 ### E31. Tests of the deck preset, the preset in the tooltip and the new mapping names (12-16 and 12-17)
 
@@ -545,20 +545,55 @@ Raw data, protocol, change log and kit: `cue-points-2026-12-17` in the folder be
 
 | Build | Alone | With its suite |
 |---|---|---|
-| Before P2-4, another folder | 0 of 90 failed | 0 of 40 |
+| Before P2-4, another folder | 0 of 90 failed | 0 of 40, and 1 of 16 in a run that was stopped |
 | With P2-4 | 0 of 90 | 21 of 40 |
 | Without the stem cache | not run | 11 of 40 |
 
-    - The build without the stem cache contains none of the code of P2-4, so that code is not needed for the failure. The test waits 20 ms for a layout, so timing is the likely cause. Why the first folder never fails is **not explained**.
+    - The build without the stem cache contains none of the code of P2-4, so that code is not needed for the failure. The test waits 20 ms for a layout, so timing is the likely cause.
+    - **Correction of 12-17:** a third run in the first folder, stopped after 16 repeats, had one failure. It was missing here. So that folder fails as well, 1 of 56, only much less often. Why less often is **not explained**.
     - `EffectsKnobCursorStaysHiddenOutsideKnob` failed once in most repeated runs, because repeating it in one process registers a QML name twice.
 - **Decision:** reset the notation in the test. Run the QML start tests in a process of their own. The unstable test stays as it is.
 
 ## Raw data
 
-Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (about 350 MB), not in Git. The logs of E29, the programs of E27 and E30 and the mapping simulations are in `first-real-swaps-2026-12-16`. The four gigabytes of stems of the whole track were not kept, they can be generated again.
+Logs, scripts, listening files and the stems of the clip are on the developer's computer in `D:\projects\mixxx-stems-experiments` (without the cue study of E33 about 700 MB), not in Git. Scripts and condensed results are in the repository, see below. The logs of E29, the programs of E27 and E30 and the mapping simulations are in `first-real-swaps-2026-12-16`. The four gigabytes of stems of the whole track were not kept, they can be generated again. Logs that were only in a Temp folder were saved on 12-17 to `temp-rescue-2026-12-17`.
+
+### Scripts and results in this repository
+
+Collected on 2026-12-17. Each folder says whether the experiment was run again with the cleaned scripts, and what is missing.
+
+| Folder | Experiments |
+|---|---|
+| [model-choice/](model-choice/README.md) | E1 to E6, E19 |
+| [presets-cpu-gpu/](presets-cpu-gpu/README.md) | E28 |
+| [stem-sum-first-study/](stem-sum-first-study/README.md) | E8, E9 |
+| [first-sound/](first-sound/README.md) | E30 |
+| [stem-sum-residual/](stem-sum-residual/report.md) | E32 |
+| [setup-test/](setup-test/README.md) | E17 |
+| [controller-simulation/](controller-simulation/README.md) | E15, the simulation of E20 |
+| [autogenerate-rules/](autogenerate-rules/README.md) | E18 |
+| [ready-signal/](ready-signal/README.md) | E20 |
+| [media-foundation/](media-foundation/README.md) | E27 |
+| [mixxx-test-runs/](mixxx-test-runs/README.md) | E7, E10 to E14, E16, E21 to E26, E29, E31: which C++ test, which commit, which log |
+
+E33 is not collected yet.
 
 ## Adding an experiment
 
 Give it the next number and write down: the question, date, material, settings, versions if they changed, what else was running, the result, the decision, and what the result does **not** show. Write a failed run down as well. Copy raw logs to the folder above before the Temp folder is cleaned.
+
+**Scripts that belong to a result are kept in the repository** (user, 2026-12-17). A larger experiment gets a folder of its own, as in [stem-sum-residual/](stem-sum-residual/report.md):
+
+```
+reports/<experiment>/
+    report.md    question, method, results, what it does not show
+                 (README.md if the entry in this journal is the report)
+    tables.md    complete results, if they are long
+    tools/       scripts, the limit set beforehand, README with the order of work
+```
+
+- Paths are given at the start, never written into a script. No sound, no titles, no names.
+- Run the cleaned scripts once and compare with the report before you commit them.
+- One-off helpers that edit code or documents do not belong there.
 
 > AI-generated: this text was autonomously generated by an AI agent.
