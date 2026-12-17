@@ -26,6 +26,9 @@ struct RelatedQuery {
     /// Empty if neither tempo nor key is known.
     QString toString() const;
 
+    /// The same within the crate of the core, and all of the crate for tonight.
+    QString pinnedToString(const QString& coreCrate, const QString& tonightCrate) const;
+
     /// Tracks without a tempo that were added on this day or later.
     static QString unanalysedSinceQuery(const QDate& date);
 };

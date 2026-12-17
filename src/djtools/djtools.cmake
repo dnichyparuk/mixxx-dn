@@ -12,9 +12,23 @@ if(DJ_TOOLS)
       src/djtools/effects/beatmashereffect.cpp
       src/djtools/loops/deckloophold.cpp
       src/djtools/loops/loopholdstate.cpp
+      src/djtools/ranking/trackfit.cpp
+      src/djtools/related/lateroffers.cpp
+      src/djtools/related/playlog.cpp
       src/djtools/related/referencedeck.cpp
+      src/djtools/related/relateddecks.cpp
+      src/djtools/related/relatedfeature.cpp
+      src/djtools/related/relatedlist.cpp
       src/djtools/related/relatedquery.cpp
+      src/djtools/related/relatedreader.cpp
+      src/djtools/related/relatedsession.cpp
+      src/djtools/related/relatedtablemodel.cpp
+      src/djtools/related/relatedtext.cpp
       src/djtools/related/relatedtracks.cpp
+      src/djtools/related/relatedview.cpp
+      src/djtools/related/relatedworker.cpp
+      src/djtools/related/setcrates.cpp
+      src/djtools/related/setdetection.cpp
   )
   if(TARGET mixxx-test)
     target_sources(
@@ -25,7 +39,10 @@ if(DJ_TOOLS)
         src/test/djtools/deckloophold_test.cpp
         src/test/djtools/loopholdstate_test.cpp
         src/test/djtools/referencedeck_test.cpp
+        src/test/djtools/relatedlist_test.cpp
+        src/test/djtools/relatedsession_test.cpp
         src/test/djtools/relatedtracks_test.cpp
+        src/test/djtools/setdetection_test.cpp
     )
   endif()
 endif()
