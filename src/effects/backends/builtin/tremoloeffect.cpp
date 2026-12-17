@@ -173,7 +173,8 @@ void TremoloEffect::processChannel(
     for (SINT i = 0;
             i < engineParameters.samplesPerBuffer();
             i += engineParameters.channelCount()) {
-        unsigned int positionFrame = (currentFrame - phaseOffsetFrame);
+        // The period is added because an unsigned value cannot go below zero.
+        unsigned int positionFrame = currentFrame + framePerPeriod - phaseOffsetFrame;
         positionFrame = positionFrame % framePerPeriod;
 
         //  Relative position (0 to 1) in the period

@@ -13,6 +13,7 @@
 #include "effects/backends/builtin/parametriceqeffect.h"
 #include "effects/backends/builtin/phasereffect.h"
 #include "effects/backends/builtin/reverbeffect.h"
+#include "effects/backends/builtin/tremoloeffect.h"
 #include "test/effectprocessordriver.h"
 
 namespace {
@@ -152,6 +153,32 @@ TEST_P(EffectsQualityTest, BalanceTakesTheLastStepOfTheBypassFrequency) {
                     rootMeanSquare(input, output.size() / 2),
             1,
             0.05);
+}
+
+TEST_P(EffectsQualityTest, TremoloPhaseMovesTheWholePeriod) {
+    constexpr int kRate = 4; // periods per second, without a tempo
+    const int period = m_sampleRate / kRate;
+    const auto gainOf = [&](double phase) {
+        EffectProcessorDriver<TremoloEffect, TremoloState> tremolo(m_sampleRate);
+        tremolo.set("rate", kRate);
+        tremolo.set("phase", phase);
+        tremolo.run(std::vector<CSAMPLE>(m_frames * 2, 1), m_frames, EffectEnableState::Enabling);
+        return tremolo.run(std::vector<CSAMPLE>(
+                                   framesFor(1, m_sampleRate, m_frames) * 2, 1),
+                m_frames);
+    };
+    const auto expected = gainOf(0);
+    for (const double phase : {0.25, 0.5, 0.9}) {
+        const auto output = gainOf(phase);
+        const auto offset = static_cast<std::size_t>(phase * period) * 2;
+        double largest = 0;
+        // After one period, when the gain has reached the curve
+        for (std::size_t i = offset + period * 2; i < output.size(); ++i) {
+            largest = std::max(largest,
+                    std::abs(static_cast<double>(output[i]) - expected[i - offset]));
+        }
+        EXPECT_LT(largest, 1e-5) << "phase " << phase;
+    }
 }
 
 class EchoQualityTest : public EffectsQualityTest {
