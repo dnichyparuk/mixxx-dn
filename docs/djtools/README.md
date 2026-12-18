@@ -12,6 +12,7 @@ What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. D
 | Active loops | [active-loops.md](active-loops.md), [manual in Russian](active-loops-manual-ru.md) | Every deck, label in LateNight | Button that marks a loop, gestures on the controllers |
 | Jog wheel for scratching | [scratch-jog.md](scratch-jog.md) | Mapping of the Mixtrack Pro II, no flag | Bank of scratch samples |
 | Track end light | [track-end-light.md](track-end-light.md) | Mapping of the Mixtrack Pro II, no flag | "Hold this track", automatic loop, MixTrack Go |
+| Launch countdown | [launch-countdown.md](launch-countdown.md) | Mapping of the Mixtrack Pro II, no flag, off by default | Number on the screen, deck held in a loop, MixTrack Go |
 | Bass swap | [bass-swap.md](bass-swap.md) | Mapping of the Mixtrack Pro II, no flag | Vocal swap, MixTrack Go, next beat |
 | Button for related tracks | [related-tracks.md](related-tracks.md) | Library, second library button of the Mixtrack Pro II | |
 | List of related tracks | [related-list.md](related-list.md), [manual in Russian](related-list-manual-ru.md) | Entry in the sidebar of the library, the same button | Ranking by points, marks from the History, similar sound |
