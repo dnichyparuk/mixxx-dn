@@ -6,7 +6,7 @@ Study of 2026-12-16 by an Opus agent, plus the user's decisions. Nothing was bui
 
 **Update of 2026-12-17: the experiment below was run without points marked by the user, see E33 in the [experiments](../reports/experiments.md). No-go for the rules as they are**, because the half of the bar is often wrong. No C++ until that is solved.
 
-**Update of 2026-12-18: the user has judged the suggestions, and the three limits below are passed**, two of them barely: 77% kept, 90% on the first beat, 20 points better than #17404 (not proven, -3 to +45). See [the rating](../reports/experiments.md#rating-by-the-user-12-18). The rules still need the repair of the bar and a test on new tracks before any C++.
+**Update of 2026-12-18: the user has judged the suggestions, and the three limits below are passed**, two of them barely: 77% kept, 90% on the first beat, 20 points better than #17404 (not proven, -3 to +45). See [the rating](../reports/experiments.md#rating-by-the-user-12-18). The rules were then repaired and pass the limits without listening, but so do the old ones, see [E35](../reports/experiments.md#e35-does-a-repair-of-the-cue-point-rules-hold-on-new-material-12-18). The rating on new tracks is open. No C++ before it.
 
 ## What the user wants
 

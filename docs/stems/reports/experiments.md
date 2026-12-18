@@ -545,7 +545,7 @@ All 57 marks on 17 tracks and 10 other cards, on the page for the MixTrack Go, i
 
 | Question | Default |
 |---|---|
-| How to fix the half-bar error? | The rating is promising, so: use the start of bass and kick to choose the half of the bar, then test on new tracks, because these are used up. Waits for the user's word |
+| How to fix the half-bar error? | The rating is promising, so: use the start of bass and kick to choose the half of the bar, then test on new tracks, because these are used up. **Wanted by the user** (C76, 2026-12-18), done in [E35](#e35-does-a-repair-of-the-cue-point-rules-hold-on-new-material-12-18) |
 | Are stems needed at all? | 20 points over #17404, but not proven. Compare again on the new tracks |
 | Why are the rules silent where there is a place? | Study the five places together with the half-bar error |
 | Is A the bass entry, or the kick entry if the bass plays from the start? | Bass and kick together, until the user's answers say otherwise |
@@ -597,6 +597,61 @@ Finding the four late ones would give at most 13 of 20, and the slip 14: still b
 - **What it does not show:** club versions, Mixxx's own beats, other listeners. The question what counts as the start (pick-up, breath, phrase line) was explained to the user only when the rating had begun.
 
 Raw data, protocol, change log and kit: `vocal-entries-2026-12-18` in the folder of raw data. Titles and audio stay there.
+
+### E35. Does a repair of the cue point rules hold on new material? (12-18)
+
+- **Question:** E33 failed on the half of the bar and was silent on places the user found. Can a repair with few parameters fix this?
+- **State: the limits without listening are passed, the rating by the user is open.** The passes do not show that the repair helps, because the old rules pass the same tests.
+- **Tuning material:** the 17 rated tracks with the answers, 11 older tuning tracks, both synthetic sets of E33.
+- **Test material:** 40 new synthetic tracks, then 25 new real tracks from another music folder. Limits were written first, the rules frozen, each test run once.
+
+**The repair**
+
+| Fault | Change |
+|---|---|
+| Half of the bar | The mark moves to the beat near the found bar where kick and bass rise most. Beat 3 is allowed, beat 1 gets a bonus |
+| Silent: two pauses alike | Take the later one |
+| Silent: no lasting bass | The kick alone decides |
+| Mark on a pick-up | A bar counts as having a kick at 8 dB below the loud bars, not 10 |
+
+**On the tuning material** (explains, proves nothing)
+
+| | Old | Repaired | #17404 |
+|---|---|---|---|
+| Rated tracks, bass entry | 10 of 17 | 13 of 17 | 9 of 17 |
+| Rated tracks, drop | 10 of 17 | 15 of 17 | 8 of 17 |
+| Synthetic test of E33, A and B | 11 of 16, 15 of 19 | 12 of 16, 17 of 19 | 0 of 16, 15 of 19 |
+
+Parameters chosen on 16 tracks and tried on the 17th: 13 and 16 of 17. This checks the parameters, not the ideas, which came from the same tracks.
+
+**On new material**
+
+| Limit, set beforehand | Old | Repaired | #17404 | Repaired passed |
+|---|---|---|---|---|
+| Synthetic, A found: at least 80% | 32 of 32 (89 to 100) | 31 of 32, 97% (84 to 99) | 12 of 32, 38% (23 to 55) | yes |
+| Synthetic, B found: at least 80% | 31 of 32, 97% (84 to 99) | 31 of 32, 97% (84 to 99) | 26 of 32, 81% (65 to 91) | yes |
+| Silent where there is no A: at least 80% | 8 of 8 (68 to 100) | 8 of 8 (68 to 100) | 6 of 8 (41 to 93) | yes |
+| Silent where there is no B: at least 80% | 7 of 8, 88% (53 to 98) | 7 of 8, 88% (53 to 98) | 8 of 8 (68 to 100) | yes |
+| Same answer after MP3, shift, less level: at least 90% | 52 of 56, 93% (83 to 97) | 52 of 56, 93% (83 to 97) | 41 of 56, 73% (60 to 83) | yes |
+| The same on the 25 new real tracks | 46 of 50, 92% (81 to 97) | 48 of 50, 96% (87 to 99) | 39 of 50, 78% (65 to 87) | yes |
+
+Ranges are 95% intervals. They are too narrow for the synthetic tracks, which come from only seven sources.
+
+- **The synthetic set did not test the repair.** In E33 the true point lay on beat 3 of the detected bar in 8 of 35 cases, here in none of 64. The beat tracker made no such error on these sources, so there was nothing to repair. The repaired rules lost one point that the old ones had.
+- **On the new real tracks old and repaired agree on 46 of 50 places.** Twice the old rules are silent and the new ones answer, twice the drop is elsewhere. So the rating can judge the stem rules against #17404, but hardly the repair against the old rules.
+- **How independent is it?** The sources of the synthetic set were in E33, where the old rules ran on them. They were never used for tuning. The real tracks are new: no recording and no song name of the 51 old tracks. Four are by an artist of the old set.
+- **Selection of the real tracks:** 435 files, 235 out (genre, song name, duplicate, length, kick, tempo). Drawn by a seed, 13 of at least 4:30 and 12 shorter. 175 remain as a reserve, but only 3 long ones.
+- **Tried and dropped:** correcting the bar for whole sections from the changes of all stems. The tracker marks the wrong half for minutes, so no phase of a long section can be trusted. Also a higher kick threshold, other lengths, another range for the bass. About 400 settings in total, all logged.
+- **Not repaired:** bass from the start, then an early pause; drops after a break of two bars; an entry four bars after the kick. Each would have served one track.
+- **Faults of the test itself:** the stop of two beats before the drop changes nothing that can be heard, because kick and bass are silent there anyway. One source has mostly overlapping pieces. A reviewing agent found this before the scoring, and errors in the scorer and the kit, which were fixed.
+- **Changed after the first protocol, before any new track was opened:** the old rules are rated too. The genre filter accepts whole words, such as "deep house".
+
+**Open: the rating.** Two kits, 28 and 30 cards on 17 of the 25 tracks, about 14 and 15 minutes. Marks of the old rules, the repaired rules and #17404. Limits for the repaired rules: 70% kept, 90% on the first beat, 10 points better than #17404. The verdict needs both kits. With about 33 marks the range is about 15 points either way, so a narrow result decides nothing.
+
+- **The page now says what counts as the place.** If kick and bass play from the start, there is no bass entry. That agrees with the silence of the stem rules, and the user had answered otherwise on one track in E33.
+- **What it does not show:** other listeners, other genres, the beats of Mixxx itself, whether the half-bar repair works on new tracks.
+
+Raw data, protocol, change log and kits: `cue-points-repair-2026-12-18` in the folder of raw data. Titles and audio stay there.
 
 ## Test suite
 
