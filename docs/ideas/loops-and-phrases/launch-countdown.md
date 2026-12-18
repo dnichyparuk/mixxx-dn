@@ -2,7 +2,7 @@
 
 # Launch countdown: start the next track so that its drop lands right
 
-Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built or tried on a controller.** Line numbers refer to that commit. Marks: **[source]** read in the code, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
+**Status, 2026-12-18: stage 1 is built (see [docs/djtools/launch-countdown.md](../../djtools/launch-countdown.md)), checked in a simulation, not tried on a controller. Stages 2 and 3 are not built.** Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. Line numbers refer to that commit. Marks: **[source]** read in the code, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
 Source: section 3.4 of the specification on AI assistants. Overview of that specification: [ai-copilot.md](../copilot/ai-copilot.md).
 
@@ -132,7 +132,7 @@ No gesture is needed and none is taken. On the MixTrack Go no free light is know
 | Stage | Size | Content | Accepted when |
 |---|---|---|---|
 | **0, now** | – | Ten transitions with the numbers on the waveform and cues set by hand, as above | No limit. It shows whether the numbers are enough or the light is needed, and which marks the user really sets: the list for automatic marking |
-| **1** | S | Mapping only, light on the Pro II | All rules pass in the simulation. 20 starts with the light: the two cues meet on the same beat in at least 18. A proposed limit |
+| **1, built 2026-12-18** | S | Mapping only, light on the Pro II | All rules pass in the simulation. 20 starts with the light: the two cues meet on the same beat in at least 18. A proposed limit |
 | 2 | S | Number on the screen, "start in 12", as an addition to stage 2 of [phrase navigation](phrase-navigation.md) | Equal to the light |
 | 3 | S | **Deck held in an [active loop](active-loops.md):** the target is the next end of the loop that still leaves enough time. The drop then lands on a turn of the loop, for the long blend on purpose | As stage 1, with loops of 8, 16 and 32 beats |
 

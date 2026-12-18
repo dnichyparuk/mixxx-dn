@@ -43,6 +43,13 @@
                 </description>
             </option>
         </group>
+        <group label="Launch countdown">
+            <option variable="launchCountdown" type="boolean" default="false" label="Stutter counts down to the start of the next track">
+                <description>
+                    Needs matched tempos and a hotcue on both tracks: where the next one drops, and where the playing one shall meet it. Press Play when the light stays on.
+                </description>
+            </option>
+        </group>
         <group label="Mixing">
             <option variable="bassSwap" type="boolean" default="true" label="Shift + PFL gives the bass to the deck">
                 <description>
@@ -84,6 +91,7 @@
     <controller id="MixTrack">
         <scriptfiles>
             <file functionprefix="" filename="Numark-with-Stems-track-end.js"/>
+            <file functionprefix="" filename="Numark-with-Stems-launch.js"/>
             <file functionprefix="" filename="Numark-with-Stems-mixing.js"/>
             <file functionprefix="NumarkMixTrackII" filename="Numark-Mixtrack-2-with-Stems-scripts.js"/>
         </scriptfiles>

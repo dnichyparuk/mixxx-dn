@@ -86,6 +86,7 @@ NumarkMixTrackII.jogSmoothings = {
     direct: [1 / 4, 1 / 32],
 };
 NumarkMixTrackII.trackEndTickMs = 250;
+NumarkMixTrackII.launchTickMs = 50;
 
 NumarkMixTrackII.init = function(id) {   // called when the MIDI device is opened & set up
     NumarkMixTrackII.id = id;    // Store the ID of this device for later use
@@ -170,6 +171,7 @@ NumarkMixTrackII.init = function(id) {   // called when the MIDI device is opene
     NumarkMixTrackII.initStemLayer();
     NumarkMixTrackII.initJog();
     NumarkMixTrackII.initTrackEnd();
+    NumarkMixTrackII.initLaunch();
     NumarkMixTrackII.initMixing();
     NumarkMixTrackII.initRelatedTracks();
 }
@@ -177,6 +179,7 @@ NumarkMixTrackII.init = function(id) {   // called when the MIDI device is opene
 NumarkMixTrackII.shutdown = function(id) {   // called when the MIDI device is closed
     NumarkMixTrackII.shutdownRelatedTracks();
     NumarkMixTrackII.shutdownMixing();
+    NumarkMixTrackII.shutdownLaunch();
     NumarkMixTrackII.shutdownTrackEnd();
     NumarkMixTrackII.shutdownJog();
     NumarkMixTrackII.shutdownStemLayer();
@@ -420,6 +423,35 @@ NumarkMixTrackII.trackEndTick = function() {
             // The XML writes the Play light only when its value changes.
             NumarkMixTrackII.setLED(led,
                 usesPlay && engine.getValue(`[Channel${deck}]`, "play_indicator") > 0);
+        }
+    }
+};
+
+/* global StemsLaunch */
+NumarkMixTrackII.initLaunch = function() {
+    NumarkMixTrackII.launchTimer = -1;
+    // The state of the light, undefined without a countdown
+    NumarkMixTrackII.launchLights = [undefined, undefined];
+    if (engine.getSetting("launchCountdown") === true) {
+        NumarkMixTrackII.launchTimer =
+            engine.beginTimer(NumarkMixTrackII.launchTickMs, NumarkMixTrackII.launchTick);
+    }
+};
+
+NumarkMixTrackII.shutdownLaunch = function() {
+    if (NumarkMixTrackII.launchTimer !== undefined && NumarkMixTrackII.launchTimer !== -1) {
+        engine.stopTimer(NumarkMixTrackII.launchTimer);
+    }
+    NumarkMixTrackII.launchTimer = -1;
+};
+
+/* Stutter of the waiting deck. trackEndTick() uses it only on a playing deck. */
+NumarkMixTrackII.launchTick = function() {
+    for (let deck = 1; deck <= 2; deck++) {
+        const light = StemsLaunch.light(deck);
+        if (light !== NumarkMixTrackII.launchLights[deck - 1]) {
+            NumarkMixTrackII.launchLights[deck - 1] = light;
+            NumarkMixTrackII.setLED(NumarkMixTrackII.leds[deck].stutter, light === true);
         }
     }
 };
