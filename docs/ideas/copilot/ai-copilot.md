@@ -24,7 +24,7 @@ These are our recommendations. What the user has decided is at the [end](#decide
 | 1 | Heavy work before the set, only rules during it | **Adopt** | [Principles](#principles) |
 | 1 | Never on the audio thread | Already our rule | [src/stems/AGENTS.md](../../../src/stems/AGENTS.md) |
 | 1 | "Prepared, but not pressed" | **Adopt, stricter** | [Below](#prepared-but-not-pressed) |
-| 2.1 | Cues for intro, drop and vocals | Bass entry and drop: experiment first. **Vocal entry: wanted, and can begin without it** | [auto-cue-points.md](../../stems/ideas/auto-cue-points.md), [vocal-cues.md](../loops-and-phrases/vocal-cues.md) |
+| 2.1 | Cues for intro, drop and vocals | Bass entry and drop: experiment first. **Vocal entry: wanted, but the rule failed by ear** (E34, 2026-12-18) | [auto-cue-points.md](../../stems/ideas/auto-cue-points.md), [vocal-cues.md](../loops-and-phrases/vocal-cues.md) |
 | 2.1 | Loops that arm themselves | Designed. **Automatic marking is wanted** | [active-loops.md](../loops-and-phrases/active-loops.md) |
 | 2.1 | Safety loop at the outro | Designed, **off by default, decided by the user** | [track-end-protection.md](../loops-and-phrases/track-end-protection.md) |
 | 2.2 | Choose and prepare tracks for stems | **Not worth building** | [Below](#stems-before-the-set) |
@@ -255,7 +255,7 @@ The order of work across all ideas is in [priorities.md](../priorities.md). Here
 | Launch countdown, light for the next cue | Two cues, **set by hand is enough** | The cue experiment |
 | Mix control and Smart Fader | The bass swap, tried on real evenings | Cues, phrases |
 | Active loops by a mark of the DJ | – | The cue experiment |
-| Automatic marks: cues, outro start | The right half of the bar: the [cue experiment](../../stems/reports/experiments.md) (E33) was a no-go for the rules as they are | – |
+| Automatic marks: cues, outro start | The right half of the bar: the [cue experiment](../../stems/reports/experiments.md) (E33) was a no-go for the rules as they are. The user kept 77% of the marks by ear (2026-12-18), so a repair is worth trying | – |
 | Phrase grid | A look at how often the first sound starts a phrase. Better with the first beat of a bar | – |
 | Bass clash, then vocal clash | Stems for the exact form | – |
 

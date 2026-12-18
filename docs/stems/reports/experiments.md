@@ -518,20 +518,85 @@ Ranges are 95% intervals. They are too narrow for the synthetic tracks, which co
 - **An independent review by an agent** found errors in the scorer and in the kit (unequal tracks in the comparison, cards that gave a method away). All fixed, the rules were not touched. It also found real misplacements of the stem rules: one point two beats early, one a bar early, two probably early.
 - **Failed attempts:** madmom needed three tries (works on Python 3.9). The first measure of the start of the bass without the bar grid counted steps between silent beats. All-In-One was not tried: no Windows package for a library it needs, and its labels name neither point.
 - **No usable labels:** no Serato tags. Hotcues on four tracks only, which look like trials and were not used. The public EDM-CUE list has one of the tracks, in another version.
-- **Result by the protocol: no-go for these rules as they are,** because the synthetic limit failed for both points. This does not show that the idea fails: the cause is one known fault. The 70% limit of the idea, "kept without moving", is **not measured**.
+- **Result by the protocol: no-go for these rules as they are,** because the synthetic limit failed for both points. This does not show that the idea fails: the cause is one known fault. The 70% limit of the idea, "kept without moving", was measured later, see [the rating](#rating-by-the-user-12-18).
 - **What it does not show:** what the user would keep, club versions with long intros, the presets `quality` and `fast`, the beats of Mixxx itself, Serato cues.
 
-**Open, with the planned default:**
+#### Rating by the user (12-18)
+
+All 57 marks on 17 tracks and 10 other cards, on the page for the MixTrack Go, in about half an hour. The limits are those of the [idea](../ideas/auto-cue-points.md#experiment-before-any-c-code).
+
+| | Stem rules | #17404 | 32 bars |
+|---|---|---|---|
+| Kept without moving, limit 70% | **20 of 26, 77%** (58 to 89) | 17 of 30, 57% (39 to 73) | 1 of 10 (2 to 40) |
+| Bass entry | 10 of 14 | 9 of 13 | 1 of 5 |
+| Drop | 10 of 12 | 8 of 17 | 0 of 5 |
+| On the first beat, limit 90% | **19 of 21, 90%** (71 to 97) | 17 of 20, 85% | 7 of 7 |
+| Kept, of all 34 places, silence counted | 59% (42 to 74) | 50% (34 to 66) | not comparable, 5 tracks |
+
+- **The three limits of the idea are passed, two of them barely.** Against #17404 the lead is 20 points, but its interval is -3 to +45: not proven. Against the grid it is 76 (40 to 100), on 5 tracks.
+- **The no-go of the protocol stands for the frozen rules**, because the synthetic limit failed for both points. The rating makes a repair worth trying, it does not replace it.
+- **The half-bar error is rarer by ear than in the synthetic test:** 2 clear "no" among 21 answers. Five marks of the stem rules have no clear answer to this question.
+- **Moved marks, in bars:** 0.5, 0.9, 1.0, 1.9, 4.0 and 52.9. Four are within two bars, so the section was right. The last is another drop.
+- **Silence was wrong each time:** on all five places asked where the stem rules gave nothing, the user found one.
+- **"Keep" means "good enough", not "exact".** On three places the user kept two different marks, 0.5 s, 0.9 s and 7 s apart. So 77% is the share of useful marks. One of the two repeated cards got another answer.
+- **By-product:** places given by the user for the moved and the missed marks. These tracks can now serve for tuning, no longer for a test.
+
+#### Open after the rating
 
 | Question | Default |
 |---|---|
-| Does the user keep the suggestions? | The blind kit: 17 tracks, 67 cards, about 30 minutes by estimate. No C++ before that |
-| How to fix the half-bar error? | Only if the rating is promising: use the start of bass and kick to choose the half of the bar, then test on new tracks, because these are used up |
-| Are stems needed at all? | If the rating does not show 10 points over #17404, follow the PR instead |
+| How to fix the half-bar error? | The rating is promising, so: use the start of bass and kick to choose the half of the bar, then test on new tracks, because these are used up. Waits for the user's word |
+| Are stems needed at all? | 20 points over #17404, but not proven. Compare again on the new tracks |
+| Why are the rules silent where there is a place? | Study the five places together with the half-bar error |
 | Is A the bass entry, or the kick entry if the bass plays from the start? | Bass and kick together, until the user's answers say otherwise |
 | Finish madmom and the preset `quality`? | Only if the rating is promising |
 
 Raw data, protocol, change log and kit: `cue-points-2026-12-17` in the folder below. Titles and audio stay there.
+
+### E34. Does one revision of the rule for vocal entries help? (12-18)
+
+- **Question:** the [rule for vocal entries](../../ideas/loops-and-phrases/vocal-cues.md) gave another first entry on 10 of 25 tracks after MP3 and 3 dB less. Can one revision repair that, and is the entry right by ear?
+- **Material:** the stems, beats and synthetic tracks of E33. **The 25 evaluation tracks are not fresh:** the old rule was run on them once, and its failures suggested the revision. New: 11 tuning tracks as changed copies.
+- **Revision:** a lone shout no longer blocks the section after it. If the loud level of the vocal stem is below 20% of that of the mix, the answer is "not known". The limit against full scale is gone. Parameters and limits were written down first, then one run.
+
+**Without listening:**
+
+| Limit, set beforehand | Old | New | New passed |
+|---|---|---|---|
+| Same answer after MP3 128 kbit/s, shift, 3 dB less: at least 90% | 15 of 25, 60% (41 to 77) | 23 of 25, 92% (75 to 98) | yes, barely |
+| Gives an entry: at least 60% | 24 of 25, 96% (80 to 99) | 20 of 25, 80% (61 to 91) | yes |
+| Synthetic, as on the clean vocals: at least 80% | 15 of 21, 71% (50 to 86) | 20 of 21, 95% (77 to 99) | yes |
+| Synthetic, no entry where there are no vocals: at least 80% | 20 of 21, 95% (77 to 99) | 21 of 21 (85 to 100) | yes |
+
+**By ear,** 38 cards on 25 tracks, rated by the user in about 16 minutes:
+
+| Limit, set beforehand | Old | New | New passed |
+|---|---|---|---|
+| First entry right within 2 beats, no singing before: at least 80% | 7 of 24, 29% (15 to 49) | **9 of 20, 45%** (26 to 66) | **no** |
+| False, no singing there: at most one | 8 | **3** | **no** |
+| Silent on tracks with singing: at most a third | 1 of 17 | 0 of 17 | yes |
+
+- **Result: no-go for this rule.** The whole interval lies below the limit, so more cards would hardly change it.
+- **"Not known" is the part that works.** On the five tracks where the new rule says so, the old one gave an entry, and the user heard no singing at any of them.
+- **The measures without listening did not foresee the result.** They show that a rule is steady, not that it is right: 92% the same answer, 45% right.
+
+**The misses of the new rule, looked at afterwards** (it explains, it proves nothing):
+
+| Miss | Tracks | Likely cause |
+|---|---|---|
+| Entry 5 to 10 beats too late | 4 | Quiet or rising start. The user wrote "becomes audible with a delay" on one of them. The level of 25% and the 4 of 8 beats wait too long |
+| No singing there | 3 | Another sound in the vocal stem |
+| More than 20 beats too early | 2 | The same, or a shout |
+| 5 beats too early | 1 | Not clear |
+| Singing before | 1 | Probably a slip: on another card of this track the user gave nearly this place as the first |
+
+Finding the four late ones would give at most 13 of 20, and the slip 14: still below 80%. **The start needs a lower level than the section, and something has to tell voices from other sounds in the stem.**
+
+- **The user's places are steady.** On 8 tracks two cards led to the start of the singing. 7 pairs agree within 2 beats, one differs by 2.5. Both repeated cards got the same answer.
+- **The control for missed vocals failed as a question.** On two of three places without sound in the stem the user answered "starts elsewhere", and gave the entry of the track. That does not mean singing in the gap, though the scorer counts it so.
+- **What it does not show:** club versions, Mixxx's own beats, other listeners. The question what counts as the start (pick-up, breath, phrase line) was explained to the user only when the rating had begun.
+
+Raw data, protocol, change log and kit: `vocal-entries-2026-12-18` in the folder of raw data. Titles and audio stay there.
 
 ## Test suite
 

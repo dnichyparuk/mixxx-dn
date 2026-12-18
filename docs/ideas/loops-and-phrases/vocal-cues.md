@@ -4,6 +4,8 @@
 
 Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built, measured or listened to.** Marks: **[source]** read in the code, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
+**Update of 2026-12-18: the rule below was tried and is a no-go.** By the user's ear a revised version is right on 9 of 20 tracks (45%, limit 80%) and has 3 false entries (limit one), see [E34](../../stems/reports/experiments.md#e34-does-one-revision-of-the-rule-for-vocal-entries-help-12-18). **Stage 1 is not built.** Stage 0, a cue set by hand, works. What held is the answer "not known" when the vocal stem is quiet against the mix.
+
 **Wanted by the user** (2026-12-17). The other half of that answer, giving the vocals to the other deck, is in [stem-macros.md](../mixing/stem-macros.md#vocal-swap).
 
 ## Result
@@ -52,7 +54,7 @@ section    = at least 8 beats of which half sing, after 16 beats without
 entry      = first singing beat of a section
 ```
 
-All numbers are first values [judgement], to be set on tracks that the user has marked.
+All numbers are first values [judgement]. **E34 refuted them**: they find quiet starts 5 to 10 beats late and take other sounds in the stem for voices.
 
 - **The second limit** keeps an instrumental track from "singing": there the vocal stem holds only remains of other sounds, and its loudest tenth is remains too.
 - **Short shouts and chopped vocals** are common in house. With fewer than 4 singing beats in 8 they do not count. That is a choice: they seldom clash.
@@ -125,7 +127,7 @@ Only on request, for selected tracks, under the [rules of the cue points](../../
 | Stage | Size | Content | Accepted when |
 |---|---|---|---|
 | **0, now** | – | Set a cue by hand at the first vocal in ten tracks, switch on the countdown of the waveform | The user says whether they look at it |
-| **1** | S to M | Search at the load, controls, line in LateNight | In 20 tracks marked by the user **before** seeing a result: the first entry within 2 beats in at least 16, and no entry in tracks without singing except at most one. Proposed limits |
+| **1** | S to M | Search at the load, controls, line in LateNight | On new tracks: the first entry within 2 beats in at least 80%, at most one false. **Not reached by two versions of the rule** (E34) |
 | 2 | S | Writing `~vocal`, together with the bass and drop marks | Their rules pass. The countdown aims at the right cue |
 
 Stage 1 can also serve a warning "vocals on both decks in 16 beats", see [vocal clash](../copilot/ai-copilot.md#vocal-clash).
@@ -136,7 +138,7 @@ Stage 1 can also serve a warning "vocals on both decks in 16 beats", see [vocal 
 
 **By the user**
 
-1. [ ] Optional, because the user works without manual labelling for now (2026-12-17): judge suggested vocal entries in a [blind kit](../../stems/reports/experiments.md) like the one of E33, keep, move or delete.
+1. [x] Judge suggested vocal entries in a blind kit: done 2026-12-18, see [E34](../../stems/reports/experiments.md#e34-does-one-revision-of-the-rule-for-vocal-entries-help-12-18).
 2. [ ] Is `VOC 32` read during a mix, or only before it?
 3. [ ] Do chopped vocals disturb you, so that they should count?
 
@@ -161,7 +163,9 @@ After a merge check the format of the stored waveform and the order of the stems
 
 ## Open questions for the user
 
-None.
+| Question | Suggestion |
+|---|---|
+| Try a third version of the rule (C77)? | Later. First the bass and drop marks, which are closer to their goal. Needs new tracks and about 15 minutes of rating |
 
 ### Decided
 
