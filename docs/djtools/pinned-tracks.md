@@ -42,7 +42,7 @@ The control `related_pinned_show` fills the search box with `crate:"Set core" ~b
 | `related_pinned_show` | Push button, answers in `related_result` |
 | `related_action_result` | Read only. 0 working, 1 pinned, 2 pin removed, 3 set aside, 4 no longer, 5 no track selected, 6 refused, 7 not now, 8 no longer, 9 [remembered for the next set](remember-for-next-set.md) |
 
-On the Pro II both library lights are lit for 0.4 s after a pin, dark for 0.4 s after an undo, and flash three times if nothing was done.
+On the Pro II both library lights are lit for 0.4 s after a pin, dark for 0.4 s after an undo, and flash quickly twice if nothing was done.
 
 ## Settings
 

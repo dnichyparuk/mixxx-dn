@@ -63,7 +63,8 @@ tools/        Python helper scripts
 
 Work on anything this fork adds follows [docs/fork-rules.md](docs/fork-rules.md): what must not break, workflow,
 subagents and checks. The stem cache adds its own [src/stems/AGENTS.md](src/stems/AGENTS.md).
-Documentation: [docs/stems/README.md](docs/stems/README.md), designs in [docs/ideas/README.md](docs/ideas/README.md).
+Documentation: [docs/README.md](docs/README.md) is the index. It also says which guides and pages to update after a
+change. Designs are in [docs/ideas/README.md](docs/ideas/README.md).
 Branches: `main` is an exact copy of upstream and gets no commits of ours. Our work is merged into `develop`, and
 feature branches start there, see [Branches](docs/fork-rules.md#branches).
 For a merge with a newer Mixxx follow [docs/stems/technical/porting.md](docs/stems/technical/porting.md).

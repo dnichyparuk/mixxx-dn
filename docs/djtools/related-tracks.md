@@ -31,7 +31,7 @@ The second library button of the Pro II (`0x77`) with the setting "As a search i
 
 **Tracks that are not analysed** are added if they are in the crates `Set core` or `Set tonight`, or were added in the last 7 days. The new ones only if there are at most 20 (user, C68). Otherwise they are left out, with a line in the log.
 
-**Nothing to show:** without a track, or with one that has neither tempo nor key, both library lights flash three times and the list stays as it is.
+**Nothing to show:** without a track, or with one that has neither tempo nor key, both library lights flash quickly twice and the list stays as it is.
 
 ## Controls
 

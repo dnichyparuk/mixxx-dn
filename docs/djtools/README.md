@@ -2,6 +2,8 @@
 
 # DJ tools of this fork
 
+Index of all documentation and of the pages to update after a change: [docs/README.md](../README.md). Guide for the user: [guide-ru.md](guide-ru.md).
+
 What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. Designs of everything else: [docs/ideas](../ideas/README.md). Rules: [fork-rules.md](../fork-rules.md). Where the code lives: [code-placement.md](../ideas/foundation/code-placement.md).
 
 **State of 2026-12-18: all of it is in `develop`. All pass the automatic tests. Nothing has been tried on a controller or judged by ear yet.**

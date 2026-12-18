@@ -75,6 +75,7 @@ The goal is to save effort and tokens without losing quality. Agents may start s
 - Build `mixxx` and `mixxx-test` with the flag on and off, and run the suites. Compare with the known failures in [testing.md](stems/technical/testing.md#known-failures).
 - Check that the tests really cover your change. New controller mapping files are not tested until CMake is configured again.
 - **Update the page of the feature** in the same piece of work: behaviour, settings, changed upstream files, what to check after a move to a newer Mixxx. A new feature gets a page of its own.
+- **Update the guides for the user too** if a function, button, light or setting changes. Which pages a change concerns stands in the [index of the documentation](README.md#which-pages-does-a-change-concern) (user, 2026-12-18).
 - A fix of an upstream bug goes outside the flags, into a commit of its own, and into [upstream-fixes.md](stems/features/upstream-fixes.md).
 - After a merge with upstream follow [porting.md](stems/technical/porting.md).
 - Record every experiment, also a failed one, with its setup: for stems in [experiments.md](stems/reports/experiments.md), otherwise in the document of the feature.
