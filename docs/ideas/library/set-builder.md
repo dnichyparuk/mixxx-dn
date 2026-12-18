@@ -2,7 +2,7 @@
 
 # Set builder
 
-Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. **Nothing was built or tried in a set.** Line numbers refer to that commit. Marks: **[source]** read in the code or at the named web page, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
+Design of 2026-12-17 by an Opus agent, read at `3fa7725987`. Stage 1 is built as the [set check](../../djtools/set-check.md) (2026-12-18), the rest is not. Line numbers refer to that commit. Marks: **[source]** read in the code or at the named web page, **[calculated]**, **[judgement]** our opinion, **[unmeasured]**, **[guess]** about the future.
 
 This page answers "help me prepare a set before the gig, and adapt it while I play". How the lists relate is in [dynamic-playlist.md](dynamic-playlist.md#three-documents-two-features). "What fits next, now" is in [related-tracks.md](related-tracks.md). Playing and mixing by the computer is a separate topic, see [ai-copilot.md](../copilot/ai-copilot.md).
 

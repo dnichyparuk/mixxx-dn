@@ -20,6 +20,7 @@ What is built, with the build flag `DJ_TOOLS` unless the table says otherwise. D
 | Pinned tracks | [pinned-tracks.md](pinned-tracks.md) | Crates `Set core` and `Set tonight`, hold the second library button | MixTrack Go |
 | Set aside: "Later" and "Not now" | [set-aside.md](set-aside.md) | Crate `Set later`, hold the first library button | MixTrack Go |
 | Beginning and end of the set | [set-detection.md](set-detection.md) | The list and its crates | |
+| Set check | [set-check.md](set-check.md), [manual in Russian](set-check-manual-ru.md) | Script outside Mixxx, no flag | Proposing an order |
 | Remember for next set | [remember-for-next-set.md](remember-for-next-set.md) | Line of the last set, adds pins to `Set core` | |
 
 Repairs of Mixxx itself, without a flag: [upstream-fixes.md](../stems/features/upstream-fixes.md). The built-in effects: [docs/effects](../effects/README.md), one page for each.
