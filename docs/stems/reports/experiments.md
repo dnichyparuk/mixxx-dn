@@ -601,7 +601,7 @@ Raw data, protocol, change log and kit: `vocal-entries-2026-12-18` in the folder
 ### E35. Does a repair of the cue point rules hold on new material? (12-18)
 
 - **Question:** E33 failed on the half of the bar and was silent on places the user found. Can a repair with few parameters fix this?
-- **State: the limits without listening are passed, the rating by the user is open.** The passes do not show that the repair helps, because the old rules pass the same tests.
+- **Result: go.** The limits without listening are passed, and those of the [rating by the user](#rating-by-the-user-12-19) as well. The passes without listening do not show that the repair helps, because the old rules pass the same tests.
 - **Tuning material:** the 17 rated tracks with the answers, 11 older tuning tracks, both synthetic sets of E33.
 - **Test material:** 40 new synthetic tracks, then 25 new real tracks from another music folder. Limits were written first, the rules frozen, each test run once.
 
@@ -646,10 +646,28 @@ Ranges are 95% intervals. They are too narrow for the synthetic tracks, which co
 - **Faults of the test itself:** the stop of two beats before the drop changes nothing that can be heard, because kick and bass are silent there anyway. One source has mostly overlapping pieces. A reviewing agent found this before the scoring, and errors in the scorer and the kit, which were fixed.
 - **Changed after the first protocol, before any new track was opened:** the old rules are rated too. The genre filter accepts whole words, such as "deep house".
 
-**Open: the rating.** Two kits, 28 and 30 cards on 17 of the 25 tracks, about 14 and 15 minutes. Marks of the old rules, the repaired rules and #17404. Limits for the repaired rules: 70% kept, 90% on the first beat, 10 points better than #17404. The verdict needs both kits. With about 33 marks the range is about 15 points either way, so a narrow result decides nothing.
+**The rating, as planned.** Two kits, 28 and 30 cards on 17 of the 25 tracks, about 14 and 15 minutes. Marks of the old rules, the repaired rules and #17404. Limits for the repaired rules: 70% kept, 90% on the first beat, 10 points better than #17404. The verdict needs both kits. With about 33 marks the range is about 15 points either way, so a narrow result decides nothing.
 
 - **The page now says what counts as the place.** If kick and bass play from the start, there is no bass entry. That agrees with the silence of the stem rules, and the user had answered otherwise on one track in E33.
-- **What it does not show:** other listeners, other genres, the beats of Mixxx itself, whether the half-bar repair works on new tracks.
+#### Rating by the user (12-19)
+
+Both kits, 58 cards on 17 new tracks, on the page for the MixTrack Go. **All three limits are passed, so by the protocol this is a go.**
+
+| | Repaired | Old | #17404 |
+|---|---|---|---|
+| Kept without moving, limit 70% | **32 of 33, 97%** (85 to 99) | 31 of 31 (89 to 100) | 21 of 33, 64% (47 to 78) |
+| Bass entry | 16 of 16 | 16 of 16 | 12 of 16 |
+| Drop | 16 of 17 | 15 of 15 | 9 of 17 |
+| On the first beat, limit 90% | **33 of 33** (90 to 100) | 31 of 31 | 31 of 31, two "not sure" |
+| Kept, of all 34 places | 94% (81 to 98) | 91% (77 to 97) | 62% (45 to 76) |
+
+- **Stems against the whole track:** 33 points better than #17404 (18 to 50), limit 10. In E33 this was not proven, now it is, for this listener.
+- **The repair itself is not shown to help.** The two rules differ on two places, both drops where the old ones are silent. The user kept one of these marks and moved the other by 132 beats.
+- **Long and short tracks** are alike: 17 of 17 and 15 of 16.
+- **One repeated card got another answer:** a drop, first kept and then moved to an earlier one. The same place was also asked as an open question, with the earlier drop as the answer. So there the mark is probably wrong, which would make it 31 of 33.
+- **Second kit rated fast:** median 5 s a card, against 25 s in the first. 17 of its 30 cards took less than 8 s. In both kits the stem rules lead by much (first kit 16 of 17 against 12 of 17), so the verdict does not hang on the fast answers.
+- **"Keep" still means good enough:** on five places the user kept two different marks.
+- **What it does not show:** other listeners and genres, the beats of Mixxx itself, stems from other presets. Why E33 gave only 77% is open: other tracks, and a clearer question on the page.
 
 Raw data, protocol, change log and kits: `cue-points-repair-2026-12-18` in the folder of raw data. Titles and audio stay there.
 
