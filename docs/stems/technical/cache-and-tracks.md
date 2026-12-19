@@ -16,16 +16,29 @@
 - `INSERT OR REPLACE` deletes the old row first. With foreign keys on, this also deleted other tracks' bindings. Use an UPSERT (D24).
 - Lookups from reader and analyzer threads use the in-memory index only, never SQL.
 - `DbConnectionPooler` is per thread, and must not be nested.
+- **A failed read is not an empty result.** Loading returns an optional. Whoever takes "cannot read" for "nothing there" deletes files.
+- Never delete a file because the index does not know it. Write the intention into `pending_deletes` in the same transaction as the row, then delete. Details: [safety of the cache](../features/cache-safety.md).
+- SQLite reports a damaged page only when it reads it. `PRAGMA quick_check(1)` at the start finds it. Codes 11 and 26 mean damage, all others may pass.
+- To rename the database, close all connections and move the `-wal` file first.
+- Change database, index and files under `m_writeMutex`. Never take it in a reader thread or when a lease ends.
+
+## Recognising audio
+
+- Compare fingerprints only of the same decoder. Media Foundation has the Windows version in its name.
+- Equal first 10 s and equal length do not mean the same track: edits and instrumentals share their intro.
+- Stream 0 of a stem file is the mix it was made from. `SoundSourceSTEM` in stereo gives the sum of the stems instead. Open `SoundSourceFFmpeg` with stream 0.
+- A cache key is no name for a file: the same key gets a new file when stems are made again. A report about a file must name the path.
 
 ## Threads and shutdown
 
 - Reader threads live until the engine is destroyed. Reset the static resolver pointer **after** that, not when the library goes (D10).
 - Leases hold a `weak_ptr` to the index, so releasing one late is harmless.
 - A track's size and mtime are recorded before decoding. A tag edit during generation then leaves the binding stale and re-verification repairs it.
+- `QLockFile` takes a lock as valid for ever if it comes from another computer, for example in a copied folder. Try to remove the file first: Windows refuses it while its owner lives.
 
 ## Windows
 
-- An open file cannot be deleted. A playing stem file has several open handles, so deletion is deferred.
+- An open file cannot be deleted. A playing stem file has several open handles, so deletion is deferred. A new file with the same name cannot be put there either, so each result has its own name.
 - A child process is started inside a job object, so that its own children die with it. Killing only the Python process leaves ffmpeg running.
 
 ## Alignment check

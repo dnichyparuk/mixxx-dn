@@ -7,7 +7,7 @@
 - **Title column:** an icon for the state of the stems. The tooltip adds codec, model, progress or error, and the **quality preset** that made the stems.
 - The preset is `unknown` for stems made before 2026-12-16 with `htdemucs`, because `fast` and `default` share that model, and for a model chosen by the override. Older stems of `htdemucs_ft_specialists` show `quality` (P2-D96).
 - **Stems menu:** generate, regenerate, cancel, load original, use cached stems, delete, export. The menu "Load to" also offers the other version of the track.
-- **Preferences > Stems:** all settings but `tools_dir`, the state of the tools, and "Test Provider".
+- **Preferences > Stems:** all settings but `tools_dir`, the state of the tools, and "Test Provider". Below the limit: why the cache is off or was started anew, and files that the list does not know, see [safety of the cache](cache-safety.md).
 
 ## Code
 
@@ -16,7 +16,7 @@
 ## Upstream files
 
 | File | Added lines | What and why |
-|---|---|---|
+| --- | --- | --- |
 | `src/library/basetracktablemodel.cpp` | 19 | Icon and tooltip in the title column |
 | `src/widget/wtrackmenu.*` | 74 | The menu, as feature bit `1 << 18` |
 | `src/preferences/dialog/dlgpreferences.cpp` | 12 | Adds the page |

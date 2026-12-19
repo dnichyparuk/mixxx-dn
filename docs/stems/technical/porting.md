@@ -11,8 +11,9 @@ State: 2026-12-17, branch `develop`, based on upstream `main` `9110e86d24` (2026
 ## Features
 
 | Feature | Upstream files | Risk of a merge |
-|---|---|---|
+| --- | --- | --- |
 | [Cached stems in place of the original](../features/cached-playback.md) | Start and end of Mixxx, opening of files, `Track`, analyzer | Medium |
+| [Safety of the cache](../features/cache-safety.md) | None | Low, but decoders count |
 | [Stem generation](../features/stem-generation.md) | None | Low |
 | [Generation from a deck](../features/deck-generation.md) | Three skin files | Low |
 | [Adding stems to a playing deck](../features/live-swap.md) | **Audio engine** | **High** |
@@ -28,7 +29,7 @@ Everything but the last row is compiled only with `-DSTEM_CACHE=ON`, the default
 ## Shared upstream files
 
 | File | Added lines | What |
-|---|---|---|
+| --- | --- | --- |
 | `CMakeLists.txt` | 3 | Includes `src/stems/stems.cmake`, after `mixxx-lib` and `mixxx-test` exist |
 | `.gitignore`, `AGENTS.md` | 13 | Private audio, pointer to our rules |
 

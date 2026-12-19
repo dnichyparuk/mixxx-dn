@@ -7,7 +7,7 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 ## Architecture: what the parts are and why
 
 | Document | Read it for |
-|---|---|
+| --- | --- |
 | [architecture/extension-approach.md](architecture/extension-approach.md) | **How we extend Mixxx:** the approach, its price, alternatives, checklist for a new feature |
 | [architecture/overview.md](architecture/overview.md) | Modules, data flow, invariants, main decisions, rejected ideas |
 | [architecture/hot-swap.md](architecture/hot-swap.md) | Stems on a deck that is already playing |
@@ -19,8 +19,9 @@ The stem cache generates Native Instruments `.stem.mp4` files with an external t
 Behaviour, settings, code, changed upstream files, what to check after a move to a newer Mixxx, tests and evidence.
 
 | Document | Feature |
-|---|---|
+| --- | --- |
 | [features/cached-playback.md](features/cached-playback.md) | Cached stems play in place of the original; cache and its data |
+| [features/cache-safety.md](features/cache-safety.md) | What the cache may delete, damaged lists, second Mixxx, recognising a track, upgrade and way back |
 | [features/stem-generation.md](features/stem-generation.md) | Jobs, presets, finding Python, Demucs and ffmpeg |
 | [features/deck-generation.md](features/deck-generation.md) | Controls of a deck, auto-generate, "stems ready" label |
 | [features/live-swap.md](features/live-swap.md) | Adding stems to a playing deck |
@@ -34,7 +35,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 ## Technical: how to work on it and what to watch out for
 
 | Document | Read it for |
-|---|---|
+| --- | --- |
 | [technical/engine.md](technical/engine.md) | Engine thread, readers, scalers, EQ position |
 | [technical/cache-and-tracks.md](technical/cache-and-tracks.md) | Track metadata, database, threads, shutdown |
 | [technical/generation.md](technical/generation.md) | The generator: Demucs, GPU, stem file format, stem sum |
@@ -45,7 +46,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 ## Plans, decisions and results
 
 | Document | Content |
-|---|---|
+| --- | --- |
 | [plans/phase1-implementation-plan.md](plans/phase1-implementation-plan.md) | Phase 1 plan, review amendments (R), decision log (D) |
 | [plans/phase2-implementation-plan.md](plans/phase2-implementation-plan.md) | Phase 2 plan, code facts (F), decision log (P2-D) |
 | [reports/phase2-spike-report.md](reports/phase2-spike-report.md) | Hot-swap variant A: no-go |
@@ -59,7 +60,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 ## User documents (Russian)
 
 | Document | Content |
-|---|---|
+| --- | --- |
 | [manuals/manual-testing-guide-ru.md](manuals/manual-testing-guide-ru.md) | Manual test on a DJ setup |
 | [manuals/install-new-notebook-ru.md](manuals/install-new-notebook-ru.md) | Set up Mixxx and stem generation on another Windows computer |
 | [manuals/mixtrack-pro-ii-manual-ru.md](manuals/mixtrack-pro-ii-manual-ru.md) | Mixtrack Pro II |

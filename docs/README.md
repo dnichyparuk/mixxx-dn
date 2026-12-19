@@ -7,7 +7,7 @@
 ## Where is what?
 
 | I need | Read |
-|---|---|
+| --- | --- |
 | **Rules** for any work on the fork | [fork-rules.md](fork-rules.md) |
 | **Guide to the functions**, in Russian, with the buttons as footnotes | [djtools/guide-ru.md](djtools/guide-ru.md) |
 | **Guide to the Mixtrack Pro II**, in Russian | [controllers/mixtrack-pro-ii-guide-ru.md](controllers/mixtrack-pro-ii-guide-ru.md) |
@@ -16,6 +16,7 @@
 | DJ tools, one page each | [djtools/README.md](djtools/README.md) |
 | Repaired effects, one page each | [effects/README.md](effects/README.md) |
 | Stems | [stems/README.md](stems/README.md) |
+| Recognise a track by its sound, safety of cached files | [stems/features/cache-safety.md](stems/features/cache-safety.md) |
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
@@ -25,7 +26,7 @@
 The code is the truth, the pages describe it. Files in `res/controllers/`: **P** = `Numark-Mixtrack-2-with-Stems-scripts.js`, **G** = `Numark-MixTrack-Go-with-Stems-scripts.js`, each with its XML file. The settings stand in the block `<settings>` of the XML.
 
 | Function | Page | Pro II | Go | Settings of the mapping |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Mute, solo and generate stems | [controllers.md](stems/features/controllers.md), [stem-generation.md](stems/features/stem-generation.md) | P: `stemPad()` | G: `stemButton()`, pad mode STEMS | None |
 | Beatmasher | [beatmasher.md](djtools/beatmasher.md) | P: `fxKnobs()`, FX buttons | G: `turnMeta()`, pad mode for effects | None |
 | Jog wheel for scratching | [scratch-jog.md](djtools/scratch-jog.md) | P: `wheelTouch()`, `jogWheel()` | G: Ordinary jog: `jogTurn()` | `jogTicksPerTurn`, `jogSmoothing`, `slipWhileScratching` |
@@ -41,7 +42,7 @@ Without any controller: [list of related tracks](djtools/related-list.md), [set 
 ## Which pages does a change concern?
 
 | Changed | Update |
-|---|---|
+| --- | --- |
 | A button, gesture or light of the Pro II | [Its guide](controllers/mixtrack-pro-ii-guide-ru.md): cheat sheet and section. The footnote in the [guide to the functions](djtools/guide-ru.md). [Its manual](stems/manuals/mixtrack-pro-ii-manual-ru.md) with the test list. The page of the function. The map above |
 | The same for the Go | [Its guide](controllers/mixtrack-go-guide-ru.md), the same footnote, [its manual](stems/manuals/mixtrack-go-manual-ru.md), the page of the function, the map above |
 | A setting or its default | The page of the function. If it is in the mapping: section «Настройки маппинга» of that guide. If it is switched on or off at first: the table «Коротко» |
