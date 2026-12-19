@@ -268,8 +268,10 @@ bool StemDeckControls::isReadyForReload(State state, const TrackPointer& pTrack)
     const TrackId trackId = pTrack->getId();
     // Not Cached while another job of the track is queued or running: nothing
     // is primed onto the track until that job ends.
+    const StemCacheStatus status = m_pService->cacheStatus(trackId);
+    // Not confirmed: a reload would play the original again.
     return !m_pService->isTrackBypassed(trackId) &&
-            m_pService->cacheStatus(trackId).state == StemCacheStatus::State::Cached;
+            status.state == StemCacheStatus::State::Cached && status.confirmed;
 }
 
 void StemDeckControls::update(const Deck& deck) {

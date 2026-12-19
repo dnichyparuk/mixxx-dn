@@ -8,11 +8,11 @@ if(STEM_CACHE)
     message(FATAL_ERROR "STEM_CACHE requires STEM")
   endif()
   target_compile_definitions(mixxx-lib PUBLIC __STEM_CACHE__)
+  include(src/util/audiofingerprint.cmake)
 
   # Each work area owns exactly one list below.
   set(
     STEM_CACHE_CORE_SOURCES
-    src/stems/cache/audiofingerprint.cpp
     src/stems/cache/stemcachedb.cpp
     src/stems/cache/stemcacheindex.cpp
     src/stems/cache/stemcachelease.cpp
@@ -41,6 +41,7 @@ if(STEM_CACHE)
     STEM_CACHE_SCHED_SOURCES
     src/stems/cache/stemalignment.cpp
     src/stems/cache/stemfilevalidator.cpp
+    src/stems/cache/stemorigincheck.cpp
     src/stems/scheduler/stemgenerationscheduler.cpp
     src/stems/scheduler/stemgenerationworker.cpp
   )
@@ -65,11 +66,11 @@ if(STEM_CACHE)
     src/test/stems/cliprofile_test.cpp
     src/test/stems/cliprogressparser_test.cpp
     src/test/stems/processtree_test.cpp
-    src/test/stems/audiofingerprint_test.cpp
     src/test/stems/stemcachedb_test.cpp
     src/test/stems/stemcacheindex_test.cpp
     src/test/stems/stemcachelease_test.cpp
     src/test/stems/stemcachemanager_test.cpp
+    src/test/stems/stemcachesafety_test.cpp
     src/test/stems/stemleaseaudiosource_test.cpp
     src/test/stems/stemservice_test.cpp
     src/test/stems/stemsubstitution_test.cpp

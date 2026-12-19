@@ -61,6 +61,8 @@ struct StemGenerationJob {
     /// Deck jobs: runs before an owed maintenance task (a re-verification
     /// decodes the whole track).
     bool skipOwedMaintenance = false;
+    /// See StemCacheGeneratedOriginal::replacesOldStems.
+    bool replacesOldStems = false;
 };
 
 /// The outcome of a job, delivered to the GUI thread.
@@ -76,8 +78,8 @@ struct StemGenerationJobResult {
 
 /// The single generation thread (plan 2.4): runs the pipeline of one job at
 /// a time at QThread::LowestPriority and holds a DbConnectionPooler for the
-/// cache database during its whole run. All SQL writes of the cache happen
-/// here while it runs.
+/// cache database during its whole run. Other threads may write as well:
+/// StemCacheManager takes a mutex for each change.
 ///
 /// Pipeline per job (plan 4, 11.2a, R18b):
 ///   1. stat the original, then open it WITHOUT the substitution opt-in
@@ -133,13 +135,14 @@ class StemGenerationWorker : public QThread {
     using MaintenanceTask = std::function<void()>;
 
     /// Queues a task (any thread). Returns false and drops it if a task with
-    /// the same `key` is queued or running, or after stop().
+    /// the same `key` is queued or running, or after stop(). An `urgent` task
+    /// goes to the front, also if it is queued already.
     ///
     /// Ordering: generation jobs come first, but at least one queued
     /// maintenance task runs between two generation jobs, so neither
     /// starves; without generation jobs the queue is drained. Exceptions:
     /// StemGenerationJob::skipOwedMaintenance and setMaintenanceHeld().
-    bool queueMaintenanceTask(const QString& key, MaintenanceTask task);
+    bool queueMaintenanceTask(const QString& key, MaintenanceTask task, bool urgent = false);
     /// While held, no further maintenance task starts (a running one is
     /// finished). Closes the gap between the end of a preempted job and the
     /// submit() of the deck job that waits for it, in which the worker would

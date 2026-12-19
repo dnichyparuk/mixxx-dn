@@ -26,6 +26,8 @@ StemCacheEntry makeEntry(const QString& cacheKey,
     entry.cacheKey = cacheKey;
     entry.audioFingerprint = QStringLiteral("fp");
     entry.relativePath = QStringLiteral("objects/xx/") + cacheKey + QStringLiteral(".stem.mp4");
+    entry.fingerprint2 = QStringLiteral("2:fp");
+    entry.fingerprint2Path = entry.relativePath;
     entry.providerId = QStringLiteral("manual");
     entry.modelId = QStringLiteral("model");
     entry.codecProfile = codecProfile;
@@ -51,6 +53,7 @@ StemCacheBinding makeBinding(const StemCacheEntry& entry,
     binding.sourceMtimeUtc = kMtime;
     binding.audioFingerprint = entry.audioFingerprint;
     binding.cacheKey = entry.cacheKey;
+    binding.setVerified(entry.fingerprint2);
     return binding;
 }
 
@@ -111,7 +114,12 @@ TEST_F(StemCacheIndexTest, StaleBindingIsMiss) {
     EXPECT_TRUE(m_pIndex->takeDirtyAccessTimes().isEmpty());
 
     // Re-verification rebinds without regeneration.
-    ASSERT_TRUE(m_pIndex->updateBindingStat(kPath, m_entry.profileId(), kSize + 1, kMtime));
+    {
+        auto changed = makeBinding(m_entry, m_trackId);
+        changed.sourceSizeBytes = kSize + 1;
+        changed.setVerified(m_entry.fingerprint2);
+        m_pIndex->insertBinding(changed);
+    }
     EXPECT_EQ(StemCacheIndex::LookupReason::Hit, lookup(kSize + 1, kMtime).reason);
 }
 
@@ -164,7 +172,7 @@ TEST_F(StemCacheIndexTest, DisabledIsMiss) {
 }
 
 TEST_F(StemCacheIndexTest, CorruptedEntryIsDeleted) {
-    m_pIndex->markEntryCorrupted(m_entry.cacheKey);
+    m_pIndex->markEntryCorrupted(m_entry.cacheKey, m_entry.relativePath);
     EXPECT_EQ(StemCacheIndex::LookupReason::Deleted, lookup().reason);
     EXPECT_EQ(StemCacheStatus::State::None, m_pIndex->status(m_trackId).state);
 }
@@ -183,7 +191,12 @@ TEST_F(StemCacheIndexTest, PrefersActiveProfileThenNewestEntry) {
     EXPECT_EQ(m_entry.cacheKey, m_pIndex->status(m_trackId).cacheKey);
 
     // A stale active binding falls back to the other profile.
-    ASSERT_TRUE(m_pIndex->updateBindingStat(kPath, m_entry.profileId(), kSize + 1, kMtime));
+    {
+        auto changed = makeBinding(m_entry, m_trackId);
+        changed.sourceSizeBytes = kSize + 1;
+        changed.setVerified(m_entry.fingerprint2);
+        m_pIndex->insertBinding(changed);
+    }
     EXPECT_EQ(aacEntry.cacheKey, lookup().entry.cacheKey);
 }
 

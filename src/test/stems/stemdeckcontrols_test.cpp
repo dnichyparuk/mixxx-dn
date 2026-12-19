@@ -291,6 +291,24 @@ TEST_F(StemDeckControlsTest, ReadyOnlyWhileAReloadWouldPlayTheStems) {
     EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
 }
 
+TEST_F(StemDeckControlsTest, NotReadyUntilTheStemsAreProven) {
+    const auto pTrack = newTrack(kTrackId);
+    const auto entry =
+            m_pService->importExistingStem(kTrackId, pTrack->getLocation(), stemFixture());
+    ASSERT_TRUE(entry);
+    // As after the first start with the cache of an older build.
+    const auto& pIndex = m_pService->cacheManager().index();
+    auto binding = pIndex->bindingsForCacheKey(entry->cacheKey).value(0);
+    binding.verifiedStat.clear();
+    pIndex->insertBinding(binding, false);
+    load(1, pTrack);
+    EXPECT_EQ(State::CachedNotActive, state(1));
+    EXPECT_EQ(0.0, value(1, "stem_gen_ready"));
+
+    m_pService->requestReverification(kTrackId, binding.canonicalPath);
+    EXPECT_TRUE(waitFor([] { return value(1, "stem_gen_ready") == 1.0; }));
+}
+
 TEST_F(StemDeckControlsTest, StateFollowsStemCountNotStemInfo) {
     const auto pTrack = newTrack(kTrackId);
     ASSERT_TRUE(m_pService->importExistingStem(kTrackId, pTrack->getLocation(), stemFixture()));

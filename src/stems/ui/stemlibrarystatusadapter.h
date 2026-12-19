@@ -49,6 +49,9 @@ class StemLibraryStatusAdapter : public QObject {
         QString preset;
         /// For Error: the reason reported by the job.
         QString errorMessage;
+        /// For Cached and Bypassed: false until the stems were proven to belong
+        /// to the file. The original plays until then.
+        bool confirmed = true;
         StemService::StemWaveformState waveformState = StemService::StemWaveformState::None;
         /// [Stems],use_cached_stems
         bool cacheEnabled = true;

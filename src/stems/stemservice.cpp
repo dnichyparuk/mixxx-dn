@@ -3,15 +3,19 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
 #include <QMutexLocker>
 #include <QThread>
+#include <QTimer>
 
 #include "control/controlproxy.h"
+#include "errordialoghandler.h"
 #include "library/dao/analysisdao.h"
 #include "mixer/playerinfo.h"
 #include "moc_stemservice.cpp"
 #include "preferences/waveformsettings.h"
+#include "stems/cache/stemorigincheck.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -44,6 +48,8 @@ const QString kDefaultGeneratorCodec = QStringLiteral("alac");
 
 constexpr int kStemCount = 4;
 constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
+constexpr int kProblemRetryMillis = 500;
+constexpr int kProblemAttempts = 60;
 
 const QString kReverifyTaskPrefix = QStringLiteral("reverify|");
 const QString kWaveformCleanupTaskPrefix = QStringLiteral("waveforms|");
@@ -297,9 +303,11 @@ bool StemService::initialize(WorkerMode workerMode) {
     StemCacheSweepResult sweep;
     {
         const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
-        if (!pooler.isPooling() || !m_cacheManager.open()) {
+        // Without a connection open() fails and says why.
+        if (!m_cacheManager.open()) {
             kLogger.warning() << "Failed to open the stem cache in" << m_cacheManager.cacheDir()
                               << "- cached stems are disabled for this session";
+            m_cacheUnavailable = true;
             m_cacheManager.index()->setEnabled(false);
             // No generation without a cache: the scheduler reports jobs as failed.
             m_pWorker->stop();
@@ -308,15 +316,15 @@ bool StemService::initialize(WorkerMode workerMode) {
         // OQ-10: preferred by lookups.
         m_cacheManager.setActiveProfileId(
                 profileIdFromSettings(generationSettingsFromConfig(m_pConfig)));
-        // Before the worker starts: purges .tmp, orphans and rows without a
-        // file, and confirms the bindings whose original is unchanged.
+        // Before the worker starts: confirms the bindings whose original is
+        // unchanged.
         sweep = m_cacheManager.sweepOnStartup();
     }
     kLogger.info() << "Opened the stem cache in" << m_cacheManager.cacheDir() << "with"
                    << m_cacheManager.index()->entryCount() << "entries and"
                    << m_cacheManager.index()->bindingCount() << "bindings";
     for (const auto& binding : std::as_const(sweep.staleBindings)) {
-        requestReverification(binding.trackId, binding.canonicalPath);
+        queueReverification(binding.trackId, binding.canonicalPath, false);
     }
     if (!sweep.missingOriginalBindings.isEmpty()) {
         // R18a: kept; a relocated file is re-bound when the track is
@@ -367,6 +375,92 @@ void StemService::bindToPlayers() {
         });
     }
     rebuildDeckPlayProxies();
+    if (!m_cacheProblemShown && !cacheProblemText().isEmpty()) {
+        m_cacheProblemShown = true;
+        showCacheProblem(kProblemAttempts);
+    }
+}
+
+void StemService::showCacheProblem(int attemptsLeft) {
+    if (m_shutDown) {
+        return;
+    }
+    if (attemptsLeft > 0 && !QGuiApplication::focusWindow()) {
+        // Mixxx is still starting: the main window would hide the message.
+        QTimer::singleShot(kProblemRetryMillis, this, [this, attemptsLeft]() {
+            showCacheProblem(attemptsLeft - 1);
+        });
+        return;
+    }
+    auto* const pDialogHandler = ErrorDialogHandler::instance();
+    ErrorDialogProperties* const pProperties = pDialogHandler->newDialogProperties();
+    pProperties->setType(DLG_WARNING);
+    pProperties->setTitle(tr("Stem cache"));
+    pProperties->setText(cacheProblemText());
+    pProperties->setInfoText(unknownFilesText());
+    pProperties->setKey(QStringLiteral("stem_cache_problem"));
+    pProperties->setModal(false);
+    pDialogHandler->requestErrorDialog(pProperties);
+}
+
+QString StemService::cacheProblemText() const {
+    const QString cacheDir = QDir::toNativeSeparators(m_cacheManager.cacheDir());
+    switch (m_cacheManager.problem()) {
+    case StemCacheProblem::None:
+        break;
+    case StemCacheProblem::DirectoryUnavailable:
+        return tr(
+                "The folder for cached stems cannot be used: %1. "
+                "Cached stems are off until the next start of Mixxx.")
+                .arg(cacheDir);
+    case StemCacheProblem::InUse:
+        return tr(
+                "Another Mixxx is using the cached stems in %1. "
+                "Cached stems are off in this one. Nothing was changed. "
+                "To use them here, close the other Mixxx and start this one again.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexNewer:
+        return tr(
+                "The list of cached stems in %1 was written by a newer Mixxx. "
+                "Cached stems are off in this one. Nothing was changed.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexUnreadable:
+        return tr(
+                "The list of cached stems in %1 cannot be read at the moment. "
+                "Cached stems are off until the next start of Mixxx. "
+                "Nothing was changed, and no stems were deleted.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexDamaged:
+        return tr(
+                "The list of cached stems in %1 was damaged. Mixxx has renamed it "
+                "to %2 and started a new one. No stems were deleted, but Mixxx "
+                "cannot use the earlier files without the list. If you have a copy of "
+                "the list, close Mixxx and put the copy back.")
+                .arg(cacheDir, m_cacheManager.renamedIndex());
+    case StemCacheProblem::IndexMissing:
+        return tr(
+                "There are stem files in %1, but their list (%2) is missing. Mixxx "
+                "has started a new one. No stems were deleted, but Mixxx cannot use "
+                "the files without the list. If you have a copy of the list, close "
+                "Mixxx and put the copy back.")
+                .arg(cacheDir, StemCacheDb::kFileName);
+    }
+    return QString();
+}
+
+QString StemService::unknownFilesText() const {
+    const int count = m_cacheManager.unknownFiles();
+    if (count == 0) {
+        return QString();
+    }
+    return tr(
+            "%n file(s) in the folder %1 are not in the list of cached stems (%2 GB). "
+            "Mixxx does not use them, does not delete them and does not count them "
+            "for the limit.",
+            nullptr,
+            count)
+            .arg(QDir::toNativeSeparators(m_cacheManager.objectsDir()),
+                    QString::number(m_cacheManager.unknownBytes() / kBytesPerGb, 'f', 2));
 }
 
 void StemService::rebuildDeckPlayProxies() {
@@ -648,7 +742,7 @@ bool StemService::isEnabled() const {
 
 void StemService::setEnabled(bool enabled) {
     m_pConfig->setValue(kUseCachedStemsConfigKey, enabled);
-    m_cacheManager.index()->setEnabled(enabled);
+    m_cacheManager.index()->setEnabled(enabled && !m_cacheUnavailable);
     if (m_pSwapOwner) {
         m_pSwapOwner->cancelForbiddenSwaps();
     }
@@ -686,21 +780,33 @@ void StemService::reportCorrupted(const QUrl& stemFileUrl) {
         return;
     }
     kLogger.warning() << "Cached stem file reported corrupted" << stemFileUrl;
-    m_cacheManager.index()->markEntryCorrupted(cacheKey);
+    const QString relativePath =
+            QDir(m_cacheManager.cacheDir()).relativeFilePath(stemFileUrl.toLocalFile());
+    if (!m_cacheManager.index()->markEntryCorrupted(cacheKey, relativePath)) {
+        // Deleted, or replaced by new stems.
+        return;
+    }
     const QMutexLocker locker(&m_mutex);
-    m_pendingCorruptedKeys.insert(cacheKey);
+    m_pendingCorrupted.insert(cacheKey, relativePath);
 }
 
 void StemService::requestReverification(TrackId trackId, const QString& canonicalPath) {
+    queueReverification(trackId, canonicalPath, true);
+}
+
+void StemService::queueReverification(
+        TrackId trackId, const QString& canonicalPath, bool urgent) {
     if (canonicalPath.isEmpty()) {
         return;
     }
     const StemReverifyRequest request{trackId, canonicalPath};
     // Only the TrackId and the path cross threads (R18b).
-    if (m_pWorker->queueMaintenanceTask(kReverifyTaskPrefix + request.key(),
+    if (m_pWorker->queueMaintenanceTask(
+                kReverifyTaskPrefix + request.key(),
                 [this, trackId, canonicalPath]() {
                     runReverification(trackId, canonicalPath);
-                })) {
+                },
+                urgent)) {
         kLogger.debug() << "Queued re-verification of" << canonicalPath << "for track"
                         << trackId;
     }
@@ -734,7 +840,14 @@ void StemService::onReverified(const StemReverifyResult& result) {
     if (!trackId.isValid()) {
         return;
     }
-    if (result.hasNewOrConfirmedBinding()) {
+    const bool onlyProven = result.reboundBindings == 0 && result.droppedBindings == 0 &&
+            result.onlyProvenBindings == result.confirmedBindings;
+    if (onlyProven && (!m_trackLookup || !m_trackLookup(trackId))) {
+        // Nothing that the library or a deck shows has changed. Without this,
+        // the first start with the cache of an older build would request the
+        // stem waveforms of all its tracks.
+        emit statusChanged(trackId);
+    } else if (result.hasNewOrConfirmedBinding()) {
         m_pScheduler->notifyStemsReverified(trackId);
     } else if (result.droppedBindings > 0) {
         if (hasCachedStems(trackId)) {
@@ -742,6 +855,9 @@ void StemService::onReverified(const StemReverifyResult& result) {
         } else {
             resetLiveTracks({trackId});
         }
+    } else {
+        // The stems turned out to be damaged.
+        emit statusChanged(trackId);
     }
 }
 
@@ -760,7 +876,7 @@ bool StemService::hasCachedStems(TrackId trackId) const {
     const auto bindings = pIndex->bindingsForTrack(trackId);
     for (const auto& binding : bindings) {
         const auto entry = pIndex->entry(binding.cacheKey);
-        if (entry && !entry->corrupted) {
+        if (entry && entry->isUsable()) {
             return true;
         }
     }
@@ -904,13 +1020,12 @@ bool StemService::regenerateStems(const TrackPointer& pTrack) {
             m_pScheduler->isScheduled(trackId)) {
         return false;
     }
-    if (!m_cacheManager.index()->bindingsForTrack(trackId).isEmpty() &&
-            !deleteCachedStems(trackId)) {
+    if (!m_pScheduler->scheduleTrack(pTrack, true)) {
         return false;
     }
-    // Normally set by deleteCachedStems() already.
+    // R13: the stored stem waveform belongs to the old stems.
     m_stemWaveformResetPending.insert(trackId);
-    return m_pScheduler->scheduleTrack(pTrack);
+    return true;
 }
 
 bool StemService::deleteCachedStems(TrackId trackId) {
@@ -950,10 +1065,7 @@ bool StemService::deleteCachedStems(TrackId trackId) {
             checkedCacheKeys.insert(binding.cacheKey);
         }
         for (const auto& cacheKey : std::as_const(checkedCacheKeys)) {
-            if (!pIndex->bindingsForCacheKey(cacheKey).isEmpty()) {
-                continue;
-            }
-            if (!m_cacheManager.deleteEntry(cacheKey)) {
+            if (!m_cacheManager.deleteUnboundEntry(cacheKey)) {
                 kLogger.warning() << "Failed to delete stem cache entry" << cacheKey;
             }
         }
@@ -1070,6 +1182,9 @@ std::optional<StemCacheEntry> StemService::importExistingStem(TrackId trackId,
 }
 
 void StemService::flush() {
+    if (!m_cacheManager.isOpen()) {
+        return;
+    }
     const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
     if (!pooler.isPooling()) {
         kLogger.warning() << "Cannot flush the stem cache: no database connection";
@@ -1079,14 +1194,23 @@ void StemService::flush() {
 }
 
 void StemService::persistPendingState() {
-    QSet<QString> corruptedKeys;
+    if (!m_cacheManager.isOpen()) {
+        return;
+    }
+    QHash<QString, QString> corrupted;
     {
         const QMutexLocker locker(&m_mutex);
-        corruptedKeys.swap(m_pendingCorruptedKeys);
+        corrupted.swap(m_pendingCorrupted);
     }
-    for (const auto& cacheKey : std::as_const(corruptedKeys)) {
-        if (!m_cacheManager.markCorrupted(cacheKey)) {
-            kLogger.warning() << "Failed to persist corrupted entry" << cacheKey;
+    for (auto it = corrupted.cbegin(); it != corrupted.cend(); ++it) {
+        // A disk that was away for a moment, or a virus scanner, must not mark
+        // good stems for ever. For this session the mark in the index stays.
+        if (!StemOriginCheck::isDamaged(m_cacheManager.absolutePath(it.value()))) {
+            kLogger.info() << "Not storing that a stem file is damaged" << it.value();
+            continue;
+        }
+        if (!m_cacheManager.markCorrupted(it.key(), it.value())) {
+            kLogger.warning() << "Failed to persist corrupted entry" << it.key();
         }
     }
     m_cacheManager.flushAccessTimes();

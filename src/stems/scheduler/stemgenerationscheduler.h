@@ -121,7 +121,7 @@ class StemGenerationScheduler : public QObject {
     /// Queues a batch job for the track. Returns false and ignores the call if the
     /// track has no TrackId (OQ-4), is already queued or generating, or
     /// after stop().
-    bool scheduleTrack(const TrackPointer& pTrack);
+    bool scheduleTrack(const TrackPointer& pTrack, bool replacesOldStems = false);
     /// Same, for a track that is alive in the track cache (it is not
     /// loaded from the library). Returns false if it is not.
     bool scheduleTrack(TrackId trackId);
@@ -248,6 +248,8 @@ class StemGenerationScheduler : public QObject {
         JobOrigin origin = JobOrigin::Batch;
         /// Only for deck jobs.
         DeckRequester requester = DeckRequester::User;
+        /// See StemCacheGeneratedOriginal::replacesOldStems.
+        bool replacesOldStems = false;
     };
     struct RunningJob {
         quint64 jobId = 0;
@@ -261,6 +263,7 @@ class StemGenerationScheduler : public QObject {
         bool preempted = false;
         /// Cancelled on request: never queued again.
         bool cancelled = false;
+        bool replacesOldStems = false;
     };
 
     /// Submits the next job if the worker is free, or preempts a running

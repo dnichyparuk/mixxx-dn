@@ -54,6 +54,8 @@ class DlgPrefStems : public DlgPreferencePage {
     /// Shows the tools of the service's snapshot: path and source, or what is
     /// missing.
     void showToolStatus();
+    /// What is wrong with the cache, and files that it does not know.
+    void showCacheStatus();
 
     const std::unique_ptr<Ui::DlgPrefStems> m_pUi;
     const UserSettingsPointer m_pConfig;

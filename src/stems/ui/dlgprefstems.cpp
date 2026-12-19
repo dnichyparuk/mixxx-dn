@@ -189,6 +189,17 @@ void DlgPrefStems::slotUpdate() {
         pService->toolLocator()->refresh();
     }
     showToolStatus();
+    showCacheStatus();
+}
+
+void DlgPrefStems::showCacheStatus() {
+    QStringList texts;
+    if (const auto* pService = StemService::instance()) {
+        texts << pService->cacheProblemText() << pService->unknownFilesText();
+        texts.removeAll(QString());
+    }
+    m_pUi->cacheStatusLabel->setText(texts.join(QStringLiteral("\n\n")));
+    m_pUi->cacheStatusLabel->setVisible(!texts.isEmpty());
 }
 
 void DlgPrefStems::slotApply() {

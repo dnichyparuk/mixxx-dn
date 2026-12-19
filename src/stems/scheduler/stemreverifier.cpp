@@ -4,9 +4,11 @@
 #include <QFileInfo>
 #include <QList>
 #include <QSet>
+#include <cmath>
 
-#include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachemanager.h"
+#include "stems/cache/stemorigincheck.h"
+#include "util/audiofingerprint.h"
 #include "util/logger.h"
 
 namespace mixxx {
@@ -19,14 +21,81 @@ const Logger kLogger("StemReverifier");
 
 struct Candidate {
     StemCacheBinding binding;
-    QString fingerprintDecoder;
+    StemCacheEntry entry;
 };
 
-bool fingerprintMatches(const Candidate& candidate, const AudioFingerprint& fingerprint) {
-    // Fingerprints of different decoders are not comparable (plan 5).
-    return !candidate.fingerprintDecoder.isEmpty() &&
-            candidate.fingerprintDecoder == fingerprint.decoder &&
-            candidate.binding.audioFingerprint == fingerprint.fingerprint;
+constexpr double kMaxLengthDifferenceSeconds = 0.5;
+
+/// Whether another file that is bound to `entry` fits its stems better than
+/// `originalPath` with this score. Two versions of a song can both come close
+/// if their only difference is quiet.
+bool anotherFileFitsBetter(const StemCacheManager& cacheManager,
+        const StemCacheEntry& entry,
+        const QString& originalPath,
+        const AudioFingerprint& fingerprint,
+        double score) {
+    const auto bindings = cacheManager.index()->bindingsForCacheKey(entry.cacheKey);
+    for (const auto& binding : bindings) {
+        if (binding.canonicalPath == originalPath || !QFileInfo::exists(binding.canonicalPath)) {
+            continue;
+        }
+        const auto other = AudioFingerprinter::computeForFile(binding.canonicalPath);
+        // One that cannot be read completely decides nothing about this one.
+        if (!other || !other->complete || other->fingerprint == fingerprint.fingerprint) {
+            continue;
+        }
+        const auto check = StemOriginCheck::check(binding.canonicalPath,
+                cacheManager.absolutePath(entry.relativePath),
+                entry.codecProfile);
+        if (check.verdict == StemOriginCheck::Verdict::Same && check.lowestScore > score) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether the stems of `entry` were made from the audio with this fingerprint.
+/// Different only if nothing went wrong while reading: the caller gives up the
+/// binding then. `doubtful`: the original may not have been read properly.
+StemOriginCheck::Result compare(const StemCacheManager& cacheManager,
+        const StemCacheEntry& entry,
+        const QString& originalPath,
+        const AudioFingerprint& fingerprint,
+        bool doubtful) {
+    StemOriginCheck::Result result;
+    result.verdict = StemOriginCheck::Verdict::Different;
+    if (entry.hasFingerprint2()) {
+        if (entry.fingerprint2 == fingerprint.fingerprint) {
+            result.verdict = StemOriginCheck::Verdict::Same;
+            return result;
+        }
+        if (!doubtful && entry.fingerprint2Decoder == fingerprint.decoder) {
+            return result;
+        }
+    } else if (!doubtful && entry.fingerprintDecoder == fingerprint.decoder &&
+            entry.audioFingerprint != fingerprint.fingerprintV1) {
+        return result;
+    }
+    const auto sampleRate = fingerprint.signalInfo.getSampleRate();
+    if (!doubtful &&
+            (static_cast<audio::SampleRate::value_t>(entry.sampleRate) != sampleRate.value() ||
+                    std::abs(entry.sourceFrameLength -
+                            static_cast<qint64>(fingerprint.frameLength)) >
+                            kMaxLengthDifferenceSeconds * sampleRate.value())) {
+        return result;
+    }
+    result = StemOriginCheck::check(originalPath,
+            cacheManager.absolutePath(entry.relativePath),
+            entry.codecProfile);
+    if (result.verdict == StemOriginCheck::Verdict::Same &&
+            anotherFileFitsBetter(
+                    cacheManager, entry, originalPath, fingerprint, result.lowestScore)) {
+        result.verdict = StemOriginCheck::Verdict::Different;
+    }
+    if (result.verdict == StemOriginCheck::Verdict::Different && doubtful) {
+        result.verdict = StemOriginCheck::Verdict::Unknown;
+    }
+    return result;
 }
 
 } // anonymous namespace
@@ -63,9 +132,12 @@ StemReverifyResult StemReverifier::run(
     QList<Candidate> samePath;
     QSet<QString> profilesOfPath;
     for (const auto& binding : pIndex->bindingsForPath(request.canonicalPath)) {
-        const auto entry = pIndex->entry(binding.cacheKey);
-        samePath.append(Candidate{binding, entry ? entry->fingerprintDecoder : QString()});
         profilesOfPath.insert(binding.profileId);
+        const auto entry = pIndex->entry(binding.cacheKey);
+        // Stems that cannot be used are not compared; the binding stays.
+        if (entry && entry->isUsable()) {
+            samePath.append(Candidate{binding, *entry});
+        }
     }
     QList<Candidate> otherPaths;
     if (request.trackId.isValid()) {
@@ -74,7 +146,10 @@ StemReverifyResult StemReverifier::run(
                     profilesOfPath.contains(info.binding.profileId) || !info.entryUsable) {
                 continue;
             }
-            otherPaths.append(Candidate{info.binding, info.fingerprintDecoder});
+            const auto entry = pIndex->entry(info.binding.cacheKey);
+            if (entry) {
+                otherPaths.append(Candidate{info.binding, *entry});
+            }
         }
     }
     if (samePath.isEmpty() && otherPaths.isEmpty()) {
@@ -82,34 +157,71 @@ StemReverifyResult StemReverifier::run(
     }
 
     // (3) One fingerprint for all candidates (opens without the opt-in).
-    const auto fingerprint = AudioFingerprinter::computeForFile(request.canonicalPath);
+    auto fingerprint = AudioFingerprinter::computeForFile(request.canonicalPath);
     if (!fingerprint) {
         kLogger.warning() << "Cannot re-verify, failed to decode" << request.canonicalPath;
         result.failed = true;
         return result;
     }
 
+    // The file is what it was when it was bound, but sounds different: a disk with
+    // a problem may also look like a shorter file that was read completely.
+    for (const auto& candidate : std::as_const(samePath)) {
+        if (candidate.binding.sourceSizeBytes == sizeBytes &&
+                candidate.binding.sourceMtimeUtc == mtimeUtc &&
+                // Otherwise another track has brought the decoder of the entry up to
+                // date, and it says nothing about this binding.
+                (!candidate.entry.hasFingerprint2() || candidate.binding.isVerified()) &&
+                candidate.entry.fingerprintDecoder == fingerprint->decoder &&
+                candidate.binding.audioFingerprint != fingerprint->fingerprintV1) {
+            fingerprint->complete = false;
+        }
+    }
+    const bool doubtful = !fingerprint->complete;
+
     // (4) Compare.
     for (const auto& candidate : std::as_const(samePath)) {
         const StemCacheBinding& binding = candidate.binding;
-        if (fingerprintMatches(candidate, *fingerprint)) {
-            if (pCacheManager->updateBindingStat(
-                        binding.canonicalPath, binding.profileId, sizeBytes, mtimeUtc)) {
+        const auto check = compare(*pCacheManager,
+                candidate.entry,
+                request.canonicalPath,
+                *fingerprint,
+                doubtful);
+        switch (check.verdict) {
+        case StemOriginCheck::Verdict::Same:
+            if (pCacheManager->verifyBinding(binding,
+                        candidate.entry.relativePath,
+                        sizeBytes,
+                        mtimeUtc,
+                        *fingerprint)) {
                 ++result.confirmedBindings;
+                if (binding.sourceSizeBytes == sizeBytes && binding.sourceMtimeUtc == mtimeUtc) {
+                    ++result.onlyProvenBindings;
+                }
             } else {
                 kLogger.warning() << "Failed to update the binding of" << binding.canonicalPath;
             }
-            continue;
-        }
-        kLogger.info() << "The audio of" << binding.canonicalPath
-                       << (candidate.fingerprintDecoder == fingerprint->decoder
-                                          ? "has changed"
-                                          : "was fingerprinted by another decoder")
-                       << "- dropping its binding for" << binding.profileId;
-        if (pCacheManager->dropBinding(binding.canonicalPath, binding.profileId)) {
-            ++result.droppedBindings;
-        } else {
-            kLogger.warning() << "Failed to drop the binding of" << binding.canonicalPath;
+            break;
+        case StemOriginCheck::Verdict::Different:
+            kLogger.info() << "The stems bound to" << binding.canonicalPath
+                           << "belong to other audio - dropping the binding for"
+                           << binding.profileId;
+            if (pCacheManager->dropBinding(binding.canonicalPath, binding.profileId)) {
+                ++result.droppedBindings;
+            } else {
+                kLogger.warning() << "Failed to drop the binding of" << binding.canonicalPath;
+            }
+            break;
+        case StemOriginCheck::Verdict::Unknown:
+            kLogger.warning() << "Cannot decide whether the stems belong to"
+                              << binding.canonicalPath << "- not using them for now";
+            ++result.undecidedBindings;
+            if (check.stemFileDamaged &&
+                    pIndex->markEntryCorrupted(
+                            candidate.entry.cacheKey, candidate.entry.relativePath)) {
+                ++result.damagedEntries;
+            }
+            break;
         }
     }
     // R18a: a relocated file. One rebind per profile.
@@ -117,14 +229,20 @@ StemReverifyResult StemReverifier::run(
     for (const auto& candidate : std::as_const(otherPaths)) {
         const StemCacheBinding& binding = candidate.binding;
         if (reboundProfiles.contains(binding.profileId) ||
-                !fingerprintMatches(candidate, *fingerprint)) {
+                compare(*pCacheManager,
+                        candidate.entry,
+                        request.canonicalPath,
+                        *fingerprint,
+                        doubtful)
+                                .verdict != StemOriginCheck::Verdict::Same) {
             continue;
         }
-        const auto rebind = pCacheManager->rebindBinding(binding.canonicalPath,
+        const auto rebind = pCacheManager->rebindBinding(binding,
+                candidate.entry.relativePath,
                 request.canonicalPath,
-                binding.profileId,
                 sizeBytes,
-                mtimeUtc);
+                mtimeUtc,
+                *fingerprint);
         if (!rebind.rebound) {
             continue;
         }

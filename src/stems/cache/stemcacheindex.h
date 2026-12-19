@@ -22,10 +22,22 @@ class StemCacheLease;
 /// One row of `stem_entries`: a generated stem file in `objects/`.
 struct StemCacheEntry {
     QString cacheKey;
+    /// Version 1 (AudioFingerprint::fingerprintV1) of the original. Only older
+    /// builds and entries without `fingerprint2` use it.
     QString audioFingerprint;
     QString fingerprintDecoder;
+    /// AudioFingerprint::fingerprint of the original that the stems were made
+    /// from. Empty for an entry of an older build until it has been verified.
+    QString fingerprint2;
+    /// Decoder of `fingerprint2`. Empty if that fingerprint is not complete, so
+    /// that a difference from another one proves nothing.
+    QString fingerprint2Decoder;
+    /// The file that `fingerprint2` belongs to. If an older build has given the
+    /// entry another file, it differs from `relativePath`.
+    QString fingerprint2Path;
     /// Relative to the cache directory, always with '/' separators,
-    /// e.g. "objects/0a/0a4f...81b.stem.mp4".
+    /// e.g. "objects/0a/0a4f...81b-5f3c21aa.stem.mp4". Every generation has a
+    /// file name of its own.
     QString relativePath;
     qint64 fileSizeBytes = 0;
     QString providerId;
@@ -55,6 +67,16 @@ struct StemCacheEntry {
     qint64 lastAccessedUtc = 0;
     bool pinned = false;
     bool corrupted = false;
+    /// Memory-only: the file was missing at the start. The row stays, because
+    /// the disk may only be away for a moment.
+    bool fileMissing = false;
+
+    bool isUsable() const {
+        return !corrupted && !fileMissing;
+    }
+    bool hasFingerprint2() const {
+        return !fingerprint2.isEmpty() && fingerprint2Path == relativePath;
+    }
 
     /// "provider_id|model_id|codec_profile|stem_format_version"
     QString profileId() const {
@@ -79,11 +101,32 @@ struct StemCacheBinding {
     qint64 sourceSizeBytes = 0;
     /// Milliseconds since epoch (UTC).
     qint64 sourceMtimeUtc = 0;
+    /// Version 1, see StemCacheEntry::audioFingerprint.
     QString audioFingerprint;
     QString cacheKey;
+    /// AudioFingerprint::fingerprint of the file at `canonicalPath`.
+    QString fingerprint2;
+    /// The size and mtime for which the stems were proven to belong to this
+    /// file. Empty for a binding that an older build wrote: it may have bound the
+    /// stems of another track with the same first 10 s.
+    QString verifiedStat;
+
+    void setVerified(const QString& fingerprint) {
+        fingerprint2 = fingerprint;
+        verifiedStat = currentStat();
+    }
+    /// Stems are only handed out for a verified binding.
+    bool isVerified() const {
+        return !fingerprint2.isEmpty() && verifiedStat == currentStat();
+    }
     /// Memory-only: the size and mtime were confirmed against the file
     /// system since startup (by a hit or an insert). Not stored in the DB.
     bool confirmed = false;
+
+  private:
+    QString currentStat() const {
+        return QString::number(sourceSizeBytes) + QChar('|') + QString::number(sourceMtimeUtc);
+    }
 };
 
 /// A binding together with the facts of its entry that re-verification needs
@@ -120,6 +163,8 @@ struct StemCacheStatus {
     bool confirmed = false;
     /// For Queued/Generating; -1 means indeterminate.
     int progressPercent = -1;
+    /// For Error, and for Cached if the last attempt to make the stems again
+    /// failed.
     QString errorMessage;
 };
 
@@ -140,7 +185,8 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
         Hit,
         /// No binding for the path (in any profile).
         NoBinding,
-        /// A binding exists but size or mtime of the original differ.
+        /// A binding exists but size or mtime of the original differ, or it has
+        /// not been verified since an older build wrote it.
         Stale,
         /// The track is bypassed for this session.
         Bypassed,
@@ -180,16 +226,19 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     /// set and deferred deletes are kept.
     void reset(const QList<StemCacheEntry>& entries, const QList<StemCacheBinding>& bindings);
     void insertEntry(const StemCacheEntry& entry);
+    /// An entry got another file. Returns true if the caller may delete the old
+    /// one now; otherwise it goes when the leases of the entry are released.
+    bool retireFile(const QString& cacheKey, const QString& absoluteFilePath);
+    /// See StemCacheEntry::fileMissing.
+    void setEntryFileMissing(const QString& cacheKey, bool missing);
+    /// The entry of this audio in this profile, whatever its key.
+    std::optional<StemCacheEntry> entryForFingerprint(
+            const QString& fingerprint2, const QString& profileId) const;
     /// Inserts or replaces the binding for (canonicalPath, profileId).
-    void insertBinding(const StemCacheBinding& binding);
+    /// Its original has just been looked at, unless `confirmed` is false.
+    void insertBinding(const StemCacheBinding& binding, bool confirmed = true);
     void removeBinding(const QString& canonicalPath, const QString& profileId);
-    /// Updates size and mtime of an existing binding (re-verification) and
-    /// marks it confirmed. Returns false if there is no such binding.
-    bool updateBindingStat(const QString& canonicalPath,
-            const QString& profileId,
-            qint64 sourceSizeBytes,
-            qint64 sourceMtimeUtc);
-    /// Marks an existing binding as confirmed (stat-only sweep).
+    /// Marks an existing, verified binding as confirmed (stat-only sweep).
     bool confirmBinding(const QString& canonicalPath, const QString& profileId);
     /// Removes the entry and all bindings that reference it (R16).
     ///
@@ -204,7 +253,9 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     /// `pRemovedBindings` if given. The caller deletes the file.
     bool removeEntryIfEvictable(
             const QString& cacheKey, QList<StemCacheBinding>* pRemovedBindings = nullptr);
-    void markEntryCorrupted(const QString& cacheKey);
+    /// Only if the entry still has the file `relativePath`. Returns whether it
+    /// has.
+    bool markEntryCorrupted(const QString& cacheKey, const QString& relativePath);
 
     std::optional<StemCacheEntry> entry(const QString& cacheKey) const;
     QList<StemCacheBinding> bindingsForPath(const QString& canonicalPath) const;
@@ -248,7 +299,8 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     // ---- status snapshot (GUI) ----
     StemCacheStatus status(TrackId trackId) const;
     /// For transient states (Queued, Generating, Error) set by the scheduler.
-    /// Setting State::None recomputes the status from the bindings.
+    /// Setting State::None recomputes the status from the bindings. An Error of
+    /// a track that still has stems stays State::Cached, with the message.
     void setStatus(TrackId trackId, const StemCacheStatus& status);
 
     // ---- bypass (session-scoped) ----
@@ -279,6 +331,8 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
   private:
     QList<StemCacheBinding> orderedBindingsLocked(const QString& canonicalPath) const;
     bool isEntryUsableLocked(const QString& cacheKey) const;
+    bool isBindingVerifiedLocked(const StemCacheBinding& binding) const;
+    void recomputeStatusOfEntryLocked(const QString& cacheKey);
     void recomputeStatusLocked(TrackId trackId);
     void removeBindingFromTrackLocked(const StemCacheBinding& binding);
     std::shared_ptr<StemCacheLease> acquireLeaseLocked(const QString& cacheKey);
@@ -294,8 +348,10 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     QHash<TrackId, StemCacheStatus> m_status;
     QHash<QString, int> m_leaseCounts;
     QSet<TrackId> m_bypassed;
-    /// cache key -> absolute file path, deleted when the lease count is 0
-    QHash<QString, QString> m_deferredDeletes;
+    /// cache key -> absolute file paths, deleted when the lease count is 0.
+    /// Leases belong to a key, so a file that replaced another one under the
+    /// same key delays the deletion of the old one, but never goes with it.
+    QHash<QString, QStringList> m_deferredDeletes;
     /// absolute paths whose deletion failed (no lease left)
     QSet<QString> m_failedDeletes;
     QHash<QString, qint64> m_dirtyAccessTimes;

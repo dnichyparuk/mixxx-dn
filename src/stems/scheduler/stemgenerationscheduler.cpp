@@ -87,7 +87,7 @@ void StemGenerationScheduler::setTrackLoadedPredicate(TrackLoadedPredicate predi
     m_trackLoadedPredicate = std::move(predicate);
 }
 
-bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack) {
+bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack, bool replacesOldStems) {
     if (m_stopped || !pTrack) {
         return false;
     }
@@ -103,7 +103,9 @@ bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack) {
     }
     // A request of the user (menu) tries again; a failure gives one message again.
     setGeneratorHold(false);
-    m_queue.append(QueuedJob{m_nextJobId++, trackId, pTrack, m_settings, JobOrigin::Batch});
+    QueuedJob job{m_nextJobId++, trackId, pTrack, m_settings, JobOrigin::Batch};
+    job.replacesOldStems = replacesOldStems;
+    m_queue.append(std::move(job));
     setStatus(trackId, StemCacheStatus::State::Queued, QString());
     dispatchNext();
     return true;
@@ -405,6 +407,7 @@ void StemGenerationScheduler::dispatchNext() {
     job.pTrack = std::move(queued.pTrack);
     job.settings = queued.settings;
     job.skipOwedMaintenance = deckJobReady;
+    job.replacesOldStems = queued.replacesOldStems;
     const bool submitted = m_pWorker->submit(std::move(job));
     // Only after submit(): the worker now sees the job.
     m_pWorker->setMaintenanceHeld(false);
@@ -418,6 +421,7 @@ void StemGenerationScheduler::dispatchNext() {
     }
     m_runningJob = RunningJob{
             queued.jobId, queued.trackId, std::move(queued.settings), queued.origin};
+    m_runningJob->replacesOldStems = queued.replacesOldStems;
 }
 
 void StemGenerationScheduler::requeuePreempted(const RunningJob& job) {
@@ -436,12 +440,10 @@ void StemGenerationScheduler::requeuePreempted(const RunningJob& job) {
                           << ": the track cannot be loaded again";
         return;
     }
-    m_queue.insert(batchQueueHead(),
-            QueuedJob{m_nextJobId++,
-                    job.trackId,
-                    std::move(pTrack),
-                    job.settings,
-                    JobOrigin::Batch});
+    QueuedJob again{
+            m_nextJobId++, job.trackId, std::move(pTrack), job.settings, JobOrigin::Batch};
+    again.replacesOldStems = job.replacesOldStems;
+    m_queue.insert(batchQueueHead(), std::move(again));
 }
 
 void StemGenerationScheduler::updateStatusFromJobs(TrackId trackId) {

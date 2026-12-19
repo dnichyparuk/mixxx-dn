@@ -27,14 +27,22 @@ struct StemReverifyRequest {
 struct StemReverifyResult {
     TrackId trackId;
     QString canonicalPath;
-    /// Bindings of the path whose fingerprint matched; their size and mtime
-    /// were updated and they are confirmed now.
+    /// Bindings of the path whose stems belong to the audio of the file; their
+    /// size, mtime and fingerprint were updated and they are confirmed now.
     int confirmedBindings = 0;
-    /// Bindings of the path whose audio differs (or whose fingerprint was
-    /// produced by another decoder); they were deleted.
+    /// Those of them whose file had not changed: they came from an older build
+    /// and were only proven.
+    int onlyProvenBindings = 0;
+    /// Bindings of the path whose stems belong to other audio; they were
+    /// deleted. The stem file stays.
     int droppedBindings = 0;
-    /// Bindings of the track under another path whose fingerprint matched
-    /// the file at `canonicalPath`; they were bound to `canonicalPath` (R18a).
+    /// Bindings that could not be decided; they stay as they are.
+    int undecidedBindings = 0;
+    /// Stem files that exist but cannot be opened. Their entries are marked in
+    /// memory only: a disk with a problem must not spoil the index.
+    int damagedEntries = 0;
+    /// Bindings of the track under another path whose stems belong to the file at
+    /// `canonicalPath`; they were bound to `canonicalPath` (R18a).
     int reboundBindings = 0;
     /// Old bindings deleted by a rebind because their path no longer exists.
     int droppedOldBindings = 0;
@@ -45,12 +53,13 @@ struct StemReverifyResult {
         return confirmedBindings > 0 || reboundBindings > 0;
     }
     bool hasChanges() const {
-        return confirmedBindings > 0 || droppedBindings > 0 || reboundBindings > 0;
+        return confirmedBindings > 0 || droppedBindings > 0 || reboundBindings > 0 ||
+                damagedEntries > 0;
     }
 };
 
-/// Runs a re-verification. Blocking (decodes the first seconds of the
-/// original), runs SQL: call it on the cache worker thread, which holds a
+/// Runs a re-verification. Blocking (decodes parts of the original and
+/// maybe of the stem file), runs SQL: call it on the cache worker thread, which holds a
 /// DbConnectionPooler for the cache database (or from tests).
 ///
 /// Algorithm:
@@ -58,13 +67,16 @@ struct StemReverifyResult {
 /// 2. Candidates: every binding for the path, and (R18a) every binding of
 ///    the TrackId under another path for a profile that has no binding for
 ///    the path. Without candidates nothing is decoded.
-/// 3. Compute the fingerprint once (AudioFingerprinter, D15).
-/// 4. A fingerprint is only compared if the stored `fingerprint_decoder` of
-///    the entry equals the current decoder. For a binding of the path:
-///    match -> updateBindingStat() with the stat from step 1, otherwise
-///    dropBinding(). For a binding under another path: match ->
-///    rebindBinding() (the old binding is deleted only if its path no longer
-///    exists), otherwise it is left alone.
+/// 3. Compute the fingerprint once (AudioFingerprinter).
+/// 4. Compare with the fingerprint of the entry. Equal: the same audio, whatever
+///    decoder made them. Different with the same decoder: other audio. Neither
+///    (another decoder, or only a version 1 fingerprint, which versions of a song
+///    with the same intro share): compare the file with the mix inside the stem
+///    file (StemOriginCheck).
+///    For a binding of the path: same -> verifyBinding() with the stat from step
+///    1, other audio -> dropBinding(), undecided -> nothing. For a binding under
+///    another path: same -> rebindBinding() (the old binding is deleted only if
+///    its path no longer exists), otherwise it is left alone.
 class StemReverifier final {
   public:
     static StemReverifyResult run(StemCacheManager* pCacheManager,

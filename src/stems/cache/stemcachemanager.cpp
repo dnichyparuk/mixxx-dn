@@ -7,13 +7,16 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
+#include <QMutexLocker>
+#include <QSet>
 #include <QUuid>
 #include <algorithm>
 
 #include "sources/soundsourcestem.h"
-#include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachelease.h"
 #include "track/steminfoimporter.h"
+#include "util/audiofingerprint.h"
 #include "util/logger.h"
 
 #ifdef Q_OS_WIN
@@ -32,6 +35,8 @@ namespace {
 const Logger kLogger("StemCacheManager");
 
 constexpr int kStemCount = 4;
+constexpr int kMaxLoggedUnknownFiles = 10;
+const QString kPartFileSuffix = QStringLiteral(".stem.mp4.part");
 
 qint64 nowUtc() {
     return QDateTime::currentMSecsSinceEpoch();
@@ -44,15 +49,11 @@ qint64 mtimeUtc(const QFileInfo& fileInfo) {
 bool syncFileToDisk(const QString& filePath);
 void syncDirectoryToDisk(const QString& dirPath);
 
-/// Copies or moves `srcPath` to `dstPath` (which must not exist) through a
-/// temporary file in `tmpDir`, so that `dstPath` never exists partially.
-bool publishFile(const QString& srcPath,
-        const QString& dstPath,
-        const QString& tmpDir,
-        bool moveFile) {
+/// Copies or moves `srcPath` to a flushed temporary file in `tmpDir`. Returns its
+/// path, or an empty string.
+QString stageFile(const QString& srcPath, const QString& tmpDir, bool moveFile) {
     const QString tmpPath = QDir(tmpDir).filePath(
-            QUuid::createUuid().toString(QUuid::WithoutBraces) +
-            QStringLiteral(".stem.mp4.part"));
+            QUuid::createUuid().toString(QUuid::WithoutBraces) + kPartFileSuffix);
     bool staged = false;
     if (moveFile) {
         staged = QFile::rename(srcPath, tmpPath);
@@ -65,21 +66,57 @@ bool publishFile(const QString& srcPath,
     }
     if (!staged) {
         kLogger.warning() << "Failed to stage" << srcPath << "as" << tmpPath;
-        return false;
+        return QString();
     }
-    // Flush the content before the rename makes it visible.
     if (!syncFileToDisk(tmpPath)) {
         kLogger.warning() << "Failed to flush" << tmpPath;
         QFile::remove(tmpPath);
-        return false;
+        return QString();
     }
-    if (!QDir().mkpath(QFileInfo(dstPath).absolutePath()) || !QFile::rename(tmpPath, dstPath)) {
-        kLogger.warning() << "Failed to publish" << tmpPath << "as" << dstPath;
-        QFile::remove(tmpPath);
-        return false;
-    }
-    syncDirectoryToDisk(QFileInfo(dstPath).absolutePath());
-    return true;
+    return tmpPath;
+}
+
+/// An entry without key and path, see StemCacheManager::storeStems().
+StemCacheEntry newEntry(const AudioFingerprint& fingerprint,
+        const QList<StemInfo>& stemInfos,
+        const StemCacheImportOptions& options) {
+    StemCacheEntry entry;
+    entry.audioFingerprint = fingerprint.fingerprintV1;
+    entry.fingerprintDecoder = fingerprint.decoder;
+    entry.fingerprint2 = fingerprint.fingerprint;
+    entry.fingerprint2Decoder = fingerprint.complete ? fingerprint.decoder : QString();
+    entry.providerId = options.providerId;
+    entry.modelId = options.modelId;
+    entry.providerVersion = options.providerVersion;
+    entry.codecProfile = options.codecProfile;
+    entry.preset = options.preset;
+    entry.stemFormatVersion = options.stemFormatVersion;
+    entry.sampleRate = static_cast<int>(fingerprint.signalInfo.getSampleRate().value());
+    entry.frameLength = fingerprint.frameLength;
+    entry.sourceChannels = static_cast<int>(fingerprint.signalInfo.getChannelCount().value());
+    entry.sourceBitrate = fingerprint.bitrate.isValid()
+            ? static_cast<int>(fingerprint.bitrate.value())
+            : 0;
+    entry.sourceFrameLength = fingerprint.frameLength;
+    entry.frameOffset = 0;
+    entry.stemInfos = stemInfos;
+    entry.createdAtUtc = nowUtc();
+    entry.lastAccessedUtc = entry.createdAtUtc;
+    entry.pinned = options.pinned;
+    return entry;
+}
+
+/// A verified binding without the key of its entry.
+StemCacheBinding newBinding(const StemCacheGeneratedOriginal& original, const QString& profileId) {
+    StemCacheBinding binding;
+    binding.trackId = original.trackId;
+    binding.canonicalPath = original.canonicalPath;
+    binding.profileId = profileId;
+    binding.sourceSizeBytes = original.sizeBytes;
+    binding.sourceMtimeUtc = original.mtimeUtc;
+    binding.audioFingerprint = original.fingerprint.fingerprintV1;
+    binding.setVerified(original.fingerprint.fingerprint);
+    return binding;
 }
 
 /// Flushes the content of a closed file to the storage device.
@@ -128,6 +165,7 @@ void syncDirectoryToDisk(const QString& dirPath) {
 const QString StemCacheManager::kObjectsDirName = QStringLiteral("objects");
 const QString StemCacheManager::kTmpDirName = QStringLiteral(".tmp");
 const QString StemCacheManager::kStemFileSuffix = QStringLiteral(".stem.mp4");
+const QString StemCacheManager::kLockFileName = QStringLiteral(".lock");
 
 StemCacheManager::StemCacheManager(const QString& cacheDir)
         : m_cacheDir(QDir(cacheDir).absolutePath()),
@@ -150,10 +188,32 @@ QString StemCacheManager::absolutePath(const QString& relativePath) const {
 }
 
 // static
-QString StemCacheManager::relativeObjectPath(const QString& cacheKey) {
+QString StemCacheManager::relativeObjectPath(
+        const QString& cacheKey, const QString& generation) {
     DEBUG_ASSERT(cacheKey.size() >= 2);
-    return kObjectsDirName + QChar('/') + cacheKey.left(2) + QChar('/') + cacheKey +
+    QString fileName = cacheKey;
+    if (!generation.isEmpty()) {
+        fileName += QChar('-') + generation;
+    }
+    return kObjectsDirName + QChar('/') + cacheKey.left(2) + QChar('/') + fileName +
             kStemFileSuffix;
+}
+
+// static
+bool StemCacheManager::isObjectPath(const QString& relativePath) {
+    return relativePath.startsWith(kObjectsDirName + QChar('/')) &&
+            relativePath.endsWith(kStemFileSuffix) &&
+            !relativePath.contains(QStringLiteral("..")) &&
+            QDir::cleanPath(relativePath) == relativePath;
+}
+
+// static
+bool StemCacheManager::isTemporaryName(const QString& fileName) {
+    if (fileName.endsWith(kPartFileSuffix)) {
+        return true;
+    }
+    constexpr int kUuidLength = 36;
+    return fileName.size() == kUuidLength && !QUuid::fromString(fileName).isNull();
 }
 
 // static
@@ -179,7 +239,8 @@ QString StemCacheManager::cacheKeyFromStemFileUrl(const QUrl& stemFileUrl) {
     if (!fileName.endsWith(kStemFileSuffix)) {
         return QString();
     }
-    return fileName.left(fileName.size() - kStemFileSuffix.size());
+    // Without the generation, see relativeObjectPath().
+    return fileName.left(fileName.size() - kStemFileSuffix.size()).section(QChar('-'), 0, 0);
 }
 
 // static
@@ -257,27 +318,92 @@ StemCacheManager::ExportLookupResult StemCacheManager::lookupForExport(
 }
 
 bool StemCacheManager::open() {
+    m_problem = StemCacheProblem::None;
+    m_renamedIndex.clear();
     QDir dir;
     if (!dir.mkpath(m_cacheDir) || !dir.mkpath(objectsDir()) || !dir.mkpath(tmpDir())) {
         kLogger.warning() << "Failed to create the cache directory" << m_cacheDir;
+        m_problem = StemCacheProblem::DirectoryUnavailable;
         return false;
     }
-    // Only the cache worker writes to .tmp, and it is not running yet.
+    if (!takeLock()) {
+        return false;
+    }
+    if (!openIndex()) {
+        // For a Mixxx that can use it.
+        m_isOpen.store(false);
+        m_pLock.reset();
+        return false;
+    }
+    m_isOpen.store(true);
+
+    // Nobody else uses .tmp while we hold the lock, and the worker of this
+    // Mixxx is not running yet. It removes its job directories itself.
     QDir tmp(tmpDir());
     const auto tmpFiles = tmp.entryList(QDir::Files | QDir::Hidden);
     for (const auto& fileName : tmpFiles) {
-        if (!tmp.remove(fileName)) {
+        if (isTemporaryName(fileName) && !tmp.remove(fileName)) {
             kLogger.info() << "Failed to purge temporary file" << tmp.filePath(fileName);
         }
     }
-    if (!m_db.initialize()) {
-        kLogger.warning() << "Failed to initialize the cache database" << m_db.filePath();
-        return false;
-    }
-    if (!reloadIndex()) {
-        return false;
-    }
     m_pIndex->processDeferredDeletes();
+    return true;
+}
+
+bool StemCacheManager::takeLock() {
+    if (m_pLock) {
+        return true;
+    }
+    auto pLock = std::make_unique<QLockFile>(QDir(m_cacheDir).filePath(kLockFileName));
+    // Never take it from a program that only looks slow or dead.
+    pLock->setStaleLockTime(0);
+    if (!pLock->tryLock()) {
+        if (pLock->error() != QLockFile::LockFailedError) {
+            kLogger.warning() << "Cannot write to the cache directory" << m_cacheDir;
+            m_problem = StemCacheProblem::DirectoryUnavailable;
+            return false;
+        }
+        // The system keeps the file open and locked as long as its owner lives:
+        // removing works only for one that a crash left behind, or that was
+        // copied together with the cache.
+        if (!pLock->removeStaleLockFile() || !pLock->tryLock()) {
+            // Windows does not tell the two apart.
+            m_problem = QFileInfo::exists(pLock->fileName())
+                    ? StemCacheProblem::InUse
+                    : StemCacheProblem::DirectoryUnavailable;
+            kLogger.warning() << "Cannot lock the stem cache" << m_cacheDir
+                              << (m_problem == StemCacheProblem::InUse
+                                                 ? "- another Mixxx uses it"
+                                                 : "- cannot write there");
+            return false;
+        }
+    }
+    m_pLock = std::move(pLock);
+    return true;
+}
+
+bool StemCacheManager::openIndex() {
+    bool initialized = m_db.initialize();
+    if (!initialized && m_db.state() == StemCacheDb::State::Damaged) {
+        m_renamedIndex = m_db.moveAside();
+        if (!m_renamedIndex.isEmpty()) {
+            m_problem = StemCacheProblem::IndexDamaged;
+            initialized = m_db.initialize();
+        }
+    } else if (initialized && m_db.state() == StemCacheDb::State::Created) {
+        QDirIterator it(objectsDir(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        if (it.hasNext()) {
+            kLogger.warning() << "There are stem files, but no index in" << m_cacheDir;
+            m_problem = StemCacheProblem::IndexMissing;
+        }
+    }
+    if (!initialized || !reloadIndex()) {
+        kLogger.warning() << "Failed to open the cache database" << m_db.filePath();
+        m_problem = m_db.state() == StemCacheDb::State::Newer
+                ? StemCacheProblem::IndexNewer
+                : StemCacheProblem::IndexUnreadable;
+        return false;
+    }
     return true;
 }
 
@@ -287,9 +413,12 @@ bool StemCacheManager::reloadIndex() {
     }
     const auto entries = m_db.loadEntries();
     const auto bindings = m_db.loadBindings();
-    m_pIndex->reset(entries, bindings);
-    kLogger.info() << "Loaded" << entries.size() << "cached stem entries and"
-                   << bindings.size() << "bindings from" << m_db.filePath();
+    if (!entries || !bindings) {
+        return false;
+    }
+    m_pIndex->reset(*entries, *bindings);
+    kLogger.info() << "Loaded" << entries->size() << "cached stem entries and"
+                   << bindings->size() << "bindings from" << m_db.filePath();
     return true;
 }
 
@@ -297,6 +426,9 @@ std::optional<StemCacheEntry> StemCacheManager::importExistingStem(TrackId track
         const QString& originalLocation,
         const QString& stemFilePath,
         const StemCacheImportOptions& options) {
+    if (!isOpen()) {
+        return std::nullopt;
+    }
     // Stat the original before decoding it (R18b): a concurrent tag write
     // leaves the binding stale instead of wrongly fresh.
     const QFileInfo originalInfo(originalLocation);
@@ -348,85 +480,43 @@ std::optional<StemCacheEntry> StemCacheManager::importExistingStem(TrackId track
                        << "differs from the original" << fingerprint->frameLength;
     }
 
-    const QString cacheKey = computeCacheKey(fingerprint->fingerprint,
-            options.providerId,
-            options.modelId,
-            options.codecProfile,
-            options.stemFormatVersion);
-    const QString relativePath = relativeObjectPath(cacheKey);
-    const QString objectPath = absolutePath(relativePath);
-    bool published = false;
-    const bool reusedObject = QFileInfo::exists(objectPath);
-    if (reusedObject) {
-        // Same content key: the existing object is reused.
-        if (options.moveFile &&
-                QFileInfo(stemFilePath).canonicalFilePath() !=
-                        QFileInfo(objectPath).canonicalFilePath()) {
-            QFile::remove(stemFilePath);
-        }
-        // An object without an index entry is an orphan that we own now.
-        published = !m_pIndex->entry(cacheKey).has_value();
-    } else {
-        if (!QDir().mkpath(tmpDir()) ||
-                !publishFile(stemFilePath, objectPath, tmpDir(), options.moveFile)) {
-            return std::nullopt;
-        }
-        published = true;
-    }
-
-    const qint64 now = nowUtc();
-    StemCacheEntry entry;
-    entry.cacheKey = cacheKey;
-    entry.audioFingerprint = fingerprint->fingerprint;
-    entry.fingerprintDecoder = fingerprint->decoder;
-    entry.relativePath = relativePath;
-    entry.fileSizeBytes = QFileInfo(objectPath).size();
-    entry.providerId = options.providerId;
-    entry.modelId = options.modelId;
-    entry.providerVersion = options.providerVersion;
-    entry.codecProfile = options.codecProfile;
-    entry.stemFormatVersion = options.stemFormatVersion;
-    entry.sampleRate = static_cast<int>(stemSampleRate.value());
+    StemCacheGeneratedOriginal original;
+    original.trackId = trackId;
+    original.canonicalPath = originalCanonicalPath;
+    original.sizeBytes = originalSize;
+    original.mtimeUtc = originalMtime;
+    original.fingerprint = *fingerprint;
+    StemCacheEntry entry = newEntry(*fingerprint, stemInfos, options);
     entry.frameLength = stemFrameLength;
-    entry.sourceChannels = static_cast<int>(fingerprint->signalInfo.getChannelCount().value());
-    entry.sourceBitrate = fingerprint->bitrate.isValid()
-            ? static_cast<int>(fingerprint->bitrate.value())
-            : 0;
-    entry.sourceFrameLength = fingerprint->frameLength;
-    entry.frameOffset = 0;
-    entry.stemInfos = stemInfos;
-    const auto existing = m_pIndex->entry(cacheKey);
-    if (reusedObject) {
-        // The file was made earlier, maybe with another preset of the same model.
-        entry.preset = existing ? existing->preset : QString();
-    } else {
-        entry.preset = options.preset;
-    }
-    entry.createdAtUtc = existing ? existing->createdAtUtc : now;
-    entry.lastAccessedUtc = now;
-    entry.pinned = options.pinned;
+    StemCacheBinding binding = newBinding(original, entry.profileId());
 
-    StemCacheBinding binding;
-    binding.trackId = trackId;
-    binding.canonicalPath = originalCanonicalPath;
-    binding.profileId = entry.profileId();
-    binding.sourceSizeBytes = originalSize;
-    binding.sourceMtimeUtc = originalMtime;
-    binding.audioFingerprint = entry.audioFingerprint;
-    binding.cacheKey = cacheKey;
-
-    if (!m_db.insertEntryAndBinding(entry, binding)) {
-        kLogger.warning() << "Failed to insert cache entry" << cacheKey;
-        if (published) {
-            QFile::remove(objectPath);
+    {
+        const QMutexLocker locker(&m_writeMutex);
+        auto existing = existingEntry(entry);
+        if (existing && existing->isUsable() && existing->hasFingerprint2() &&
+                QFileInfo::exists(absolutePath(existing->relativePath))) {
+            existing->lastAccessedUtc = entry.lastAccessedUtc;
+            existing->pinned |= options.pinned;
+            binding.cacheKey = existing->cacheKey;
+            if (!m_db.insertEntryAndBinding(*existing, binding)) {
+                kLogger.warning() << "Failed to bind the cache entry" << existing->cacheKey;
+                return std::nullopt;
+            }
+            m_pIndex->insertEntry(*existing);
+            m_pIndex->insertBinding(binding);
+            if (options.moveFile &&
+                    QFileInfo(stemFilePath).canonicalFilePath() !=
+                            QFileInfo(absolutePath(existing->relativePath)).canonicalFilePath()) {
+                QFile::remove(stemFilePath);
+            }
+            return existing;
         }
+    }
+    const QString partFilePath = stageFile(stemFilePath, tmpDir(), options.moveFile);
+    if (partFilePath.isEmpty()) {
         return std::nullopt;
     }
-    m_pIndex->insertEntry(entry);
-    m_pIndex->insertBinding(binding);
-    kLogger.info() << "Imported stem file" << stemFilePath << "for" << originalCanonicalPath
-                   << "as" << relativePath;
-    return entry;
+    return storeStems(std::move(entry), std::move(binding), partFilePath, false);
 }
 
 std::optional<StemCacheEntry> StemCacheManager::commitGenerated(
@@ -440,7 +530,8 @@ std::optional<StemCacheEntry> StemCacheManager::commitGenerated(
             kLogger.warning() << "Failed to remove" << partFilePath;
         }
     };
-    if (original.canonicalPath.isEmpty() || original.fingerprint.fingerprint.isEmpty() ||
+    if (!isOpen() || original.canonicalPath.isEmpty() ||
+            original.fingerprint.fingerprint.isEmpty() ||
             stemInfos.size() != kStemCount) {
         kLogger.warning() << "Refusing to commit incomplete generation result" << partFilePath;
         discardPart();
@@ -452,87 +543,138 @@ std::optional<StemCacheEntry> StemCacheManager::commitGenerated(
         return std::nullopt;
     }
 
-    const QString cacheKey = computeCacheKey(original.fingerprint.fingerprint,
-            options.providerId,
-            options.modelId,
-            options.codecProfile,
-            options.stemFormatVersion);
-    const QString relativePath = relativeObjectPath(cacheKey);
-    const QString objectPath = absolutePath(relativePath);
-    bool published = false;
-    const bool reusedObject = QFileInfo::exists(objectPath);
-    if (reusedObject) {
-        // Same content key: the existing object is reused.
-        discardPart();
-        // An object without an index entry is an orphan that we own now.
-        published = !m_pIndex->entry(cacheKey).has_value();
+    const StemCacheEntry entry = newEntry(original.fingerprint, stemInfos, options);
+    return storeStems(entry,
+            newBinding(original, entry.profileId()),
+            partFilePath,
+            original.replacesOldStems);
+}
+
+std::optional<StemCacheEntry> StemCacheManager::existingEntry(
+        const StemCacheEntry& entry) const {
+    // An upgraded entry has the key that an older build made from version 1.
+    const auto sameAudio = m_pIndex->entryForFingerprint(entry.fingerprint2, entry.profileId());
+    if (sameAudio) {
+        return sameAudio;
+    }
+    return m_pIndex->entry(computeCacheKey(entry.fingerprint2,
+            entry.providerId,
+            entry.modelId,
+            entry.codecProfile,
+            entry.stemFormatVersion));
+}
+
+std::optional<StemCacheEntry> StemCacheManager::storeStems(StemCacheEntry entry,
+        StemCacheBinding binding,
+        const QString& partFilePath,
+        bool replacesOldStems) {
+    const QMutexLocker locker(&m_writeMutex);
+    const auto existing = existingEntry(entry);
+    if (existing) {
+        entry.cacheKey = existing->cacheKey;
+        entry.pinned |= existing->pinned;
     } else {
-        // Rename within the cache volume: .tmp/ and objects/ are siblings.
-        if (!QDir().mkpath(QFileInfo(objectPath).absolutePath()) ||
-                !QFile::rename(partFilePath, objectPath)) {
-            kLogger.warning() << "Failed to publish" << partFilePath << "as" << objectPath;
-            discardPart();
-            return std::nullopt;
+        entry.cacheKey = computeCacheKey(entry.fingerprint2,
+                entry.providerId,
+                entry.modelId,
+                entry.codecProfile,
+                entry.stemFormatVersion);
+    }
+    binding.cacheKey = entry.cacheKey;
+    QString objectPath;
+    do {
+        entry.relativePath = relativeObjectPath(entry.cacheKey,
+                QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
+        objectPath = absolutePath(entry.relativePath);
+    } while (QFileInfo::exists(objectPath));
+    entry.fingerprint2Path = entry.relativePath;
+
+    // Known as ours from before it exists until its row is written: a crash in
+    // between leaves nothing that the next start cannot explain.
+    const bool published = m_db.addPendingDelete(entry.relativePath) &&
+            QDir().mkpath(QFileInfo(objectPath).absolutePath()) &&
+            // Within the cache volume: .tmp/ and objects/ are siblings.
+            QFile::rename(partFilePath, objectPath);
+    if (!published) {
+        kLogger.warning() << "Failed to publish" << partFilePath << "as" << objectPath;
+        QFile::remove(partFilePath);
+        // Renaming may have left a copy behind.
+        if (!QFile::exists(objectPath) || QFile::remove(objectPath)) {
+            m_db.removePendingDelete(entry.relativePath);
         }
-        syncDirectoryToDisk(QFileInfo(objectPath).absolutePath());
-        published = true;
+        return std::nullopt;
     }
-
-    const AudioFingerprint& fingerprint = original.fingerprint;
-    const qint64 now = nowUtc();
-    StemCacheEntry entry;
-    entry.cacheKey = cacheKey;
-    entry.audioFingerprint = fingerprint.fingerprint;
-    entry.fingerprintDecoder = fingerprint.decoder;
-    entry.relativePath = relativePath;
+    syncDirectoryToDisk(QFileInfo(objectPath).absolutePath());
     entry.fileSizeBytes = QFileInfo(objectPath).size();
-    entry.providerId = options.providerId;
-    entry.modelId = options.modelId;
-    entry.providerVersion = options.providerVersion;
-    entry.codecProfile = options.codecProfile;
-    entry.stemFormatVersion = options.stemFormatVersion;
-    // Validated to be equal to the original's.
-    entry.sampleRate = static_cast<int>(fingerprint.signalInfo.getSampleRate().value());
-    entry.frameLength = fingerprint.frameLength;
-    entry.sourceChannels = static_cast<int>(fingerprint.signalInfo.getChannelCount().value());
-    entry.sourceBitrate = fingerprint.bitrate.isValid()
-            ? static_cast<int>(fingerprint.bitrate.value())
-            : 0;
-    entry.sourceFrameLength = fingerprint.frameLength;
-    entry.frameOffset = 0;
-    entry.stemInfos = stemInfos;
-    const auto existing = m_pIndex->entry(cacheKey);
-    if (reusedObject) {
-        // The file was made earlier, maybe with another preset of the same model.
-        entry.preset = existing ? existing->preset : QString();
-    } else {
-        entry.preset = options.preset;
-    }
-    entry.createdAtUtc = existing ? existing->createdAtUtc : now;
-    entry.lastAccessedUtc = now;
-    entry.pinned = options.pinned;
 
-    StemCacheBinding binding;
-    binding.trackId = original.trackId;
-    binding.canonicalPath = original.canonicalPath;
-    binding.profileId = entry.profileId();
-    binding.sourceSizeBytes = original.sizeBytes;
-    binding.sourceMtimeUtc = original.mtimeUtc;
-    binding.audioFingerprint = entry.audioFingerprint;
-    binding.cacheKey = cacheKey;
-
-    if (!m_db.insertEntryAndBinding(entry, binding)) {
-        kLogger.warning() << "Failed to insert cache entry" << cacheKey;
-        if (published) {
-            QFile::remove(objectPath);
+    // The stems that this file had so far.
+    const auto oldBindings = m_pIndex->bindingsForPath(binding.canonicalPath);
+    const QString retiredPath = existing ? existing->relativePath : QString();
+    if (!m_db.insertEntryAndBinding(entry, binding, retiredPath)) {
+        kLogger.warning() << "Failed to insert cache entry" << entry.cacheKey;
+        // The earlier stems are untouched.
+        if (QFile::remove(objectPath)) {
+            m_db.removePendingDelete(entry.relativePath);
         }
         return std::nullopt;
     }
     m_pIndex->insertEntry(entry);
     m_pIndex->insertBinding(binding);
-    kLogger.info() << "Committed generated stems for" << original.canonicalPath << "as"
-                   << relativePath;
+    kLogger.info() << "Stored stems for" << binding.canonicalPath << "as" << entry.relativePath;
+
+    if (!retiredPath.isEmpty() &&
+            m_pIndex->retireFile(entry.cacheKey, absolutePath(retiredPath))) {
+        deleteRetiredFile(retiredPath);
+    }
+    for (const auto& old : oldBindings) {
+        if (old.cacheKey == entry.cacheKey) {
+            continue;
+        }
+        if (old.profileId != binding.profileId) {
+            if (!replacesOldStems) {
+                continue;
+            }
+            dropBindingLocked(old.canonicalPath, old.profileId);
+        }
+        // Otherwise stems of other audio stay for a file that has it, until the
+        // limit needs the space.
+        if (replacesOldStems) {
+            deleteUnboundEntryLocked(old.cacheKey);
+        }
+    }
     return entry;
+}
+
+void StemCacheManager::deleteRetiredFile(const QString& relativePath) {
+    if (!isObjectPath(relativePath)) {
+        kLogger.warning() << "Not deleting a file that is not ours:" << relativePath;
+        m_db.removePendingDelete(relativePath);
+        return;
+    }
+    const QString filePath = absolutePath(relativePath);
+    if (QFile::exists(filePath) && !QFile::remove(filePath)) {
+        kLogger.info() << "A stem file is in use, deleting it later" << filePath;
+        m_pIndex->addPendingDelete(filePath);
+        return;
+    }
+    m_db.removePendingDelete(relativePath);
+}
+
+void StemCacheManager::finishPendingDeletes() {
+    const QMutexLocker locker(&m_writeMutex);
+    m_pIndex->processDeferredDeletes();
+    const auto relativePaths = m_db.loadPendingDeletes();
+    if (!relativePaths || !QFileInfo(objectsDir()).isDir()) {
+        // Nothing is known, or the disk is gone.
+        return;
+    }
+    // Leased, or deleting has just failed again.
+    const auto waiting = m_pIndex->pendingDeletes();
+    for (const auto& relativePath : *relativePaths) {
+        if (!waiting.contains(absolutePath(relativePath))) {
+            deleteRetiredFile(relativePath);
+        }
+    }
 }
 
 void StemCacheManager::setActiveProfileId(const QString& profileId) {
@@ -550,68 +692,58 @@ QList<StemCacheBindingInfo> StemCacheManager::bindingsForTrack(TrackId trackId) 
 StemCacheSweepResult StemCacheManager::sweepOnStartup() {
     StemCacheSweepResult result;
 
-    // 1. .tmp: nothing in there survives a restart.
-    QDir tmp(tmpDir());
-    const auto tmpFiles = tmp.entryList(QDir::Files | QDir::Hidden);
-    for (const auto& fileName : tmpFiles) {
-        if (tmp.remove(fileName)) {
-            ++result.tmpFilesPurged;
-        }
-    }
-    // Per-job directories of the generation worker are not touched here.
-
-    // 2. Rows without a file.
+    // 1. Deletions that an earlier session could not finish.
+    finishPendingDeletes();
     QSet<QString> knownFiles;
-    const auto entries = m_pIndex->entries();
-    for (const auto& entry : entries) {
-        const QString filePath = absolutePath(entry.relativePath);
-        if (!QFileInfo::exists(filePath)) {
-            kLogger.info() << "Deleting cache row without file" << entry.cacheKey;
-            if (deleteEntry(entry.cacheKey)) {
-                ++result.rowsWithoutFile;
-            }
-        } else {
-            knownFiles.insert(QDir::cleanPath(filePath));
-        }
-    }
-
-    // 3. Files without a row (a crash between rename and DB commit, or a
-    // delete that failed in the previous session).
     const auto pending = m_pIndex->pendingDeletes();
+    result.pendingDeletes = static_cast<int>(pending.size());
     for (const auto& path : pending) {
         knownFiles.insert(QDir::cleanPath(path));
     }
-    QStringList orphans;
+
+    // 2. Entries without a file.
+    const auto entries = m_pIndex->entries();
+    for (const auto& entry : entries) {
+        const QString filePath = absolutePath(entry.relativePath);
+        knownFiles.insert(QDir::cleanPath(filePath));
+        const bool missing = !QFileInfo::exists(filePath);
+        if (missing) {
+            kLogger.info() << "The file of a cache entry is missing" << filePath;
+            ++result.entriesWithoutFile;
+        }
+        m_pIndex->setEntryFileMissing(entry.cacheKey, missing);
+    }
+
+    // 3. Files without an entry: the index was lost, they were put there by hand,
+    // or an older build left them. They stay, and the preferences show them.
     {
         QDirIterator it(objectsDir(),
                 QDir::Files | QDir::Hidden | QDir::System,
                 QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString filePath = QDir::cleanPath(it.next());
-            if (!knownFiles.contains(filePath)) {
-                orphans.append(filePath);
+            if (knownFiles.contains(filePath)) {
+                continue;
             }
+            if (result.unknownFiles < kMaxLoggedUnknownFiles) {
+                kLogger.info() << "The index does not know" << filePath;
+            }
+            ++result.unknownFiles;
+            result.unknownBytes += it.fileInfo().size();
         }
     }
-    for (const auto& filePath : std::as_const(orphans)) {
-        if (QFile::remove(filePath)) {
-            ++result.orphanFilesDeleted;
-            kLogger.info() << "Deleted orphan cache file" << filePath;
-        } else {
-            m_pIndex->addPendingDelete(filePath);
-        }
-    }
-    // Empty bucket directories.
+    m_unknownFiles = result.unknownFiles;
+    m_unknownBytes = result.unknownBytes;
+
+    // 4. Our empty bucket directories.
     {
         const QDir objects(objectsDir());
-        const auto buckets = objects.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        const auto buckets = objects.entryList({QStringLiteral("[0-9a-f][0-9a-f]")},
+                QDir::Dirs | QDir::NoDotAndDotDot);
         for (const auto& bucket : buckets) {
             objects.rmdir(bucket); // only succeeds if empty
         }
     }
-
-    // 4. Deferred deletes.
-    result.pendingDeletes = m_pIndex->processDeferredDeletes();
 
     // 5. Stat sweep of all bindings.
     const auto bindings = m_pIndex->allBindings();
@@ -619,16 +751,18 @@ StemCacheSweepResult StemCacheManager::sweepOnStartup() {
         const QFileInfo originalInfo(binding.canonicalPath);
         if (!originalInfo.exists()) {
             result.missingOriginalBindings.append(binding);
-        } else if (originalInfo.size() != binding.sourceSizeBytes ||
-                mtimeUtc(originalInfo) != binding.sourceMtimeUtc) {
-            result.staleBindings.append(binding);
-        } else if (m_pIndex->confirmBinding(binding.canonicalPath, binding.profileId)) {
+        } else if (originalInfo.size() == binding.sourceSizeBytes &&
+                mtimeUtc(originalInfo) == binding.sourceMtimeUtc &&
+                m_pIndex->confirmBinding(binding.canonicalPath, binding.profileId)) {
             ++result.bindingsConfirmed;
+        } else {
+            // Also a binding that has never been verified.
+            result.staleBindings.append(binding);
         }
     }
-    kLogger.info() << "Startup sweep:" << result.rowsWithoutFile << "rows without file,"
-                   << result.orphanFilesDeleted << "orphan files," << result.tmpFilesPurged
-                   << "tmp files," << result.bindingsConfirmed << "bindings confirmed,"
+    kLogger.info() << "Startup sweep:" << result.entriesWithoutFile << "entries without file,"
+                   << result.unknownFiles << "unknown files with" << result.unknownBytes
+                   << "bytes," << result.bindingsConfirmed << "bindings confirmed,"
                    << result.staleBindings.size() << "stale,"
                    << result.missingOriginalBindings.size() << "originals missing";
     return result;
@@ -637,10 +771,15 @@ StemCacheSweepResult StemCacheManager::sweepOnStartup() {
 StemCacheEvictionResult StemCacheManager::evictToQuota(
         qint64 quotaBytes, const QString& protectedCacheKey) {
     StemCacheEvictionResult result;
-    m_pIndex->processDeferredDeletes();
+    if (!isOpen()) {
+        return result;
+    }
+    finishPendingDeletes();
     flushAccessTimes();
 
     auto entries = m_pIndex->entries();
+    // They take no space.
+    entries.removeIf([](const StemCacheEntry& entry) { return entry.fileMissing; });
     for (const auto& entry : entries) {
         result.totalBytesBefore += entry.fileSizeBytes;
     }
@@ -667,19 +806,24 @@ StemCacheEvictionResult StemCacheManager::evictToQuota(
         if (entry.pinned || entry.cacheKey == protectedCacheKey) {
             continue;
         }
+        const QMutexLocker locker(&m_writeMutex);
         // Atomic with lookup(): fails if the entry was leased meanwhile.
         QList<StemCacheBinding> removedBindings;
         if (!m_pIndex->removeEntryIfEvictable(entry.cacheKey, &removedBindings)) {
             continue;
         }
         if (!m_db.deleteEntry(entry.cacheKey)) {
-            // The row is cleaned up by the next startup sweep.
-            kLogger.warning() << "Failed to delete the row of evicted entry" << entry.cacheKey;
+            // The row is still there, so the stems stay as well.
+            m_pIndex->insertEntry(entry);
+            for (const auto& binding : std::as_const(removedBindings)) {
+                m_pIndex->insertBinding(binding, binding.confirmed);
+            }
+            kLogger.warning() << "Failed to delete the row of" << entry.cacheKey
+                              << "- not deleting any more stems";
+            break;
         }
-        const QString filePath = absolutePath(entry.relativePath);
-        if (QFile::exists(filePath) && !QFile::remove(filePath)) {
-            kLogger.info() << "Evicted file is in use, deleting later" << filePath;
-            m_pIndex->addPendingDelete(filePath);
+        deleteRetiredFile(entry.relativePath);
+        if (m_pIndex->pendingDeletes().contains(absolutePath(entry.relativePath))) {
             ++result.deferredDeletes;
         }
         result.totalBytesAfter -= entry.fileSizeBytes;
@@ -700,17 +844,55 @@ StemCacheEvictionResult StemCacheManager::evictToQuota(
     return result;
 }
 
-bool StemCacheManager::updateBindingStat(const QString& canonicalPath,
-        const QString& profileId,
+namespace {
+
+/// `fingerprint` was made from the audio of these stems, with the decoder of
+/// today.
+void setFingerprint(StemCacheEntry* pEntry, const AudioFingerprint& fingerprint) {
+    pEntry->audioFingerprint = fingerprint.fingerprintV1;
+    pEntry->fingerprintDecoder = fingerprint.decoder;
+    pEntry->fingerprint2 = fingerprint.fingerprint;
+    pEntry->fingerprint2Decoder = fingerprint.complete ? fingerprint.decoder : QString();
+    pEntry->fingerprint2Path = pEntry->relativePath;
+}
+
+} // anonymous namespace
+
+bool StemCacheManager::verifyBinding(const StemCacheBinding& checked,
+        const QString& stemRelativePath,
         qint64 sourceSizeBytes,
-        qint64 sourceMtimeUtc) {
-    if (!m_db.updateBindingStat(canonicalPath, profileId, sourceSizeBytes, sourceMtimeUtc)) {
+        qint64 sourceMtimeUtc,
+        const AudioFingerprint& fingerprint) {
+    const QMutexLocker locker(&m_writeMutex);
+    auto entry = m_pIndex->entry(checked.cacheKey);
+    if (!entry || entry->relativePath != stemRelativePath) {
         return false;
     }
-    return m_pIndex->updateBindingStat(canonicalPath, profileId, sourceSizeBytes, sourceMtimeUtc);
+    for (auto binding : m_pIndex->bindingsForPath(checked.canonicalPath)) {
+        if (binding.profileId != checked.profileId || binding.cacheKey != checked.cacheKey) {
+            continue;
+        }
+        binding.sourceSizeBytes = sourceSizeBytes;
+        binding.sourceMtimeUtc = sourceMtimeUtc;
+        binding.audioFingerprint = fingerprint.fingerprintV1;
+        binding.setVerified(fingerprint.fingerprint);
+        setFingerprint(&*entry, fingerprint);
+        if (!m_db.storeVerification(binding, *entry)) {
+            return false;
+        }
+        m_pIndex->insertEntry(*entry);
+        m_pIndex->insertBinding(binding); // marks it confirmed
+        return true;
+    }
+    return false;
 }
 
 bool StemCacheManager::dropBinding(const QString& canonicalPath, const QString& profileId) {
+    const QMutexLocker locker(&m_writeMutex);
+    return dropBindingLocked(canonicalPath, profileId);
+}
+
+bool StemCacheManager::dropBindingLocked(const QString& canonicalPath, const QString& profileId) {
     if (!m_db.deleteBinding(canonicalPath, profileId)) {
         return false;
     }
@@ -718,60 +900,75 @@ bool StemCacheManager::dropBinding(const QString& canonicalPath, const QString& 
     return true;
 }
 
-StemCacheRebindResult StemCacheManager::rebindBinding(const QString& oldCanonicalPath,
+StemCacheRebindResult StemCacheManager::rebindBinding(const StemCacheBinding& oldBinding,
+        const QString& stemRelativePath,
         const QString& newCanonicalPath,
-        const QString& profileId,
         qint64 sourceSizeBytes,
-        qint64 sourceMtimeUtc) {
+        qint64 sourceMtimeUtc,
+        const AudioFingerprint& fingerprint) {
     StemCacheRebindResult result;
-    if (newCanonicalPath.isEmpty() || oldCanonicalPath == newCanonicalPath) {
+    if (newCanonicalPath.isEmpty() || oldBinding.canonicalPath == newCanonicalPath) {
         return result;
     }
-    std::optional<StemCacheBinding> oldBinding;
-    for (const auto& binding : m_pIndex->bindingsForPath(oldCanonicalPath)) {
-        if (binding.profileId == profileId) {
-            oldBinding = binding;
-            break;
-        }
-    }
-    if (!oldBinding) {
+    const QMutexLocker locker(&m_writeMutex);
+    auto entry = m_pIndex->entry(oldBinding.cacheKey);
+    const auto oldBindings = m_pIndex->bindingsForPath(oldBinding.canonicalPath);
+    const bool stillBound = std::any_of(oldBindings.cbegin(),
+            oldBindings.cend(),
+            [&oldBinding](const StemCacheBinding& binding) {
+                return binding.profileId == oldBinding.profileId &&
+                        binding.cacheKey == oldBinding.cacheKey;
+            });
+    if (!stillBound || !entry || entry->relativePath != stemRelativePath) {
         return result;
     }
-    StemCacheBinding newBinding = *oldBinding;
-    newBinding.canonicalPath = newCanonicalPath;
-    newBinding.sourceSizeBytes = sourceSizeBytes;
-    newBinding.sourceMtimeUtc = sourceMtimeUtc;
-    const bool dropOld = !QFileInfo::exists(oldCanonicalPath);
-    if (!m_db.replaceBinding(newBinding, dropOld ? oldCanonicalPath : QString())) {
+    StemCacheBinding binding = oldBinding;
+    binding.canonicalPath = newCanonicalPath;
+    binding.sourceSizeBytes = sourceSizeBytes;
+    binding.sourceMtimeUtc = sourceMtimeUtc;
+    binding.audioFingerprint = fingerprint.fingerprintV1;
+    binding.setVerified(fingerprint.fingerprint);
+    setFingerprint(&*entry, fingerprint);
+    if (!m_db.storeVerification(binding, *entry)) {
         return result;
     }
-    m_pIndex->insertBinding(newBinding); // marks it confirmed
-    if (dropOld) {
-        m_pIndex->removeBinding(oldCanonicalPath, profileId);
-    }
+    m_pIndex->insertEntry(*entry);
+    m_pIndex->insertBinding(binding); // marks it confirmed
     result.rebound = true;
-    result.oldBindingDropped = dropOld;
+    result.oldBindingDropped = !QFileInfo::exists(oldBinding.canonicalPath) &&
+            dropBindingLocked(oldBinding.canonicalPath, oldBinding.profileId);
     return result;
 }
 
 bool StemCacheManager::deleteEntry(const QString& cacheKey) {
+    const QMutexLocker locker(&m_writeMutex);
+    return deleteEntryLocked(cacheKey);
+}
+
+bool StemCacheManager::deleteUnboundEntry(const QString& cacheKey) {
+    const QMutexLocker locker(&m_writeMutex);
+    return deleteUnboundEntryLocked(cacheKey);
+}
+
+bool StemCacheManager::deleteUnboundEntryLocked(const QString& cacheKey) {
+    return !m_pIndex->bindingsForCacheKey(cacheKey).isEmpty() || deleteEntryLocked(cacheKey);
+}
+
+bool StemCacheManager::deleteEntryLocked(const QString& cacheKey) {
     const auto entry = m_pIndex->entry(cacheKey);
-    const QString filePath = absolutePath(
-            entry ? entry->relativePath : relativeObjectPath(cacheKey));
+    // First the row and, with it, the intent to delete the file.
     if (!m_db.deleteEntry(cacheKey)) {
         return false;
     }
-    if (m_pIndex->removeEntry(cacheKey, filePath)) {
-        if (QFile::exists(filePath) && !QFile::remove(filePath)) {
-            m_pIndex->addPendingDelete(filePath);
-        }
+    if (entry && m_pIndex->removeEntry(cacheKey, absolutePath(entry->relativePath))) {
+        deleteRetiredFile(entry->relativePath);
     }
     return true;
 }
 
-bool StemCacheManager::markCorrupted(const QString& cacheKey) {
-    m_pIndex->markEntryCorrupted(cacheKey);
-    return m_db.setEntryCorrupted(cacheKey, true);
+bool StemCacheManager::markCorrupted(const QString& cacheKey, const QString& relativePath) {
+    return !m_pIndex->markEntryCorrupted(cacheKey, relativePath) ||
+            m_db.setEntryCorrupted(cacheKey, relativePath);
 }
 
 bool StemCacheManager::flushAccessTimes() {

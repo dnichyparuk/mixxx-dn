@@ -18,6 +18,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
@@ -61,6 +62,10 @@ class FixtureCopyProvider : public StemGeneratorProvider {
         ++m_callCount;
         StemGenerationResult result;
         progressCb(0.5f, QStringLiteral("separating"));
+        if (m_fail) {
+            result.errorMessage = QStringLiteral("test failure");
+            return result;
+        }
         if (!QFile::copy(m_fixturePath, request.outputTempFilePath)) {
             result.errorMessage = QStringLiteral("copy failed");
             return result;
@@ -72,6 +77,7 @@ class FixtureCopyProvider : public StemGeneratorProvider {
     }
 
     std::atomic<int> m_callCount = 0;
+    std::atomic<bool> m_fail = false;
 
   private:
     const QString m_fixturePath;
@@ -394,14 +400,16 @@ TEST_F(StemTrackMenuAdapterTest, RegenerateReplacesStemsAndCleansWaveformFirst) 
     ASSERT_TRUE(pAdapter->regenerateAction()->isEnabled());
     EXPECT_FALSE(pAdapter->cancelAction()->isEnabled());
     const QString oldCacheKey = m_pService->cacheStatus(kTrackId).cacheKey;
+    const QString oldFilePath = m_pService->cacheManager().absolutePath(
+            m_pService->cacheManager().index()->entry(oldCacheKey)->relativePath);
     StemTrackMenuAdapter::primeStemInfo(m_pTrack);
     ASSERT_EQ(4, m_pTrack->getStemInfo().size());
 
     pAdapter->regenerateAction()->trigger();
-    // Deleted (D17 option c, D31) and queued.
+    // Queued. The old stems stay until the new ones are stored.
     EXPECT_TRUE(m_pService->scheduler()->isScheduled(kTrackId));
-    EXPECT_FALSE(m_pService->hasCachedStems(kTrackId));
-    EXPECT_TRUE(m_pTrack->getStemInfo().isEmpty());
+    EXPECT_TRUE(m_pService->hasCachedStems(kTrackId));
+    EXPECT_EQ(4, m_pTrack->getStemInfo().size());
     pAdapter->updateForTracks(trackRefs());
     EXPECT_FALSE(pAdapter->regenerateAction()->isEnabled());
     EXPECT_TRUE(pAdapter->cancelAction()->isEnabled());
@@ -411,12 +419,32 @@ TEST_F(StemTrackMenuAdapterTest, RegenerateReplacesStemsAndCleansWaveformFirst) 
     EXPECT_EQ(1, m_pProvider->m_callCount.load());
     EXPECT_TRUE(m_pService->hasCachedStems(kTrackId));
     EXPECT_FALSE(oldCacheKey.isEmpty());
+    // The old ones belonged to another profile and are gone now.
+    EXPECT_FALSE(m_pService->cacheManager().index()->entry(oldCacheKey));
+    EXPECT_FALSE(QFile::exists(oldFilePath));
+    EXPECT_EQ(1, m_pService->cacheManager().index()->entryCount());
     // The stored stem waveform was deleted before the job was requested.
     ASSERT_GE(events.size(), 2);
     EXPECT_EQ(QStringLiteral("analyze"), events.last());
     EXPECT_EQ(QStringLiteral("cleanup"), events.at(events.size() - 2));
     EXPECT_EQ(1, events.count(QStringLiteral("analyze")));
     EXPECT_EQ(StemService::StemWaveformState::Requested, m_pService->stemWaveformState(kTrackId));
+}
+
+// The old stems go only when the new ones are there.
+TEST_F(StemTrackMenuAdapterTest, FailedRegenerationKeepsTheOldStems) {
+    createService();
+    seedCache();
+    m_pProvider->m_fail = true;
+    QSignalSpy failedSpy(m_pService->scheduler(), &StemGenerationScheduler::jobFailed);
+    ASSERT_TRUE(m_pService->regenerateStems(m_pTrack));
+    ASSERT_TRUE(waitFor([&] { return !failedSpy.isEmpty(); }));
+    EXPECT_TRUE(m_pService->hasCachedStems(kTrackId));
+    EXPECT_EQ(StemCacheStatus::State::Cached, m_pService->cacheStatus(kTrackId).state);
+    EXPECT_TRUE(m_pService->resolveForTrack(*m_pTrack));
+    // The library says that it failed, also after the stems were used.
+    EXPECT_TRUE(m_pService->statusAdapter()->statusToolTip(kTrackId).contains(
+            QStringLiteral("test failure")));
 }
 
 TEST_F(StemTrackMenuAdapterTest, CancelRemovesQueuedJob) {

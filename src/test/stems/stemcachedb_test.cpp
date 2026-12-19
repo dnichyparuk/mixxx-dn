@@ -129,14 +129,14 @@ TEST_F(StemCacheDbTest, AddsThePresetColumnToAnOlderDatabase) {
 
     ASSERT_TRUE(db.initialize());
     EXPECT_EQ(StemCacheDb::kSchemaVersion, db.schemaVersion());
-    const auto entries = db.loadEntries();
+    const auto entries = db.loadEntries().value();
     ASSERT_EQ(2, entries.size());
     for (const auto& entry : entries) {
         EXPECT_EQ(entry.cacheKey == specialists.cacheKey ? QStringLiteral("quality") : QString(),
                 entry.preset);
         EXPECT_EQ(htdemucs.fileSizeBytes, entry.fileSizeBytes);
     }
-    EXPECT_EQ(1, db.loadBindings().size());
+    EXPECT_EQ(1, db.loadBindings()->size());
 
     // Once only, and an unknown preset can be stored.
     htdemucs.preset = QString();
@@ -145,7 +145,8 @@ TEST_F(StemCacheDbTest, AddsThePresetColumnToAnOlderDatabase) {
     EXPECT_TRUE(db.insertOrReplaceEntry(specialists));
     EXPECT_TRUE(db.initialize());
     int defaults = 0;
-    for (const auto& entry : db.loadEntries()) {
+    const auto reloaded = db.loadEntries().value();
+    for (const auto& entry : reloaded) {
         defaults += entry.preset == QStringLiteral("default");
     }
     EXPECT_EQ(1, defaults);
@@ -162,6 +163,7 @@ TEST_F(StemCacheDbTest, RejectsNewerSchemaVersion) {
                         .arg(StemCacheDb::kSchemaVersion + 1)));
     }
     EXPECT_FALSE(db.initialize());
+    EXPECT_EQ(StemCacheDb::State::Newer, db.state());
 }
 
 TEST_F(StemCacheDbTest, RoundTripsEntryAndBinding) {
@@ -177,7 +179,7 @@ TEST_F(StemCacheDbTest, RoundTripsEntryAndBinding) {
     noTrackBinding.trackId = TrackId();
     ASSERT_TRUE(db.insertOrReplaceBinding(noTrackBinding));
 
-    const auto entries = db.loadEntries();
+    const auto entries = db.loadEntries().value();
     ASSERT_EQ(1, entries.size());
     const auto& loaded = entries.first();
     EXPECT_EQ(entry.cacheKey, loaded.cacheKey);
@@ -194,7 +196,7 @@ TEST_F(StemCacheDbTest, RoundTripsEntryAndBinding) {
     EXPECT_EQ(entry.createdAtUtc, loaded.createdAtUtc);
     EXPECT_EQ(entry.lastAccessedUtc, loaded.lastAccessedUtc);
 
-    const auto bindings = db.loadBindings();
+    const auto bindings = db.loadBindings().value();
     ASSERT_EQ(2, bindings.size());
     int withTrackId = 0;
     for (const auto& loadedBinding : bindings) {
@@ -211,8 +213,7 @@ TEST_F(StemCacheDbTest, RoundTripsEntryAndBinding) {
     EXPECT_EQ(1, withTrackId);
 
     EXPECT_TRUE(db.updateLastAccessed({{entry.cacheKey, 9999}}));
-    EXPECT_EQ(9999, db.loadEntries().first().lastAccessedUtc);
-    EXPECT_TRUE(db.updateBindingStat(binding.canonicalPath, binding.profileId, 101, 202));
+    EXPECT_EQ(9999, db.loadEntries()->first().lastAccessedUtc);
 }
 
 TEST_F(StemCacheDbTest, CascadeDeletesBindings) {
@@ -226,11 +227,11 @@ TEST_F(StemCacheDbTest, CascadeDeletesBindings) {
     ASSERT_TRUE(db.insertEntryAndBinding(entry1, makeBinding(entry1, QStringLiteral("/m/1.flac"))));
     ASSERT_TRUE(db.insertOrReplaceBinding(makeBinding(entry1, QStringLiteral("/m/2.flac"))));
     ASSERT_TRUE(db.insertEntryAndBinding(entry2, makeBinding(entry2, QStringLiteral("/m/3.flac"))));
-    ASSERT_EQ(3, db.loadBindings().size());
+    ASSERT_EQ(3, db.loadBindings()->size());
 
     ASSERT_TRUE(db.deleteEntry(entry1.cacheKey));
-    EXPECT_EQ(1, db.loadEntries().size());
-    const auto bindings = db.loadBindings();
+    EXPECT_EQ(1, db.loadEntries()->size());
+    const auto bindings = db.loadBindings().value();
     ASSERT_EQ(1, bindings.size());
     EXPECT_EQ(entry2.cacheKey, bindings.first().cacheKey);
 

@@ -14,6 +14,7 @@
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemservice.h"
+#include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
@@ -125,6 +126,9 @@ TEST_F(StemReverifyTest, TagEditRebindsWithoutRegeneration) {
     const auto pTrack = newLiveTrack(m_originalPath);
     EXPECT_FALSE(m_pService->resolveForTrack(*pTrack));
     EXPECT_FALSE(m_pService->cacheStatus(kTrackId).confirmed);
+    // The library says why the original plays.
+    EXPECT_TRUE(m_pService->statusAdapter()->statusToolTip(kTrackId).contains(
+            QStringLiteral("Not in use yet")));
     // Deduplicated: the miss did not queue a second job.
     EXPECT_EQ(1, m_pService->pendingMaintenanceTaskCount());
 
@@ -138,6 +142,8 @@ TEST_F(StemReverifyTest, TagEditRebindsWithoutRegeneration) {
     EXPECT_EQ(1, m_pService->cacheManager().index()->entryCount());
     EXPECT_EQ(1, m_pService->cacheManager().index()->bindingCount());
     EXPECT_TRUE(m_pService->cacheStatus(kTrackId).confirmed);
+    EXPECT_FALSE(m_pService->statusAdapter()->statusToolTip(kTrackId).contains(
+            QStringLiteral("Not in use yet")));
     EXPECT_TRUE(m_pService->resolveForTrack(*pTrack));
     EXPECT_TRUE(m_waveformCleanups.isEmpty());
 
