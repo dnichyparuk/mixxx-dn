@@ -291,7 +291,7 @@ By the user on 2026-12-17.
 | Which levels? (B1) | **1 in parts, 2 and 3 to be tried, 4 not** |
 | Faders (C9) | **Always with the DJ.** Moving them does not end the routine |
 | Recipe (C10) | Vocals out, bass at beat 32, melody out until 64, **after trying it by hand** |
-| Does the user play with quantize? (C13) | Not sure. So nothing relies on it |
+| Does the user play with quantize? (C13) | Not sure. So nothing relies on it. **Since 2026-12-20: quantize is needed and on in the test profile** (user). The design works both ways |
 | Building | Documents only for now |
 
 ### To be found out by listening

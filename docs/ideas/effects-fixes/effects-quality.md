@@ -351,7 +351,7 @@ None.
 | Tremolo, Echo and the limit of the Filter (C72 to C74) | **Yes to all three** (user, 2026-12-17): repair the phase, repair the late repeats, accept the limit with the slope of the fade |
 | Is Distortion used? (question 4) | **No.** Neither a repair nor a replacement is planned (user, 2026-12-17) |
 | Repair defects in place if the sound at rest stays the same? (questions 2 and 3, B6) | **Yes**, each one noted in the list of fixes. The Phaser with feedback loses its buzz, also in saved presets (user, 2026-12-17) |
-| Smaller audio buffer? (question 1) | **Yes, wanted.** The test profile uses 1024 frames at 48 kHz. The new Filter moved to stage 2. Still to be tried: how small the buffer can be on this laptop with stems and keylock without dropouts (user, 2026-12-17) |
+| Smaller audio buffer? (question 1) | **Yes, wanted.** The test profile uses 1024 frames at 48 kHz. The new Filter moved to stage 2. Still to be tried: how small the buffer can be on this laptop with stems and keylock without dropouts (user, 2026-12-17). **512 frames chosen for the trial** (user, 2026-12-20), result open (D9) |
 
 ### To be found out by listening
 

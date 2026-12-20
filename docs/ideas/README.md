@@ -10,6 +10,7 @@ Designs for features that do not belong to the stem cache. **A finished design i
 |---|---|
 | [priorities.md](priorities.md) | Order of work, accepted by the user, by value, importance and effort (Russian) |
 | [open-questions.md](open-questions.md) | Questions and answers of all documents, gestures, checks by ear and on the controllers (Russian) |
+| [open-questions-review-ru.md](open-questions-review-ru.md) | **Everything still open, explained for the DJ:** evidence, options, status, what is needed from them (Russian). Decisions stay in open-questions.md |
 | [coverage.md](coverage.md) | Every proposal of the five source specifications and what became of it |
 | [inbox/](inbox) | The source specifications of the user (`.docx`, Russian) |
 

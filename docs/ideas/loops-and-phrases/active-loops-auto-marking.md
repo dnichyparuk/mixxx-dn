@@ -374,7 +374,7 @@ None blocks the hand-marked loops.
 | Marking 20 tracks by hand for the test | **Postponed. For now without manual labelling** (user, 2026-12-17) |
 | Cue at the vocal entry, vocal swap | Wanted (user, 2026-12-17) |
 | Buttons on the screen for stem macros | No, the controller is enough (user, 2026-12-17) |
-| Quantize | Cannot be relied on (user, 2026-12-17) |
+| Quantize | Cannot be relied on (user, 2026-12-17). **Since 2026-12-20: quantize is needed and on in the test profile** (user). Nothing here needs it |
 | Documentation | Every feature with detailed technical documentation, code changes isolated as far as possible (user, 2026-12-17) |
 
 ### Only listening can tell
