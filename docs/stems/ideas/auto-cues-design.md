@@ -153,7 +153,7 @@ mixxx_cue_cli.py --input X.stem.mp4 --ffmpeg F --threads 2
 | Trap | Answer |
 |---|---|
 | Analysing the **original** with ffmpeg | Wrong by 1105 frames, 25 ms, for an MP3 (E30). Mixxx skips the first MP3 frame and does not cut the delay of the encoder (`soundsourcemp3.cpp` 265-274) [source]. The program therefore never sees the original |
-| E35 decoded with ffmpeg | For an MP3 its marks are 25 ms earlier than Mixxx's time axis. Comparisons take that off |
+| E35 decoded with ffmpeg | Its marks are 25 ms earlier than Mixxx's time axis for an MP3 with info frame, and **26 ms later** for one without, which nearly all of its files are ([measured](../features/auto-cues-engine.md#where-a-cue-lies-in-mixxx-2026-12-20), 2026-12-20). Comparisons take that off |
 | AAC stems | Checked with ffmpeg: 3.5 ms in the test |
 | 48 kHz | The program works at 44.1 and 22.05 kHz and converts seconds to frames with the rate of the file [unmeasured] |
 | Mixxx changes its decoder later | **Not noticed by itself:** at the start a file is confirmed by size and date only (`stemcachemanager.cpp` 616-627) [source]. Old stems and cues would then be off by the change, as the user's own cues. On the list after a merge |
@@ -356,6 +356,20 @@ The page Stems is sorted anew after this feature. The group then stays as it is,
 | A new PyTorch changes the beats | Versions are fixed. Level 2 before each change |
 | The decision file is lost | Copies. Without one nothing is written until the user asks |
 | The cache repair ends otherwise than its plan | Only `cuestore.*` and the names of the fingerprint depend on it |
+
+## Built differently
+
+**Level 3 of the proof passed on 2026-12-20: 50 of 50 places, limit 45.** Steps 4 and 6 are built as designed, see [auto-cues-engine.md](../features/auto-cues-engine.md), with these differences:
+
+| Design | Built | Reason |
+| --- | --- | --- |
+| A damaged Serato tag has the status `Failed` | The file is searched for the names of the Serato tags. A name without a parsed tag counts as damaged | Mixxx drops a tag that it cannot parse, with its status (`trackmetadata_common.cpp`, `parseSeratoMarkers2()`) [source, test]. **Still not seen:** a tag cut off between two entries. Mixxx reads it as a whole one |
+| No class for the decisions between queue and writer | `cuesuggestions.*` | Turns, quiet time and reasons need the main thread, the queue has its own |
+| Check 9: "remove ours" | Both of ours go, not only the one with the same number. The track has own cues | No suggestion is ever beside an own cue |
+| Check 10: not saved, then the track stays changed | Ours are removed, the row is taken back, the track is as clean as before. Later again | A changed track would let the ordinary export write into the original |
+| An empty preset counts as `default` | Not analysed | New stems have an empty preset only with a model that the DJ has chosen. The rules are not tested with it |
+| The function that saves is handed over beside `setTrackLoader()` | Handed over after the library was made, and the feature starts with it | Mixxx processes events while it starts. Marks from the last session would have been written before there was a library: a crash (review, 2026-12-20) |
+| Menu entry always there | Hidden while the setting was never on | Setting off changes nothing |
 
 ## Questions, all decided
 

@@ -27,6 +27,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | [features/live-swap.md](features/live-swap.md) | Adding stems to a playing deck |
 | [features/export.md](features/export.md) | Export to a folder |
 | [features/library-and-preferences.md](features/library-and-preferences.md) | Icon, tooltip, track menu, preferences |
+| [features/auto-cues-engine.md](features/auto-cues-engine.md) | Suggested cue points inside Mixxx: queue, checks before writing, decision file, setting, removal |
 | [features/controllers.md](features/controllers.md) | Mixtrack Pro II and MixTrack Go |
 | [features/upstream-fixes.md](features/upstream-fixes.md) | Bugs of Mixxx fixed here |
 

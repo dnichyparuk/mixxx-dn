@@ -23,6 +23,9 @@ Debug assertions are compiled out of our builds. "No assertion failed" needs a b
 | Functional hot-swap suite | `--gtest_filter=StemHotSwap*` |
 | Criterion G9, 200 random aborts, about 3 minutes | `STEM_SPIKE_G9_RUNS=200`, `--gtest_filter=StemHotSwapTest.G9*` |
 | Hot-swap measurements, about 30 minutes per variant | `STEM_HOTSWAP_MEASURE=1`, `--gtest_filter=*StemHotSwapMeasureTest*/B` |
+| Automatic cue points | `--gtest_filter=DecisionFile*:CueResult*:CueStore*:CueRunner*:CueWriter*:CueSuggestions*` |
+| Place of the cues in Mixxx, some seconds | `CUE_TIME_AXIS=<folder>`, `--gtest_filter=CueTimeAxisTest.*`, see [auto-cues-engine.md](../features/auto-cues-engine.md#where-a-cue-lies-in-mixxx-2026-12-20) |
+| Automatic cue points on real music, about 45 minutes on the graphics card | `CUE_LEVEL3=<folder>`, `--gtest_filter=CueLevel3Test.*`, see [auto-cues-engine.md](../features/auto-cues-engine.md#tests-and-evidence) |
 
 The measurements do not exist without `STEM_HOTSWAP_MEASURE`. They are red where a criterion fails, and their timing rows depend on the machine. `STEM_SPIKE_NO_GATE=1` prints most numbers without failing. `STEM_HOTSWAP_VARIANT=A` runs the functional suite for variant A. The other variables are listed at the top of `stemhotswap_fixture.h`.
 

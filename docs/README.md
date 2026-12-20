@@ -16,6 +16,7 @@
 | DJ tools, one page each | [djtools/README.md](djtools/README.md) |
 | Repaired effects, one page each | [effects/README.md](effects/README.md) |
 | Stems | [stems/README.md](stems/README.md) |
+| Suggested cue points inside Mixxx, file for decisions of the DJ | [stems/features/auto-cues-engine.md](stems/features/auto-cues-engine.md) |
 | Recognise a track by its sound, safety of cached files | [stems/features/cache-safety.md](stems/features/cache-safety.md) |
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
@@ -47,6 +48,7 @@ Without any controller: [list of related tracks](djtools/related-list.md), [set 
 | The same for the Go | [Its guide](controllers/mixtrack-go-guide-ru.md), the same footnote, [its manual](stems/manuals/mixtrack-go-manual-ru.md), the page of the function, the map above |
 | A setting or its default | The page of the function. If it is in the mapping: section «Настройки маппинга» of that guide. If it is switched on or off at first: the table «Коротко» |
 | Behaviour without a button | The page of the function and the guide to the functions |
+| What is checked before Mixxx writes a cue, its colour, text or place | [auto-cues-engine.md](stems/features/auto-cues-engine.md), the section in the [guide to the functions](djtools/guide-ru.md). The colour also in the countdown |
 | **A new function** | A page of its own, a row in the index of its area, the map above, the guide to the functions with a footnote for both controllers, and in both controller guides either a section or a row in «Чего на этом контроллере нет» |
 | A function was removed | All of the above, search for its name: `grep -rn "<name>" docs` |
 
