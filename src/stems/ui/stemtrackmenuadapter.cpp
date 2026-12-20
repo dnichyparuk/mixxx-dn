@@ -3,6 +3,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
 
 #include "moc_stemtrackmenuadapter.cpp"
 #include "stems/cues/cuesuggestions.h"
@@ -216,16 +218,51 @@ void StemTrackMenuAdapter::slotGenerateStems() {
         return;
     }
     TrackPointerList tracks;
+    QList<TrackId> withStems;
     for (const auto& pTrack : m_trackPointersProvider()) {
         if (!pTrack || !pTrack->getId().isValid() ||
-                isNativeStemFile(pTrack->getLocation()) ||
-                pService->hasCachedStems(pTrack->getId())) {
+                isNativeStemFile(pTrack->getLocation())) {
             continue;
         }
-        tracks.append(pTrack);
+        if (pService->hasCachedStems(pTrack->getId())) {
+            withStems.append(pTrack->getId());
+        } else {
+            tracks.append(pTrack);
+        }
+    }
+    if (!confirmBatch(pService->prepareBatch(tracks, withStems, false))) {
+        pService->cancelBatch();
+        return;
     }
     const int count = pService->scheduler()->scheduleTracks(tracks);
+    if (count == 0) {
+        pService->cancelBatch();
+    }
     kLogger.info() << "Scheduled stem generation for" << count << "track(s)";
+}
+
+bool StemTrackMenuAdapter::confirmBatch(const StemBatchRoom::Question& question) {
+    if (!question.isNeeded) {
+        return true;
+    }
+    if (m_batchConfirmation) {
+        return m_batchConfirmation(question) && !question.isImpossible;
+    }
+    QMessageBox box(question.isImpossible ? QMessageBox::Warning : QMessageBox::Question,
+            tr("Generate Stems"),
+            question.text,
+            QMessageBox::NoButton,
+            QApplication::activeWindow());
+    box.setInformativeText(question.hint);
+    if (question.isImpossible) {
+        box.addButton(QMessageBox::Ok);
+        box.exec();
+        return false;
+    }
+    QPushButton* const pGenerate = box.addButton(tr("Generate"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    return box.clickedButton() == pGenerate;
 }
 
 void StemTrackMenuAdapter::slotDeleteCachedStems() {
@@ -247,13 +284,28 @@ void StemTrackMenuAdapter::slotRegenerateStems() {
     if (!pService || !m_trackPointersProvider) {
         return;
     }
-    int count = 0;
+    TrackPointerList tracks;
+    QList<TrackId> withStems;
     for (const auto& pTrack : m_trackPointersProvider()) {
         // Tracks without cached stems are left to Generate Stems.
         if (pTrack && pService->hasCachedStems(pTrack->getId()) &&
-                pService->regenerateStems(pTrack)) {
+                !isNativeStemFile(pTrack->getLocation())) {
+            tracks.append(pTrack);
+            withStems.append(pTrack->getId());
+        }
+    }
+    if (!confirmBatch(pService->prepareBatch(tracks, withStems, true))) {
+        pService->cancelBatch();
+        return;
+    }
+    int count = 0;
+    for (const auto& pTrack : std::as_const(tracks)) {
+        if (pService->regenerateStems(pTrack)) {
             ++count;
         }
+    }
+    if (count == 0) {
+        pService->cancelBatch();
     }
     kLogger.info() << "Scheduled stem regeneration for" << count << "track(s)";
 }

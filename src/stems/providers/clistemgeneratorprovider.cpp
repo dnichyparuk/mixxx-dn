@@ -15,14 +15,12 @@
 
 #include "stems/providers/cliprogressparser.h"
 #include "stems/providers/processtree.h"
+#include "stems/stemsettings.h"
 #include "util/logger.h"
 
 namespace mixxx::stems {
 
 const QString kStemCliWrapperRelativePath = QStringLiteral("tools/stems/mixxx_stem_cli.py");
-
-const ConfigKey kStemCliWrapperPathConfigKey =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("cli_wrapper_path"));
 
 namespace {
 
@@ -211,7 +209,7 @@ QString resolveStemCliWrapperPath(const UserSettingsPointer& pConfig) {
     QString overridePath;
     QString resourceDir;
     if (pConfig) {
-        overridePath = pConfig->getValueString(kStemCliWrapperPathConfigKey);
+        overridePath = settings::kCliWrapperPath.get(pConfig);
         resourceDir = pConfig->getResourcePath();
     }
     return resolveStemCliWrapperPath(

@@ -148,7 +148,7 @@ TEST_F(CueRequestTest, OneLineForEverything) {
     EXPECT_TRUE(text.contains(
             QStringLiteral("6 track(s): 1 written, 1 with own cues, 2 without cached stems, "
                            "1 with stems of a model that was not tested for this (clear "
-                           "\"Model override\" in Preferences > Stems, then Regenerate "
+                           "\"Model, from the library\" in Preferences > Stems, then Regenerate "
                            "Stems), 1 not found.")))
             << text.toStdString();
     EXPECT_EQ(1, storedHotcues(own.trackId).size());

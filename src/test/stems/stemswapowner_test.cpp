@@ -14,6 +14,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/stemdeckcontrols.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/stems/stemdeckcontrols_testutil.h"
 #include "test/stems/stemhotswap_fixture.h"
 #include "waveform/waveform.h"
@@ -40,10 +41,10 @@ class StemSwapOwnerTest : public StemHotSwapFixture {
     void SetUp() override {
         StemHotSwapFixture::SetUp();
         m_pOwner.reset();
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 getTestDataDir().filePath(QStringLiteral("cache")));
         config()->setValue(
-                StemService::kGeneratorProviderConfigKey, QString(ControlledStemProvider::kId));
+                settings::kGeneratorProvider, QString(ControlledStemProvider::kId));
         config()->setValue(
                 ConfigKey("[Library]", "EnableWaveformGenerationWithAnalysis"), true);
         m_pProvider = std::make_shared<ControlledStemProvider>(m_stemPath);
@@ -67,7 +68,7 @@ class StemSwapOwnerTest : public StemHotSwapFixture {
     }
 
     void setAuto(bool on) {
-        config()->setValue(StemSwapOwner::kHotSwapAutoConfigKey, on);
+        config()->setValue(settings::kHotSwapAuto, on);
     }
 
     Deck* player(int deck) {

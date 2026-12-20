@@ -11,14 +11,12 @@
 
 #include "moc_dlgprefstems.cpp"
 #include "stems/cues/cuesuggestions.h"
-#include "stems/engine/enginebufferstemswap.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/providers/stemtoollocator.h"
 #include "stems/stemservice.h"
 #include "stems/stemsettings.h"
-#include "stems/stemswapowner.h"
 #include "stems/ui/ui_dlgprefstemsdlg.h"
 #include "util/assert.h"
 
@@ -27,13 +25,24 @@ using mixxx::stems::CliStemGeneratorProvider;
 using mixxx::stems::StemGenerationSettings;
 using mixxx::stems::StemProviderSelfTest;
 using mixxx::stems::StemService;
-using mixxx::stems::StemSwapOwner;
+namespace settings = mixxx::stems::settings;
 
 namespace {
 
-const QString kDefaultProvider = QStringLiteral("cli.mixxx-demucs");
-const QString kDefaultDevice = QStringLiteral("cuda");
-const QString kDefaultCodec = QStringLiteral("alac");
+/// Old value that our generator takes for the GPU (D2). Only shown if it is stored.
+const QString kAutoDevice = QStringLiteral("auto");
+const QString kCpuDevice = QStringLiteral("cpu");
+
+/// Qt breaks the lines of a tooltip only in rich text.
+void wrapToolTips(QWidget* pPage) {
+    const auto widgets = pPage->findChildren<QWidget*>();
+    for (QWidget* pWidget : widgets) {
+        if (!pWidget->toolTip().isEmpty()) {
+            pWidget->setToolTip(QStringLiteral("<p>%1</p>")
+                            .arg(pWidget->toolTip().toHtmlEscaped()));
+        }
+    }
+}
 
 } // anonymous namespace
 
@@ -43,26 +52,20 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
           m_pConfig(std::move(pConfig)) {
     m_pUi->setupUi(this);
 
-    for (const auto& preset : {CliProfile::kPresetFast,
-                 CliProfile::kPresetDefault,
-                 CliProfile::kPresetQuality}) {
-        m_pUi->presetCombo->addItem(tr(preset.latin1()), QString(preset));
-        m_pUi->deckPresetCombo->addItem(tr(preset.latin1()), QString(preset));
+    for (QComboBox* pCombo : {m_pUi->presetCombo, m_pUi->deckPresetCombo}) {
+        pCombo->addItem(tr("Fast"), QString(CliProfile::kPresetFast));
+        pCombo->addItem(tr("Default"), QString(CliProfile::kPresetDefault));
+        pCombo->addItem(tr("Quality"), QString(CliProfile::kPresetQuality));
     }
-    m_pUi->presetCombo->setToolTip(tr("For stems generated from the track menu of the library."));
-    m_pUi->deckPresetCombo->setToolTip(
-            tr("For stems generated from a deck: with a controller, or when a track starts "
-               "playing. The quality preset takes about three times as long as the default one."));
-    // D2: cuda is the default; cpu and auto are only used when chosen.
-    m_pUi->deviceCombo->addItem(tr("GPU (CUDA)"), QStringLiteral("cuda"));
-    m_pUi->deviceCombo->addItem(tr("CPU (slow)"), QStringLiteral("cpu"));
-    m_pUi->deviceCombo->addItem(tr("Auto (GPU, fails if unavailable)"), QStringLiteral("auto"));
-    m_pUi->codecCombo->addItem(tr("ALAC (lossless)"), QStringLiteral("alac"));
+    m_pUi->deviceCombo->addItem(tr("GPU (CUDA)"), settings::kGeneratorDevice.defaultValue);
+    m_pUi->deviceCombo->addItem(tr("CPU (slow)"), kCpuDevice);
+    m_pUi->codecCombo->addItem(tr("ALAC (lossless)"), settings::kGeneratorCodec.defaultValue);
     if (kAacCodecSelectable) {
         m_pUi->codecCombo->addItem(tr("AAC (256 kbps)"), QStringLiteral("aac"));
     }
-    m_pUi->codecCombo->setToolTip(
-            tr("ALAC is lossless. AAC files are 3-4x smaller; verified for alignment before use."));
+    m_pUi->segmentSpin->setRange(
+            settings::kGeneratorSegment.least, settings::kGeneratorSegment.greatest);
+    wrapToolTips(this);
     m_pUi->deviceWarning->setVisible(false);
     m_pUi->cacheDirEdit->setPlaceholderText(StemService::cacheDirFromConfig(m_pConfig));
 
@@ -84,6 +87,10 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
             &DlgPrefStems::slotProviderChanged);
 
     connect(m_pUi->hotSwap, &QCheckBox::toggled, m_pUi->hotSwapAuto, &QWidget::setEnabled);
+    connect(m_pUi->quotaSpin,
+            QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this,
+            &DlgPrefStems::showCacheUse);
 
     if (auto* pService = StemService::instance()) {
         connect(pService,
@@ -145,7 +152,10 @@ void DlgPrefStems::setComboByData(QComboBox* pCombo, const QString& data) {
     if (index < 0) {
         // Keep an unknown configured value (e.g. a provider that is not
         // registered right now) instead of silently replacing it.
-        pCombo->addItem(data, data);
+        pCombo->addItem(pCombo == m_pUi->deviceCombo && data == kAutoDevice
+                        ? tr("Auto (the same as GPU)")
+                        : data,
+                data);
         index = pCombo->count() - 1;
     }
     pCombo->setCurrentIndex(index);
@@ -153,62 +163,43 @@ void DlgPrefStems::setComboByData(QComboBox* pCombo, const QString& data) {
 
 void DlgPrefStems::slotUpdate() {
     populateProviders();
-    m_pUi->useCachedStems->setChecked(
-            m_pConfig->getValue(StemService::kUseCachedStemsConfigKey, true));
-    m_pUi->cacheDirEdit->setText(m_pConfig->getValueString(StemService::kCacheDirConfigKey));
-    m_pUi->cacheDirEdit->setPlaceholderText(StemService::cacheDirFromConfig(m_pConfig));
-    double quota = m_pConfig->getValue(
-            StemService::kCacheQuotaGbConfigKey, StemService::kDefaultCacheQuotaGb);
-    if (!(quota > 0.0)) {
-        quota = StemService::kDefaultCacheQuotaGb;
-    }
-    m_pUi->quotaSpin->setValue(quota);
-    m_pUi->pauseDuringPlayback->setChecked(
-            m_pConfig->getValue(StemService::kPauseDuringPlaybackConfigKey, false));
-    m_pUi->autoWaveform->setChecked(
-            m_pConfig->getValue(StemService::kAutoWaveformConfigKey, true));
-    m_pUi->autoGenerateOnPlay->setChecked(
-            m_pConfig->getValue(StemService::kAutoGenerateOnPlayConfigKey, false));
-    m_pUi->deckCpuJobsDuringPlayback->setChecked(
-            m_pConfig->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
-    m_pUi->hotSwap->setChecked(
-            m_pConfig->getValue(EngineBufferStemSwap::kHotSwapConfigKey, false));
-    m_pUi->hotSwapAuto->setChecked(
-            m_pConfig->getValue(StemSwapOwner::kHotSwapAutoConfigKey, false));
+    m_pUi->useCachedStems->setChecked(settings::kUseCachedStems.get(m_pConfig));
+    m_pUi->hotSwap->setChecked(settings::kHotSwap.get(m_pConfig));
+    m_pUi->hotSwapAuto->setChecked(settings::kHotSwapAuto.get(m_pConfig));
     m_pUi->hotSwapAuto->setEnabled(m_pUi->hotSwap->isChecked());
 
-    m_pUi->suggestCues->setChecked(m_pConfig->getValue(
-            mixxx::stems::settings::kSuggestCues, mixxx::stems::settings::kSuggestCuesDefault));
+    setComboByData(m_pUi->presetCombo, settings::kGeneratorPreset.get(m_pConfig));
+    setComboByData(m_pUi->deckPresetCombo, settings::kDeckGeneratorPreset.get(m_pConfig));
+    setComboByData(m_pUi->deviceCombo, settings::kGeneratorDevice.get(m_pConfig));
+    m_pUi->autoGenerateOnPlay->setChecked(settings::kAutoGenerateOnPlay.get(m_pConfig));
+    m_pUi->pauseDuringPlayback->setChecked(settings::kPauseDuringPlayback.get(m_pConfig));
 
-    setComboByData(m_pUi->providerCombo,
-            m_pConfig->getValue(StemService::kGeneratorProviderConfigKey, kDefaultProvider)
-                    .trimmed());
-    setComboByData(m_pUi->presetCombo,
-            m_pConfig->getValue(StemService::kGeneratorPresetConfigKey,
-                             QString(CliProfile::kPresetDefault))
-                    .trimmed());
-    setComboByData(m_pUi->deckPresetCombo,
-            m_pConfig->getValue(StemService::kDeckGeneratorPresetConfigKey,
-                             QString(CliProfile::kPresetDefault))
-                    .trimmed());
-    m_pUi->modelEdit->setText(m_pConfig->getValueString(StemService::kGeneratorModelConfigKey));
-    setComboByData(m_pUi->deviceCombo,
-            m_pConfig->getValue(StemService::kGeneratorDeviceConfigKey, kDefaultDevice)
-                    .trimmed());
-    m_pUi->segmentSpin->setValue(
-            std::max(0, m_pConfig->getValue(StemService::kGeneratorSegmentConfigKey, 0)));
-    setComboByData(m_pUi->codecCombo,
-            m_pConfig->getValue(StemService::kGeneratorCodecConfigKey, kDefaultCodec).trimmed());
-    m_pUi->ffmpegEdit->setText(m_pConfig->getValueString(StemService::kFfmpegPathConfigKey));
-    m_pUi->pythonEdit->setText(m_pConfig->getValueString(mixxx::stems::kStemPythonPathConfigKey));
-    m_pUi->wrapperEdit->setText(
-            m_pConfig->getValueString(mixxx::stems::kStemCliWrapperPathConfigKey));
+    m_pUi->suggestCues->setChecked(settings::kSuggestCues.get(m_pConfig));
+
+    m_pUi->quotaSpin->setValue(settings::kCacheQuotaGb.get(m_pConfig));
+    m_shownQuotaGb = m_pUi->quotaSpin->value();
+
+    m_pUi->cacheDirEdit->setText(m_pConfig->getValueString(settings::kCacheDir));
+    m_pUi->cacheDirEdit->setPlaceholderText(StemService::cacheDirFromConfig(m_pConfig));
+    setComboByData(m_pUi->codecCombo, settings::kGeneratorCodec.get(m_pConfig));
+    m_pUi->autoWaveform->setChecked(settings::kAutoWaveform.get(m_pConfig));
+    m_pUi->deckCpuJobsDuringPlayback->setChecked(
+            settings::kDeckCpuJobsDuringPlayback.get(m_pConfig));
+    setComboByData(m_pUi->providerCombo, settings::kGeneratorProvider.get(m_pConfig));
+    m_pUi->modelEdit->setText(settings::kGeneratorModel.get(m_pConfig));
+    m_pUi->segmentSpin->setValue(settings::kGeneratorSegment.get(m_pConfig));
+    m_shownSegment = m_pUi->segmentSpin->value();
+    m_pUi->pythonEdit->setText(settings::kPythonPath.get(m_pConfig));
+    m_pUi->ffmpegEdit->setText(settings::kFfmpegPath.get(m_pConfig));
+    m_pUi->wrapperEdit->setText(settings::kCliWrapperPath.get(m_pConfig));
     slotDeviceChanged();
     slotProviderChanged();
     // A tool that was installed since the last look.
     if (auto* pService = StemService::instance()) {
         pService->toolLocator()->refresh();
+        pService->batchRoom().measureDisk();
     }
+    showCacheUse();
     showToolStatus();
     showCacheStatus();
     showSuggestCuesStatus();
@@ -244,93 +235,111 @@ void DlgPrefStems::slotSuggestCuesStartAgain() {
 }
 
 void DlgPrefStems::showCacheStatus() {
-    QStringList texts;
-    if (const auto* pService = StemService::instance()) {
-        texts << pService->cacheProblemText() << pService->unknownFilesText();
-        texts.removeAll(QString());
-    }
-    m_pUi->cacheStatusLabel->setText(texts.join(QStringLiteral("\n\n")));
-    m_pUi->cacheStatusLabel->setVisible(!texts.isEmpty());
+    const auto show = [](QLabel* pLabel, const QString& text) {
+        pLabel->setText(text);
+        pLabel->setVisible(!text.isEmpty());
+    };
+    const auto* pService = StemService::instance();
+    show(m_pUi->cacheStatusLabel, pService ? pService->cacheProblemText() : QString());
+    show(m_pUi->unknownFilesLabel, pService ? pService->unknownFilesText() : QString());
+}
+
+void DlgPrefStems::showCacheUse() {
+    auto* pService = StemService::instance();
+    const QString text = pService
+            ? pService->batchRoom().useText(m_pUi->quotaSpin->value())
+            : QString();
+    m_pUi->cacheUseLabel->setText(text);
+    m_pUi->cacheUseLabel->setVisible(!text.isEmpty());
 }
 
 void DlgPrefStems::slotApply() {
-    m_pConfig->setValue(StemService::kUseCachedStemsConfigKey, m_pUi->useCachedStems->isChecked());
-    // Takes effect at the next start (OQ-9).
-    m_pConfig->set(StemService::kCacheDirConfigKey,
-            ConfigValue(m_pUi->cacheDirEdit->text().trimmed()));
-    m_pConfig->setValue(StemService::kCacheQuotaGbConfigKey, m_pUi->quotaSpin->value());
-    m_pConfig->setValue(
-            StemService::kPauseDuringPlaybackConfigKey, m_pUi->pauseDuringPlayback->isChecked());
-    m_pConfig->setValue(StemService::kAutoWaveformConfigKey, m_pUi->autoWaveform->isChecked());
-    m_pConfig->setValue(
-            StemService::kAutoGenerateOnPlayConfigKey, m_pUi->autoGenerateOnPlay->isChecked());
-    m_pConfig->setValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey,
-            m_pUi->deckCpuJobsDuringPlayback->isChecked());
-    m_pConfig->setValue(EngineBufferStemSwap::kHotSwapConfigKey, m_pUi->hotSwap->isChecked());
-    m_pConfig->setValue(StemSwapOwner::kHotSwapAutoConfigKey, m_pUi->hotSwapAuto->isChecked());
-    EngineBufferStemSwap::setOriginalsOnStemPath(m_pUi->hotSwap->isChecked());
-    m_pConfig->setValue(
-            mixxx::stems::settings::kSuggestCues, m_pUi->suggestCues->isChecked());
-    m_pConfig->set(StemService::kGeneratorProviderConfigKey,
-            ConfigValue(m_pUi->providerCombo->currentData().toString()));
-    m_pConfig->set(StemService::kGeneratorPresetConfigKey,
-            ConfigValue(m_pUi->presetCombo->currentData().toString()));
-    m_pConfig->set(StemService::kDeckGeneratorPresetConfigKey,
-            ConfigValue(m_pUi->deckPresetCombo->currentData().toString()));
-    m_pConfig->set(StemService::kGeneratorModelConfigKey,
-            ConfigValue(m_pUi->modelEdit->text().trimmed()));
-    m_pConfig->set(StemService::kGeneratorDeviceConfigKey,
-            ConfigValue(m_pUi->deviceCombo->currentData().toString()));
-    m_pConfig->setValue(StemService::kGeneratorSegmentConfigKey, m_pUi->segmentSpin->value());
-    m_pConfig->set(StemService::kGeneratorCodecConfigKey,
-            ConfigValue(m_pUi->codecCombo->currentData().toString()));
-    m_pConfig->set(StemService::kFfmpegPathConfigKey,
-            ConfigValue(m_pUi->ffmpegEdit->text().trimmed()));
-    m_pConfig->set(mixxx::stems::kStemCliWrapperPathConfigKey,
-            ConfigValue(m_pUi->wrapperEdit->text().trimmed()));
-    m_pConfig->set(mixxx::stems::kStemPythonPathConfigKey,
-            ConfigValue(m_pUi->pythonEdit->text().trimmed()));
+    const auto storeFlag = [this](const ConfigKey& key, const QCheckBox* pBox) {
+        m_pConfig->setValue(key, pBox->isChecked());
+    };
+    const auto storeChoice = [this](const ConfigKey& key, const QComboBox* pCombo) {
+        m_pConfig->setValue(key, pCombo->currentData().toString());
+    };
+    const auto storeText = [this](const ConfigKey& key, const QLineEdit* pEdit) {
+        m_pConfig->setValue(key, pEdit->text().trimmed());
+    };
+    storeFlag(settings::kUseCachedStems, m_pUi->useCachedStems);
+    storeFlag(settings::kHotSwap, m_pUi->hotSwap);
+    storeFlag(settings::kHotSwapAuto, m_pUi->hotSwapAuto);
 
-    auto* pService = StemService::instance();
-    if (pService) {
-        // Re-registers the providers with the new paths and re-reads the
-        // generator settings for the jobs scheduled afterwards.
-        pService->reloadGenerationSettings();
-        pService->setEnabled(m_pUi->useCachedStems->isChecked());
+    storeChoice(settings::kGeneratorPreset, m_pUi->presetCombo);
+    storeChoice(settings::kDeckGeneratorPreset, m_pUi->deckPresetCombo);
+    storeChoice(settings::kGeneratorDevice, m_pUi->deviceCombo);
+    storeFlag(settings::kAutoGenerateOnPlay, m_pUi->autoGenerateOnPlay);
+    storeFlag(settings::kPauseDuringPlayback, m_pUi->pauseDuringPlayback);
+
+    storeFlag(settings::kSuggestCues, m_pUi->suggestCues);
+
+    // Only what the user has changed: the page shows one decimal, and a default that
+    // nobody has chosen may become another one (C101).
+    if (m_pUi->quotaSpin->value() != m_shownQuotaGb) {
+        m_shownQuotaGb = m_pUi->quotaSpin->value();
+        m_pConfig->setValue(settings::kCacheQuotaGb, m_shownQuotaGb);
     }
+
+    // Takes effect at the next start (OQ-9).
+    storeText(settings::kCacheDir, m_pUi->cacheDirEdit);
+    storeChoice(settings::kGeneratorCodec, m_pUi->codecCombo);
+    storeFlag(settings::kAutoWaveform, m_pUi->autoWaveform);
+    storeFlag(settings::kDeckCpuJobsDuringPlayback, m_pUi->deckCpuJobsDuringPlayback);
+    storeChoice(settings::kGeneratorProvider, m_pUi->providerCombo);
+    storeText(settings::kGeneratorModel, m_pUi->modelEdit);
+    if (m_pUi->segmentSpin->value() != m_shownSegment) {
+        m_shownSegment = m_pUi->segmentSpin->value();
+        m_pConfig->setValue(settings::kGeneratorSegment, m_shownSegment);
+    }
+    storeText(settings::kPythonPath, m_pUi->pythonEdit);
+    storeText(settings::kFfmpegPath, m_pUi->ffmpegEdit);
+    storeText(settings::kCliWrapperPath, m_pUi->wrapperEdit);
+
+    StemService::applySettings(m_pConfig);
     showSuggestCuesStatus();
+    showCacheUse();
 }
 
 void DlgPrefStems::slotResetToDefaults() {
-    m_pUi->useCachedStems->setChecked(true);
+    m_pUi->useCachedStems->setChecked(settings::kUseCachedStems.defaultValue);
+    m_pUi->hotSwap->setChecked(settings::kHotSwap.defaultValue);
+    m_pUi->hotSwapAuto->setChecked(settings::kHotSwapAuto.defaultValue);
+
+    setComboByData(m_pUi->presetCombo, settings::kGeneratorPreset.defaultValue);
+    setComboByData(m_pUi->deckPresetCombo, settings::kDeckGeneratorPreset.defaultValue);
+    setComboByData(m_pUi->deviceCombo, settings::kGeneratorDevice.defaultValue);
+    m_pUi->autoGenerateOnPlay->setChecked(settings::kAutoGenerateOnPlay.defaultValue);
+    m_pUi->pauseDuringPlayback->setChecked(settings::kPauseDuringPlayback.defaultValue);
+
+    m_pUi->suggestCues->setChecked(settings::kSuggestCues.defaultValue);
+
+    m_pUi->quotaSpin->setValue(settings::CacheLimit::kDefaultGb);
+
     m_pUi->cacheDirEdit->clear();
-    m_pUi->quotaSpin->setValue(StemService::kDefaultCacheQuotaGb);
-    m_pUi->pauseDuringPlayback->setChecked(false);
-    m_pUi->autoWaveform->setChecked(true);
-    m_pUi->autoGenerateOnPlay->setChecked(false);
-    m_pUi->deckCpuJobsDuringPlayback->setChecked(false);
-    m_pUi->hotSwap->setChecked(false);
-    m_pUi->hotSwapAuto->setChecked(false);
-    m_pUi->suggestCues->setChecked(mixxx::stems::settings::kSuggestCuesDefault);
-    setComboByData(m_pUi->providerCombo, kDefaultProvider);
-    setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
-    setComboByData(m_pUi->deckPresetCombo, QString(CliProfile::kPresetDefault));
+    setComboByData(m_pUi->codecCombo, settings::kGeneratorCodec.defaultValue);
+    m_pUi->autoWaveform->setChecked(settings::kAutoWaveform.defaultValue);
+    m_pUi->deckCpuJobsDuringPlayback->setChecked(
+            settings::kDeckCpuJobsDuringPlayback.defaultValue);
+    setComboByData(m_pUi->providerCombo, settings::kGeneratorProvider.defaultValue);
     m_pUi->modelEdit->clear();
-    setComboByData(m_pUi->deviceCombo, kDefaultDevice);
-    m_pUi->segmentSpin->setValue(0);
-    setComboByData(m_pUi->codecCombo, kDefaultCodec);
-    m_pUi->ffmpegEdit->clear();
+    m_pUi->segmentSpin->setValue(settings::kGeneratorSegment.defaultValue);
     m_pUi->pythonEdit->clear();
+    m_pUi->ffmpegEdit->clear();
     m_pUi->wrapperEdit->clear();
 }
 
 void DlgPrefStems::slotDeviceChanged() {
-    m_pUi->deviceWarning->setVisible(m_pUi->deviceCombo->currentData().toString() == QStringLiteral("cpu"));
+    const bool isCpu = m_pUi->deviceCombo->currentData().toString() == kCpuDevice;
+    m_pUi->deviceWarning->setVisible(isCpu);
+    m_pUi->deckCpuJobsDuringPlayback->setEnabled(isCpu);
 }
 
 void DlgPrefStems::slotProviderChanged() {
-    // The generator script only matters for the Mixxx Demucs wrapper.
-    const bool usesWrapper = m_pUi->providerCombo->currentData().toString() == kDefaultProvider;
+    // Our script only matters for our generator.
+    const bool usesWrapper = m_pUi->providerCombo->currentData().toString() ==
+            settings::kGeneratorProvider.defaultValue;
     m_pUi->wrapperLabel->setEnabled(usesWrapper);
     m_pUi->wrapperEdit->setEnabled(usesWrapper);
     m_pUi->wrapperBrowse->setEnabled(usesWrapper);
@@ -365,7 +374,7 @@ void DlgPrefStems::slotBrowseCacheDir() {
             ? StemService::cacheDirFromConfig(m_pConfig)
             : m_pUi->cacheDirEdit->text();
     const QString dir = QFileDialog::getExistingDirectory(
-            this, tr("Choose the stem cache directory"), start);
+            this, tr("Choose the folder for cached stems"), start);
     if (!dir.isEmpty()) {
         m_pUi->cacheDirEdit->setText(QDir::toNativeSeparators(dir));
     }

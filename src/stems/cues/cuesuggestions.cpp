@@ -154,7 +154,7 @@ void CueSuggestions::applySettings() {
         return;
     }
     const bool enabled =
-            m_pConfig->getValue(settings::kSuggestCues, settings::kSuggestCuesDefault);
+            settings::kSuggestCues.get(m_pConfig);
     const bool changed = enabled != m_enabled;
     m_enabled = enabled;
     m_pRunner->setAutomatic(enabled);
@@ -646,7 +646,7 @@ QString CueSuggestions::statusText(const CueStatus& status) {
         if (!status.message.isEmpty()) {
             return tr(
                     "Suggested cues: none, not tested with the model of these stems. Clear "
-                    "\"Model override\" in Preferences > Stems, then Regenerate Stems");
+                    "\"Model, from the library\" in Preferences > Stems, then Regenerate Stems");
         }
         return tr("Suggested cues: none (%1)")
                 .arg(reasonText(status.reasonDrop.isEmpty() ? status.reasonBass
@@ -814,8 +814,8 @@ QString CueSuggestions::requestText() const {
             tr("%1 left out because you have removed their suggestions"));
     add(m_request.count(Outcome::NoStems), tr("%1 without cached stems"));
     add(m_request.count(Outcome::Untested),
-            tr("%1 with stems of a model that was not tested for this (clear \"Model "
-               "override\" in Preferences > Stems, then Regenerate Stems)"));
+            tr("%1 with stems of a model that was not tested for this (clear \"Model, from the "
+               "library\" in Preferences > Stems, then Regenerate Stems)"));
     add(m_request.count(Outcome::Missing), tr("%1 not found"));
     add(m_request.count(Outcome::Failed), tr("%1 failed"));
     add(m_request.count(Outcome::Stopped), tr("%1 stopped"));

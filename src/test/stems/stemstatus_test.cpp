@@ -14,6 +14,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -114,12 +115,12 @@ class StemStatusSnapshotTest : public MixxxTest, public ::SoundSourceProviderReg
         m_otherPath = m_tempDir.filePath(QStringLiteral("music/trance2.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_originalPath);
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_otherPath);
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
-        config()->setValue(StemService::kGeneratorProviderConfigKey, kProviderId);
-        config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("test"));
-        config()->setValue(StemService::kGeneratorPresetConfigKey, QStringLiteral("fast"));
-        config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+        config()->setValue(settings::kGeneratorProvider, kProviderId);
+        config()->setValue(settings::kGeneratorModel, QStringLiteral("test"));
+        config()->setValue(settings::kGeneratorPreset, QStringLiteral("fast"));
+        config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
         m_pTrack = Track::newDummy(m_originalPath, kTrackId);
         m_pOtherTrack = Track::newDummy(m_otherPath, kOtherTrackId);
     }
@@ -224,7 +225,7 @@ TEST_F(StemStatusSnapshotTest, TransitionsQueuedGeneratingCachedError) {
     EXPECT_TRUE(adapter()->statusText(kTrackId).contains(QStringLiteral("test")));
     EXPECT_EQ(QStringLiteral("fast"), cached.preset);
     EXPECT_TRUE(adapter()->statusToolTip(kTrackId).contains(
-            QStringLiteral("Quality preset: fast")));
+            QStringLiteral("Quality: fast")));
 
     // A failing job: Error with the reason in the tooltip.
     QList<State> otherStates;

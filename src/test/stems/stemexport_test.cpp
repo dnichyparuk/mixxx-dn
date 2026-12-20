@@ -12,6 +12,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -28,6 +29,7 @@
 #include "stems/cache/stemcachelease.h"
 #include "stems/export/stemexporter.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/dlgstemexport.h"
 #include "stems/ui/stemtrackmenuadapter.h"
 #include "test/mixxxtest.h"
@@ -125,10 +127,10 @@ class StemExportTest : public MixxxTest,
         ASSERT_TRUE(QDir().mkpath(m_tempDir.filePath(QStringLiteral("music"))));
         ASSERT_TRUE(QDir().mkpath(m_tempDir.filePath(QStringLiteral("out"))));
         m_outDir = m_tempDir.filePath(QStringLiteral("out"));
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
         config()->setValue(
-                StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+                settings::kGeneratorDevice, QStringLiteral("cpu"));
         m_pService = std::make_unique<StemService>(config());
         ASSERT_TRUE(m_pService->initialize(
                 StemService::WorkerMode::ManualForTests));
@@ -538,7 +540,7 @@ TEST_F(StemExportTest, DeleteAndEvictionWhileTheExportRunsDoNotBreakIt) {
     ASSERT_TRUE(m_pService->startExport(std::move(request), &refused));
     ASSERT_TRUE(waitFor([&] { return entered.load(); }));
     // Eviction skips a leased entry, however small the quota.
-    config()->setValue(StemService::kCacheQuotaGbConfigKey, 1e-9);
+    config()->setValue(settings::kCacheQuotaGb, 1e-9);
     {
         const DbConnectionPooler pooler(
                 m_pService->cacheManager().dbConnectionPool());
@@ -870,6 +872,16 @@ TEST_F(StemExportTest, MenuActionAndDialogFollowTheCache) {
     EXPECT_TRUE(dialog.canExport());
 }
 
+/// C102
+TEST_F(StemExportTest, TheFolderOfTheLastExportIsOffered) {
+    const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    EXPECT_EQ(music, initialExportDir(config()));
+    config()->setValue(settings::kExportDir, m_outDir);
+    EXPECT_EQ(m_outDir, initialExportDir(config()));
+    config()->setValue(settings::kExportDir, m_tempDir.filePath(QStringLiteral("missing")));
+    EXPECT_EQ(music, initialExportDir(config()));
+}
+
 /// Drives showStemExport() like a person: looks at the widgets that are shown
 /// and answers them. Opens no native dialog: the folder is set directly.
 class FlowDriver {
@@ -1002,6 +1014,8 @@ TEST_F(StemExportFlowTest, OptionsThenProgressThenResult) {
             outFiles());
     ASSERT_TRUE(waitFor([&] { return !m_pService->exporter()->isRunning(); }));
     EXPECT_EQ(0, leases());
+    // For the next export
+    EXPECT_EQ(m_outDir, settings::kExportDir.get(config()));
 }
 
 TEST_F(StemExportFlowTest, ExistingFilesAreOnlyReplacedWithReplace) {

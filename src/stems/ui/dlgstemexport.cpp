@@ -21,6 +21,7 @@
 
 #include "moc_dlgstemexport.cpp"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 
 namespace mixxx {
 
@@ -213,6 +214,13 @@ QString resultText(const StemExportResult& result, const QString& dir) {
 
 } // anonymous namespace
 
+QString initialExportDir(const UserSettingsPointer& pConfig) {
+    const QString dir = settings::kExportDir.get(pConfig);
+    return !dir.isEmpty() && QFileInfo(dir).isDir()
+            ? dir
+            : QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+}
+
 void showStemExport(QWidget* pParent, StemExportPlan plan) {
     StemService* const pService = StemService::instance();
     if (!pService) {
@@ -231,12 +239,13 @@ void showStemExport(QWidget* pParent, StemExportPlan plan) {
             plan.withoutStems,
             plan.changedOriginal,
             pService->cacheManager().cacheDir(),
-            QStandardPaths::writableLocation(QStandardPaths::MusicLocation));
+            initialExportDir(pService->config()));
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
     StemExportRequest request;
     request.targetDir = dialog.targetDir();
+    pService->config()->setValue(settings::kExportDir, request.targetDir);
     request.parts = dialog.parts();
     request.format = dialog.format();
     request.items = std::move(plan.items);

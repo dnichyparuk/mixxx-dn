@@ -128,6 +128,20 @@ class StemGenerationScheduler : public QObject {
     /// Returns the number of tracks that were queued.
     int scheduleTracks(const TrackPointerList& tracks);
 
+    /// A batch is everything that was asked for from the library since the queue was
+    /// empty. Its stems are protected from the limit of the cache until the queue is
+    /// empty again (C112, StemCacheIndex::protectTrack()). This adds tracks of the
+    /// selection that have stems already. Without any job nothing stays protected.
+    void protectBatchTracks(const QList<TrackId>& trackIds);
+    void releaseBatchTracksIfIdle();
+    /// The batch jobs that are running or waiting, in the order of the queue.
+    QList<StemBatchJob> batchJobs() const;
+    /// Asked right before a batch job starts: are its stems allowed to be stored? If
+    /// not, it and all batch jobs behind it are given up, see batchStopped(). Returns an
+    /// empty text for yes, or the reason for the user.
+    using BatchRoomCheck = std::function<QString(const StemBatchJob&)>;
+    void setBatchRoomCheck(BatchRoomCheck check);
+
     /// Queues a deck job with deckSettings(). A batch job of the track with
     /// equal settings becomes the deck job instead, queued or running; one
     /// with other settings stays a batch job and runs later. Returns false if
@@ -236,6 +250,8 @@ class StemGenerationScheduler : public QObject {
     void jobCancelledByUser(TrackId trackId);
     /// The queue ran empty.
     void finished();
+    /// The room check said no: these tracks got no new stems. Their status has the reason.
+    void batchStopped(const QList<TrackId>& trackIds, const QString& reason);
     /// A job has put the entry into the cache. Right before trackStemsReady().
     void stemsCommitted(TrackId trackId, const QString& cacheKey);
     /// A job was given to the worker, or the last one has ended and none follows now.
@@ -252,6 +268,10 @@ class StemGenerationScheduler : public QObject {
     void slotPlayerTrackChanged();
 
   private:
+    /// scheduleTrack() without starting the job.
+    bool queueTrack(const TrackPointer& pTrack, bool replacesOldStems);
+    void stopBatch(const QString& reason);
+
     struct QueuedJob {
         quint64 jobId = 0;
         TrackId trackId;
@@ -262,6 +282,7 @@ class StemGenerationScheduler : public QObject {
         DeckRequester requester = DeckRequester::User;
         /// See StemCacheGeneratedOriginal::replacesOldStems.
         bool replacesOldStems = false;
+        double seconds = 0;
     };
     struct RunningJob {
         quint64 jobId = 0;
@@ -276,6 +297,7 @@ class StemGenerationScheduler : public QObject {
         /// Cancelled on request: never queued again.
         bool cancelled = false;
         bool replacesOldStems = false;
+        double seconds = 0;
     };
 
     /// Submits the next job if the worker is free, or preempts a running
@@ -313,6 +335,7 @@ class StemGenerationScheduler : public QObject {
     quint64 m_nextJobId = 1;
     bool m_suspended = false;
     std::function<bool()> m_mayStartBatchJob;
+    BatchRoomCheck m_batchRoomCheck;
     DeckJobHold m_deckJobHold = DeckJobHold::None;
     bool m_stopped = false;
     bool m_generatorHeld = false;

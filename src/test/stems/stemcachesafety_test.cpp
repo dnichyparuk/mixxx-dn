@@ -27,6 +27,7 @@
 #include "stems/scheduler/stemgenerationworker.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/dlgprefstems.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -1073,7 +1074,7 @@ TEST_F(StemCacheSafetyTest, WritersOfTwoThreadsLeaveACleanCache) {
 // ---- What the user sees ----
 
 TEST_F(StemCacheSafetyTest, RefusedStartStaysOffAndSaysWhy) {
-    config()->setValue(StemService::kCacheDirConfigKey, m_cacheDir);
+    config()->setValue(settings::kCacheDir, m_cacheDir);
     StemCacheManager first(m_cacheDir);
     const DbConnectionPooler pooler(first.dbConnectionPool());
     ASSERT_TRUE(first.open());
@@ -1096,13 +1097,13 @@ TEST_F(StemCacheSafetyTest, RefusedStartStaysOffAndSaysWhy) {
     StemService::setInstance(nullptr);
     EXPECT_FALSE(service.isEnabled());
     // The setting of the user is kept for the next start.
-    EXPECT_TRUE(config()->getValue(StemService::kUseCachedStemsConfigKey, false));
+    EXPECT_TRUE(config()->getValue(settings::kUseCachedStems, false));
 }
 
 TEST_F(StemCacheSafetyTest, UnknownFilesAreShown) {
     seedDummyEntries(2);
     ASSERT_TRUE(QFile::remove(m_dbPath));
-    config()->setValue(StemService::kCacheDirConfigKey, m_cacheDir);
+    config()->setValue(settings::kCacheDir, m_cacheDir);
     StemService service(config());
     ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
     EXPECT_TRUE(service.isEnabled());

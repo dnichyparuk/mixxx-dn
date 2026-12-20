@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 
+#include "stems/cache/stemcachespace.h"
 #include "track/steminfo.h"
 #include "track/trackid.h"
 
@@ -248,8 +249,8 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     /// to 0 (see releaseLease()) or by processDeferredDeletes().
     bool removeEntry(const QString& cacheKey, const QString& absoluteFilePath);
     /// Atomically (with respect to lookup()) removes the entry and its
-    /// bindings if it has no lease and is not pinned. Returns false and
-    /// changes nothing otherwise. The removed bindings are appended to
+    /// bindings if it has no lease, is not pinned and belongs to no protected
+    /// track. Returns false and changes nothing otherwise. The removed bindings are appended to
     /// `pRemovedBindings` if given. The caller deletes the file.
     bool removeEntryIfEvictable(
             const QString& cacheKey, QList<StemCacheBinding>* pRemovedBindings = nullptr);
@@ -264,6 +265,16 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     /// fingerprint decoder of their entries (re-verification, R18a).
     QList<StemCacheBindingInfo> bindingInfosForTrack(TrackId trackId) const;
     QList<StemCacheBinding> bindingsForCacheKey(const QString& cacheKey) const;
+    /// The tracks of the batch that is being made: the limit does not remove
+    /// their stems (C112).
+    void protectTrack(TrackId trackId);
+    void clearProtectedTracks();
+    /// Entries without a file take no space.
+    StemCacheSpace space() const;
+    /// Size of the stems that are bound to the track.
+    qint64 bytesOfTrack(TrackId trackId) const;
+    /// The order in which the limit removes entries: the longest unused first.
+    static bool isRemovedBefore(const StemCacheEntry& lhs, const StemCacheEntry& rhs);
     /// Snapshots for the startup sweep and eviction.
     QList<StemCacheEntry> entries() const;
     QList<StemCacheBinding> allBindings() const;
@@ -336,6 +347,8 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     void recomputeStatusLocked(TrackId trackId);
     void removeBindingFromTrackLocked(const StemCacheBinding& binding);
     std::shared_ptr<StemCacheLease> acquireLeaseLocked(const QString& cacheKey);
+    QSet<QString> cacheKeysOfTrackLocked(TrackId trackId) const;
+    QSet<QString> protectedCacheKeysLocked() const;
 
     mutable QMutex m_mutex;
     bool m_enabled = true;
@@ -348,6 +361,7 @@ class StemCacheIndex : public std::enable_shared_from_this<StemCacheIndex> {
     QHash<TrackId, StemCacheStatus> m_status;
     QHash<QString, int> m_leaseCounts;
     QSet<TrackId> m_bypassed;
+    QSet<TrackId> m_protectedTracks;
     /// cache key -> absolute file paths, deleted when the lease count is 0.
     /// Leases belong to a key, so a file that replaced another one under the
     /// same key delays the deletion of the old one, but never goes with it.

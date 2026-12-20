@@ -220,12 +220,102 @@ bool StemCacheIndex::removeEntry(const QString& cacheKey, const QString& absolut
     return true;
 }
 
+void StemCacheIndex::protectTrack(TrackId trackId) {
+    const QMutexLocker locker(&m_mutex);
+    m_protectedTracks.insert(trackId);
+}
+
+void StemCacheIndex::clearProtectedTracks() {
+    const QMutexLocker locker(&m_mutex);
+    m_protectedTracks.clear();
+}
+
+QSet<QString> StemCacheIndex::cacheKeysOfTrackLocked(TrackId trackId) const {
+    QSet<QString> cacheKeys;
+    const auto paths = m_pathsByTrack.value(trackId);
+    for (const QString& path : paths) {
+        const auto bindings = m_bindingsByPath.value(path);
+        for (const auto& binding : bindings) {
+            if (binding.trackId == trackId) {
+                cacheKeys.insert(binding.cacheKey);
+            }
+        }
+    }
+    return cacheKeys;
+}
+
+QSet<QString> StemCacheIndex::protectedCacheKeysLocked() const {
+    QSet<QString> cacheKeys;
+    for (const TrackId& trackId : m_protectedTracks) {
+        cacheKeys.unite(cacheKeysOfTrackLocked(trackId));
+    }
+    return cacheKeys;
+}
+
+// static
+bool StemCacheIndex::isRemovedBefore(const StemCacheEntry& lhs, const StemCacheEntry& rhs) {
+    if (lhs.lastAccessedUtc != rhs.lastAccessedUtc) {
+        return lhs.lastAccessedUtc < rhs.lastAccessedUtc;
+    }
+    if (lhs.createdAtUtc != rhs.createdAtUtc) {
+        return lhs.createdAtUtc < rhs.createdAtUtc;
+    }
+    return lhs.cacheKey < rhs.cacheKey;
+}
+
+StemCacheSpace StemCacheIndex::space() const {
+    StemCacheSpace space;
+    QList<StemCacheEntry> evictable;
+    {
+        const QMutexLocker locker(&m_mutex);
+        const QSet<QString> protectedKeys = protectedCacheKeysLocked();
+        for (const StemCacheEntry& entry : m_entries) {
+            if (entry.fileMissing) {
+                continue;
+            }
+            space.usedBytes += entry.fileSizeBytes;
+            ++space.entryCount;
+            if (entry.sampleRate > 0 && entry.frameLength > 0) {
+                auto& codec = space.codecs[entry.codecProfile];
+                codec.bytes += entry.fileSizeBytes;
+                codec.seconds += static_cast<double>(entry.frameLength) / entry.sampleRate;
+                ++codec.count;
+            }
+            if (entry.pinned || m_leaseCounts.value(entry.cacheKey) > 0 ||
+                    protectedKeys.contains(entry.cacheKey)) {
+                space.fixedBytes += entry.fileSizeBytes;
+            } else {
+                evictable.append(entry);
+            }
+        }
+    }
+    std::sort(evictable.begin(), evictable.end(), isRemovedBefore);
+    for (const StemCacheEntry& entry : std::as_const(evictable)) {
+        space.evictableBytes.append(entry.fileSizeBytes);
+    }
+    return space;
+}
+
+qint64 StemCacheIndex::bytesOfTrack(TrackId trackId) const {
+    const QMutexLocker locker(&m_mutex);
+    qint64 bytes = 0;
+    const QSet<QString> cacheKeys = cacheKeysOfTrackLocked(trackId);
+    for (const QString& cacheKey : cacheKeys) {
+        const auto it = m_entries.constFind(cacheKey);
+        if (it != m_entries.constEnd() && !it.value().fileMissing) {
+            bytes += it.value().fileSizeBytes;
+        }
+    }
+    return bytes;
+}
+
 bool StemCacheIndex::removeEntryIfEvictable(
         const QString& cacheKey, QList<StemCacheBinding>* pRemovedBindings) {
     const QMutexLocker locker(&m_mutex);
     const auto entryIt = m_entries.constFind(cacheKey);
     if (entryIt == m_entries.constEnd() || entryIt.value().pinned ||
-            m_leaseCounts.value(cacheKey) > 0) {
+            m_leaseCounts.value(cacheKey) > 0 ||
+            protectedCacheKeysLocked().contains(cacheKey)) {
         return false;
     }
     m_entries.erase(entryIt);

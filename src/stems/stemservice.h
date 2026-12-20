@@ -20,6 +20,7 @@
 #include "stems/export/stemexporter.h"
 #include "stems/istemresolver.h"
 #include "stems/scheduler/stemgenerationworker.h"
+#include "stems/stembatchroom.h"
 #include "track/steminfo.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
@@ -74,7 +75,8 @@ struct StemExportPlan {
 /// - Slice 1A-3: re-verification jobs (requestReverification()) and the
 ///   cleanup of stored waveforms run as maintenance tasks on the worker
 ///   thread; their follow-up on live Track objects runs on the GUI thread.
-///   After each commit the worker evicts to the quota (enforceQuota()).
+///   After each commit the worker evicts to the quota (enforceQuota()), but never the
+///   stems of the batch that is being made (StemBatchRoom).
 /// - Slice 1A-3: bindToPlayers() (GUI thread) watches `[ChannelN],play` of
 ///   the decks for the auto-pause (R9) and binds the scheduler to PlayerInfo
 ///   for the deferred publication (R18e). It also creates the generation
@@ -85,49 +87,6 @@ class StemService : public QObject, public IStemResolver {
     Q_OBJECT
 
   public:
-    static const QString kConfigGroup;
-    /// bool, default true
-    static const ConfigKey kUseCachedStemsConfigKey;
-    /// path, default <settingsPath>/stems-cache
-    static const ConfigKey kCacheDirConfigKey;
-    /// Generator settings (preferences UI in 1A-4).
-    /// string, default "cli.mixxx-demucs"
-    static const ConfigKey kGeneratorProviderConfigKey;
-    /// string "fast" / "default" / "quality", default "default"
-    static const ConfigKey kGeneratorPresetConfigKey;
-    /// The same for deck jobs (P2-D95)
-    static const ConfigKey kDeckGeneratorPresetConfigKey;
-    /// string, default empty: the model of the preset
-    static const ConfigKey kGeneratorModelConfigKey;
-    /// string, default "cuda"; "cpu" only if set explicitly (D2)
-    static const ConfigKey kGeneratorDeviceConfigKey;
-    /// int, default 0: the profile default
-    static const ConfigKey kGeneratorSegmentConfigKey;
-    /// string, default "alac"
-    static const ConfigKey kGeneratorCodecConfigKey;
-    /// path, default empty: the ffmpeg executable passed to the wrapper as
-    /// `--ffmpeg`. Empty means the wrapper looks it up on its PATH (which
-    /// does not see PATH changes made after Mixxx was started).
-    static const ConfigKey kFfmpegPathConfigKey;
-    /// double, default kDefaultCacheQuotaGb: LRU eviction after each commit.
-    static const ConfigKey kCacheQuotaGbConfigKey;
-    static constexpr double kDefaultCacheQuotaGb = 10.0;
-    /// bool, default false: hold back the next batch job while any deck is
-    /// playing (R9, OQ-8). Does not affect deck jobs (P2-1). Read whenever a
-    /// deck starts or stops and by setPauseDuringPlayback() /
-    /// reloadGenerationSettings().
-    static const ConfigKey kPauseDuringPlaybackConfigKey;
-    /// bool, default false: generate the stems of a track without stems when
-    /// it starts to play on a deck (P2-D20, P2-D41).
-    static const ConfigKey kAutoGenerateOnPlayConfigKey;
-    /// bool, default false: with the device "cpu", start deck jobs also while
-    /// a deck is playing. Otherwise they wait until no deck plays (P2-D46).
-    static const ConfigKey kDeckCpuJobsDuringPlaybackConfigKey;
-    /// bool, default true: request a stem waveform job when the stems of a
-    /// track are ready (also needs [Library],EnableWaveformGenerationWithAnalysis,
-    /// R3).
-    static const ConfigKey kAutoWaveformConfigKey;
-
     /// How initialize() runs the worker.
     enum class WorkerMode {
         /// Start the worker thread (production).
@@ -189,7 +148,7 @@ class StemService : public QObject, public IStemResolver {
     /// "provider|model|codec|stem_format_version") that a generation job
     /// with these settings commits (OQ-10 active profile).
     static QString profileIdFromSettings(const StemGenerationSettings& settings);
-    /// [Stems],cache_quota_gb in bytes; non-positive values mean the default.
+    /// settings::kCacheQuotaGb in bytes.
     static qint64 cacheQuotaBytesFromConfig(const UserSettingsPointer& pConfig);
     /// A WaveformCleanup that deletes through AnalysisDao with a short-lived
     /// connection of the library's `pDbConnectionPool` on the calling thread
@@ -302,6 +261,24 @@ class StemService : public QObject, public IStemResolver {
     /// empty if there are none. GUI thread.
     QString unknownFilesText() const;
 
+    // ---- The limit of the cache (C101, C112), GUI thread ----
+
+    /// Before "Generate Stems" or "Regenerate Stems": protects the stems that the
+    /// selection has already (`withStems`) from the limit, and says what the new ones
+    /// push out, or how many of them fit. `tracks`: those that get a job. If no job
+    /// follows, call cancelBatch().
+    StemBatchRoom::Question prepareBatch(const TrackPointerList& tracks,
+            const QList<TrackId>& withStems,
+            bool replacesOldStems);
+    void cancelBatch();
+    StemBatchRoom& batchRoom() {
+        return m_batchRoom;
+    }
+
+    /// Applies the settings of the preferences page after it has stored them. Also
+    /// without a service.
+    static void applySettings(const UserSettingsPointer& pConfig);
+
     /// [Stems],use_cached_stems; applied to the index immediately. A cache that
     /// initialize() could not open stays off until the next start.
     bool isEnabled() const;
@@ -313,6 +290,9 @@ class StemService : public QObject, public IStemResolver {
         return m_pStatusAdapter.get();
     }
 
+    const UserSettingsPointer& config() const {
+        return m_pConfig;
+    }
     StemCacheManager& cacheManager() {
         return m_cacheManager;
     }
@@ -464,6 +444,8 @@ class StemService : public QObject, public IStemResolver {
     void statusChanged(TrackId trackId);
 
   private:
+    /// Tells the user that the limit has stopped a batch, but not while a deck plays.
+    void showBatchStopped();
     /// Recreates the `[ChannelN],play` proxies for the current deck count.
     void rebuildDeckPlayProxies();
     /// Holds back or releases batch jobs and deck jobs on the CPU from the
@@ -513,6 +495,7 @@ class StemService : public QObject, public IStemResolver {
 
     const UserSettingsPointer m_pConfig;
     StemCacheManager m_cacheManager;
+    StemBatchRoom m_batchRoom;
 
     mutable QMutex m_mutex;
     /// Cache keys reported corrupted, persisted by flush().
@@ -533,7 +516,11 @@ class StemService : public QObject, public IStemResolver {
     // GUI thread. Parented to this service and destroyed before the scheduler.
     std::unique_ptr<ControlProxy> m_pNumDecksProxy;
     std::vector<std::unique_ptr<ControlProxy>> m_deckPlayProxies;
+    bool m_anyDeckPlaying = false;
     bool m_autoPaused = false;
+    /// For showBatchStopped()
+    QSet<TrackId> m_tracksWithoutRoom;
+    QString m_noRoomReason;
     bool m_playersBound = false;
     bool m_shutDown = false;
     /// initialize() failed: off for this session, whatever the settings say.

@@ -12,6 +12,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/signalpathtest.h"
 #include "test/stems/stemdeckcontrols_testutil.h"
 #include "track/track.h"
@@ -34,11 +35,11 @@ class StemAutoGenerateTest : public BaseSignalPathTest {
     void SetUp() override {
         BaseSignalPathTest::SetUp();
         ASSERT_TRUE(m_tempDir.isValid());
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
         config()->setValue(
-                StemService::kGeneratorProviderConfigKey, QString(ControlledStemProvider::kId));
-        config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, true);
+                settings::kGeneratorProvider, QString(ControlledStemProvider::kId));
+        config()->setValue(settings::kAutoGenerateOnPlay, true);
         m_pService = std::make_unique<StemService>(config());
         m_pProvider = std::make_shared<ControlledStemProvider>(stemFixture());
         m_pProvider->m_block.store(true);
@@ -148,7 +149,7 @@ class StemAutoGenerateTest : public BaseSignalPathTest {
 
 /// The facts about the engine that auto-generate relies on (P2-D41, P2-D46).
 TEST_F(StemAutoGenerateTest, PlayLatchedFollowsEveryStartButNotPreview) {
-    config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, false);
+    config()->setValue(settings::kAutoGenerateOnPlay, false);
     const QString group = m_sGroup1;
     const auto pTrack = newTrack(kTrackId);
     const auto pOther = newTrack(kOtherTrackId);
@@ -195,7 +196,7 @@ TEST_F(StemAutoGenerateTest, PlayLatchedFollowsEveryStartButNotPreview) {
 }
 
 TEST_F(StemAutoGenerateTest, OffByDefault) {
-    config()->remove(StemService::kAutoGenerateOnPlayConfigKey);
+    config()->remove(settings::kAutoGenerateOnPlay);
     const auto pTrack = newTrack(kTrackId);
     loadOnto(m_pMixerDeck1.get(), pTrack, false);
     start(m_sGroup1);
@@ -246,9 +247,9 @@ TEST_F(StemAutoGenerateTest, TriggersWhenPlayIsSetByProxyLikeAutoDj) {
 TEST_F(StemAutoGenerateTest, TriggersOnDeckClone) {
     const auto pTrack = newTrack(kTrackId);
     loadOnto(m_pMixerDeck1.get(), pTrack, false);
-    config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, false);
+    config()->setValue(settings::kAutoGenerateOnPlay, false);
     start(m_sGroup1);
-    config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, true);
+    config()->setValue(settings::kAutoGenerateOnPlay, true);
     ASSERT_FALSE(hasDeckJob(kTrackId));
     set(m_sGroup2, "CloneFromDeck", 1.0);
     ASSERT_TRUE(waitUntilLoaded(m_pMixerDeck2.get(), pTrack));
@@ -369,7 +370,7 @@ TEST_F(StemAutoGenerateTest, SkipsTrackWithBatchJob) {
 }
 
 TEST_F(StemAutoGenerateTest, CpuJobDoesNotStartWithThePlayingDeck) {
-    config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+    config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
     m_pService->reloadGenerationSettings();
     const auto pTrack = newTrack(kTrackId);
     loadOnto(m_pMixerDeck1.get(), pTrack, false);
@@ -384,7 +385,7 @@ TEST_F(StemAutoGenerateTest, CpuJobDoesNotStartWithThePlayingDeck) {
 /// P2-3: the slow part of a swap runs when the job is queued, and again when the
 /// stems are ready if it has become necessary.
 TEST_F(StemAutoGenerateTest, DeckJobPreparesTheSwap) {
-    config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, false);
+    config()->setValue(settings::kAutoGenerateOnPlay, false);
     auto* const pSwap = EngineBufferStemSwap::forGroup(m_sGroup1);
     ASSERT_NE(nullptr, pSwap);
     const auto pTrack = newTrack(kTrackId);

@@ -88,6 +88,14 @@ void StemGenerationScheduler::setTrackLoadedPredicate(TrackLoadedPredicate predi
 }
 
 bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack, bool replacesOldStems) {
+    if (!queueTrack(pTrack, replacesOldStems)) {
+        return false;
+    }
+    dispatchNext();
+    return true;
+}
+
+bool StemGenerationScheduler::queueTrack(const TrackPointer& pTrack, bool replacesOldStems) {
     if (m_stopped || !pTrack) {
         return false;
     }
@@ -105,9 +113,10 @@ bool StemGenerationScheduler::scheduleTrack(const TrackPointer& pTrack, bool rep
     setGeneratorHold(false);
     QueuedJob job{m_nextJobId++, trackId, pTrack, m_settings, JobOrigin::Batch};
     job.replacesOldStems = replacesOldStems;
+    job.seconds = pTrack->getDuration();
     m_queue.append(std::move(job));
+    m_pCacheManager->index()->protectTrack(trackId);
     setStatus(trackId, StemCacheStatus::State::Queued, QString());
-    dispatchNext();
     return true;
 }
 
@@ -121,11 +130,63 @@ bool StemGenerationScheduler::scheduleTrack(TrackId trackId) {
 int StemGenerationScheduler::scheduleTracks(const TrackPointerList& tracks) {
     int count = 0;
     for (const auto& pTrack : tracks) {
-        if (scheduleTrack(pTrack)) {
+        if (queueTrack(pTrack, false)) {
             ++count;
         }
     }
+    if (count > 0) {
+        dispatchNext();
+    }
     return count;
+}
+
+void StemGenerationScheduler::protectBatchTracks(const QList<TrackId>& trackIds) {
+    for (const TrackId& trackId : trackIds) {
+        m_pCacheManager->index()->protectTrack(trackId);
+    }
+}
+
+void StemGenerationScheduler::releaseBatchTracksIfIdle() {
+    if (!m_runningJob && m_queue.isEmpty()) {
+        m_pCacheManager->index()->clearProtectedTracks();
+    }
+}
+
+QList<StemBatchJob> StemGenerationScheduler::batchJobs() const {
+    QList<StemBatchJob> jobs;
+    if (m_runningJob && m_runningJob->origin == JobOrigin::Batch && !m_runningJob->cancelled) {
+        jobs.append({m_runningJob->trackId,
+                m_runningJob->seconds,
+                m_runningJob->replacesOldStems});
+    }
+    for (const auto& job : m_queue) {
+        if (job.origin == JobOrigin::Batch) {
+            jobs.append({job.trackId, job.seconds, job.replacesOldStems});
+        }
+    }
+    return jobs;
+}
+
+void StemGenerationScheduler::setBatchRoomCheck(BatchRoomCheck check) {
+    m_batchRoomCheck = std::move(check);
+}
+
+void StemGenerationScheduler::stopBatch(const QString& reason) {
+    QList<TrackId> trackIds;
+    for (int i = batchQueueHead(); i < m_queue.size();) {
+        trackIds.append(m_queue.takeAt(i).trackId);
+    }
+    kLogger.warning() << "Giving up" << trackIds.size() << "stem jobs:" << reason;
+    for (const TrackId& trackId : std::as_const(trackIds)) {
+        if (isScheduled(trackId)) {
+            // By a deck.
+            updateStatusFromJobs(trackId);
+        } else {
+            setStatus(trackId, StemCacheStatus::State::Error, reason);
+        }
+    }
+    releaseBatchTracksIfIdle();
+    emit batchStopped(trackIds, reason);
 }
 
 bool StemGenerationScheduler::scheduleDeckJob(
@@ -171,6 +232,7 @@ bool StemGenerationScheduler::scheduleDeckJob(
         job.trackId = trackId;
         job.pTrack = pTrack;
         job.settings = m_deckSettings;
+        job.seconds = pTrack->getDuration();
     }
     job.origin = JobOrigin::Deck;
     job.requester = requester;
@@ -210,6 +272,7 @@ void StemGenerationScheduler::releaseDeckJob(TrackId trackId) {
         kLogger.info() << "Track" << trackId << "left the decks: its stems are now a batch job";
         job.origin = JobOrigin::Batch;
         m_queue.insert(batchQueueHead(), std::move(job));
+        m_pCacheManager->index()->protectTrack(trackId);
     } else {
         kLogger.info() << "Track" << trackId << "left the decks: dropping its stem job";
     }
@@ -286,6 +349,7 @@ void StemGenerationScheduler::cancelRunning() {
 
 void StemGenerationScheduler::emitFinishedIfIdle() {
     if (!m_runningJob && m_queue.isEmpty()) {
+        releaseBatchTracksIfIdle();
         emit finished();
     }
 }
@@ -413,6 +477,16 @@ void StemGenerationScheduler::dispatchNext() {
         m_pWorker->setMaintenanceHeld(false);
         return;
     }
+    if (!deckJobReady && m_batchRoomCheck) {
+        const QueuedJob& next = m_queue[index];
+        const QString reason =
+                m_batchRoomCheck({next.trackId, next.seconds, next.replacesOldStems});
+        if (!reason.isEmpty()) {
+            m_pWorker->setMaintenanceHeld(false);
+            stopBatch(reason);
+            return;
+        }
+    }
     QueuedJob queued = m_queue.takeAt(index);
     StemGenerationJob job;
     job.jobId = queued.jobId;
@@ -436,6 +510,7 @@ void StemGenerationScheduler::dispatchNext() {
     m_runningJob = RunningJob{
             queued.jobId, queued.trackId, std::move(queued.settings), queued.origin};
     m_runningJob->replacesOldStems = queued.replacesOldStems;
+    m_runningJob->seconds = queued.seconds;
     emit runningChanged();
 }
 
@@ -458,6 +533,7 @@ void StemGenerationScheduler::requeuePreempted(const RunningJob& job) {
     QueuedJob again{
             m_nextJobId++, job.trackId, std::move(pTrack), job.settings, JobOrigin::Batch};
     again.replacesOldStems = job.replacesOldStems;
+    again.seconds = job.seconds;
     m_queue.insert(batchQueueHead(), std::move(again));
 }
 

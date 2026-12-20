@@ -5,20 +5,24 @@
 #include "stems/cues/cuesuggestions.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <vector>
 
 #include "control/controlobject.h"
+#include "errordialoghandler.h"
 #include "mixer/playerinfo.h"
 #include "sources/soundsourceproxy.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -28,6 +32,7 @@
 #include "stems/ui/dlgprefstems.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "stems/ui/stemtrackmenuadapter.h"
+#include "test/pagepicture.h"
 #include "test/stems/cue_fixture.h"
 
 using namespace mixxx;
@@ -93,7 +98,7 @@ class CueSuggestionsTest : public CueFixture {
         // Its own cache, opened by the service.
         m_pCachePooler.reset();
         m_pCache.reset();
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("service")));
         const auto add = [this](const QString& group, const QString& item) {
             m_controls.push_back(std::make_unique<ControlObject>(ConfigKey(group, item)));
@@ -136,8 +141,7 @@ class CueSuggestionsTest : public CueFixture {
         // The search for the real tools comes to an end, then ours are used.
         ASSERT_TRUE(waitFor([this]() {
             return m_pService->toolSnapshot()->searched;
-        },
-                30000));
+        }));
         waitFor([]() { return false; }, 50);
         useOurTools();
     }
@@ -214,8 +218,7 @@ TEST_F(CueSuggestionsTest, FromTheStemJobToTheHotcues) {
         return serviceState(songs[0]) == CueStatus::State::Written &&
                 serviceState(songs[1]) == CueStatus::State::Written &&
                 serviceState(songs[2]) == CueStatus::State::Written;
-    },
-            60000));
+    }));
     EXPECT_EQ(3, runs());
     // One analysis after each stem job, before the next.
     EXPECT_EQ((QStringList{QStringLiteral("stems 0"),
@@ -240,16 +243,14 @@ TEST_F(CueSuggestionsTest, TheBatchGoesOnWhileADeckPlays) {
     ASSERT_TRUE(schedule(b));
     ASSERT_TRUE(waitFor([&]() {
         return m_pProvider->jobs() == 2 && !m_pService->scheduler()->isRunning();
-    },
-            30000));
+    }));
     EXPECT_EQ(0, runs());
     EXPECT_EQ(CueStatus::State::Waiting, serviceState(a));
     play(1, false);
     EXPECT_TRUE(waitFor([&]() {
         return serviceState(a) == CueStatus::State::Written &&
                 serviceState(b) == CueStatus::State::Written;
-    },
-            30000));
+    }));
 }
 
 TEST_F(CueSuggestionsTest, TheBatchGoesOnWithoutPartsAndAfterAFailure) {
@@ -262,16 +263,14 @@ TEST_F(CueSuggestionsTest, TheBatchGoesOnWithoutPartsAndAfterAFailure) {
     ASSERT_TRUE(waitFor([&]() {
         return serviceState(a) == CueStatus::State::Failed &&
                 serviceState(b) == CueStatus::State::Failed;
-    },
-            30000));
+    }));
     EXPECT_EQ(2, m_pProvider->jobs());
     EXPECT_EQ(2, runs());
     m_pService->cueSuggestions()->setTools(CueTools());
     ASSERT_TRUE(schedule(c));
     EXPECT_TRUE(waitFor([&]() {
         return m_pService->hasCachedStems(c.trackId);
-    },
-            30000));
+    }));
     EXPECT_EQ(2, runs());
 }
 
@@ -282,34 +281,94 @@ TEST_F(CueSuggestionsTest, ADeckJobDoesNotWait) {
     ASSERT_TRUE(schedule(a));
     ASSERT_TRUE(waitFor([this]() {
         return runs() == 1;
-    },
-            30000));
+    }));
     ASSERT_TRUE(m_pService->scheduler()->scheduleDeckJob(
             trackCollectionManager()->getTrackById(b.trackId),
             StemGenerationScheduler::DeckRequester::User));
     EXPECT_TRUE(m_pService->scheduler()->isRunning());
     EXPECT_TRUE(waitFor([&]() {
         return m_pService->hasCachedStems(b.trackId);
-    },
-            30000));
+    }));
     EXPECT_EQ(CueStatus::State::Waiting, serviceState(a));
 }
 
-TEST_F(CueSuggestionsTest, EachTrackOfABatchLargerThanTheQuota) {
-    // Every commit throws the stems of the track before out.
-    config()->setValue(StemService::kCacheQuotaGbConfigKey, 0.0000001);
+TEST_F(CueSuggestionsTest, EachTrackAlthoughTheNextOneTakesItsPlace) {
+    // Room for one track. Each is a batch of its own, so its stems throw those of the
+    // track before out (C112), but not before the search has read them.
+    config()->setValue(settings::kCacheQuotaGb,
+            19e6 / settings::CacheLimit::kBytesPerGb);
     QList<Song> songs{addVariant(1), addVariant(2), addVariant(3)};
     writeScript(goodAnswer(songs[0]));
     for (const auto& song : songs) {
         ASSERT_TRUE(schedule(song));
+        // While a job runs, the next one would belong to the same batch.
+        ASSERT_TRUE(waitFor([&]() {
+            return m_pService->hasCachedStems(song.trackId) &&
+                    !m_pService->scheduler()->isRunning();
+        }));
     }
     for (const auto& song : songs) {
         EXPECT_TRUE(waitFor([&]() {
             return serviceState(song) == CueStatus::State::Written;
-        },
-                30000));
+        }));
     }
     EXPECT_EQ(1, m_pService->cacheManager().index()->entryCount());
+}
+
+/// The window that says that the limit has stopped a batch (C112).
+TEST_F(CueSuggestionsTest, AStoppedBatchIsToldOnceAndNotWhileADeckPlays) {
+    const auto windows = []() {
+        QList<QMessageBox*> boxes;
+        const auto widgets = QApplication::topLevelWidgets();
+        for (QWidget* pWidget : widgets) {
+            auto* pBox = qobject_cast<QMessageBox*>(pWidget);
+            if (pBox && pBox->isVisible()) {
+                boxes.append(pBox);
+            }
+        }
+        return boxes;
+    };
+    ErrorDialogHandler::setEnabled(true);
+    const auto off = qScopeGuard([]() { ErrorDialogHandler::setEnabled(false); });
+    // Room for one track
+    config()->setValue(settings::kCacheQuotaGb, 19e6 / settings::CacheLimit::kBytesPerGb);
+    const Song a = addVariant(1);
+    const Song b = addVariant(2);
+    play(1, true);
+    ASSERT_TRUE(schedule(a));
+    ASSERT_TRUE(schedule(b));
+    ASSERT_TRUE(waitFor([&]() {
+        return m_pService->cacheStatus(b.trackId).state == StemCacheStatus::State::Error;
+    }));
+    waitFor([]() { return false; }, 100);
+    EXPECT_TRUE(m_pService->hasCachedStems(a.trackId));
+    EXPECT_TRUE(windows().isEmpty());
+    play(1, false);
+    ASSERT_EQ(1, windows().size());
+    auto* pBox = windows().first();
+    EXPECT_FALSE(pBox->isModal());
+    EXPECT_TRUE(pBox->text().contains(QStringLiteral("size limit"))) << pBox->text().toStdString();
+    EXPECT_TRUE(pBox->text().contains(QStringLiteral("1 track(s) got no new stems")))
+            << pBox->text().toStdString();
+    savePicture(pBox, QStringLiteral("batch-stopped"));
+    pBox->close();
+    play(1, true);
+    play(1, false);
+    EXPECT_TRUE(windows().isEmpty());
+
+    // Old news if the user has made room meanwhile.
+    play(1, true);
+    const Song c = addVariant(3);
+    ASSERT_TRUE(schedule(b));
+    ASSERT_TRUE(schedule(c));
+    ASSERT_TRUE(waitFor([&]() {
+        return m_pService->cacheStatus(c.trackId).state == StemCacheStatus::State::Error;
+    }));
+    config()->setValue(settings::kCacheQuotaGb, 1);
+    ASSERT_TRUE(schedule(c));
+    ASSERT_TRUE(waitFor([&]() { return m_pService->hasCachedStems(c.trackId); }));
+    play(1, false);
+    EXPECT_TRUE(windows().isEmpty());
 }
 
 TEST_F(CueSuggestionsTest, StartsOnlyWithTheLibrary) {
@@ -342,8 +401,7 @@ TEST_F(CueSuggestionsTest, NotWhileLoadedInAPlayer) {
     ASSERT_TRUE(schedule(song));
     ASSERT_TRUE(waitFor([&]() {
         return serviceState(song) == CueStatus::State::Ready;
-    },
-            30000));
+    }));
     waitFor([]() { return false; }, 300);
     EXPECT_TRUE(storedHotcues(song.trackId).isEmpty());
     PlayerInfo::instance().setTrackInfo(QStringLiteral("[Sampler1]"), TrackPointer());
@@ -352,8 +410,7 @@ TEST_F(CueSuggestionsTest, NotWhileLoadedInAPlayer) {
     EXPECT_TRUE(storedHotcues(song.trackId).isEmpty());
     EXPECT_TRUE(waitFor([&]() {
         return serviceState(song) == CueStatus::State::Written;
-    },
-            20000));
+    }));
 }
 
 TEST_F(CueSuggestionsTest, SettingOffChangesNothing) {
@@ -371,8 +428,7 @@ TEST_F(CueSuggestionsTest, SettingOffChangesNothing) {
     ASSERT_TRUE(schedule(b));
     ASSERT_TRUE(waitFor([&]() {
         return m_pProvider->jobs() == 2 && !m_pService->scheduler()->isRunning();
-    },
-            30000));
+    }));
     waitFor([]() { return false; }, 200);
     EXPECT_EQ(0, runs());
     EXPECT_FALSE(m_pService->cueSuggestions()->runner()->isRunning());
@@ -397,8 +453,7 @@ TEST_F(CueSuggestionsTest, MenuSuggestsThemForStemsThatExist) {
     ASSERT_TRUE(schedule(song));
     ASSERT_TRUE(waitFor([&]() {
         return m_pService->hasCachedStems(song.trackId);
-    },
-            30000));
+    }));
     waitFor([]() { return false; }, 200);
     EXPECT_EQ(0, runs());
 
@@ -442,8 +497,7 @@ TEST_F(CueSuggestionsTest, MenuSuggestsThemForStemsThatExist) {
     play(1, false);
     ASSERT_TRUE(waitFor([&]() {
         return !m_pService->cueSuggestions()->hasOpenRequest();
-    },
-            30000));
+    }));
     EXPECT_EQ(2, storedHotcues(song.trackId).size());
     EXPECT_EQ(0, loads);
     EXPECT_TRUE(pLine->text().contains(
@@ -515,8 +569,7 @@ TEST_F(CueSuggestionsTest, ABatchOfStemsDoesNotWaitForARequest) {
     ASSERT_TRUE(schedule(songs[1]));
     ASSERT_TRUE(waitFor([&]() {
         return m_pProvider->jobs() == 2 && !m_pService->scheduler()->isRunning();
-    },
-            30000));
+    }));
     m_pProvider->setSleep(300);
     QList<int> runsAtCommit;
     QObject::connect(m_pService->scheduler(),
@@ -531,8 +584,7 @@ TEST_F(CueSuggestionsTest, ABatchOfStemsDoesNotWaitForARequest) {
                     TrackRef::fromFilePath(songs[1].path, songs[1].trackId)});
     ASSERT_TRUE(waitFor([&]() {
         return !m_pService->cueSuggestions()->hasOpenRequest();
-    },
-            30000));
+    }));
     EXPECT_EQ((QList<int>{0, 0, 0}), runsAtCommit);
     EXPECT_EQ(2, runs());
 }
@@ -543,8 +595,7 @@ TEST_F(CueSuggestionsTest, MenuRemovesThem) {
     ASSERT_TRUE(schedule(song));
     ASSERT_TRUE(waitFor([&]() {
         return serviceState(song) == CueStatus::State::Written;
-    },
-            30000));
+    }));
     StemTrackMenuAdapter menu(nullptr, [&]() {
         return TrackPointerList{trackCollectionManager()->getTrackById(song.trackId)};
     });
@@ -710,8 +761,8 @@ class CueTimeAxisTest : public CueSuggestionsTest {
 TEST_F(CueTimeAxisTest, CuesLieOnThePulses) {
     for (const auto& codec : {QStringLiteral("alac"), QStringLiteral("aac")}) {
         stopService();
-        config()->setValue(StemService::kGeneratorCodecConfigKey, codec);
-        config()->setValue(StemService::kCacheDirConfigKey, m_tempDir.filePath(codec));
+        config()->setValue(settings::kGeneratorCodec, codec);
+        config()->setValue(settings::kCacheDir, m_tempDir.filePath(codec));
         startService();
         // As CoreServices does it. Not owning.
         SoundSourceProxy::setStemResolver(
@@ -775,11 +826,11 @@ class CueLevel3Test : public CueSuggestionsTest {
         const auto set = [this](const ConfigKey& key, const char* name) {
             config()->set(key, ConfigValue(m_setup.value(QLatin1String(name)).toString()));
         };
-        set(kStemPythonPathConfigKey, "python");
-        set(kStemCliWrapperPathConfigKey, "wrapper");
-        set(StemService::kFfmpegPathConfigKey, "ffmpeg");
-        set(StemService::kGeneratorDeviceConfigKey, "device");
-        config()->setValue(StemService::kCacheQuotaGbConfigKey, 50.0);
+        set(settings::kPythonPath, "python");
+        set(settings::kCliWrapperPath, "wrapper");
+        set(settings::kFfmpegPath, "ffmpeg");
+        set(settings::kGeneratorDevice, "device");
+        config()->setValue(settings::kCacheQuotaGb, 50.0);
         // Found, not written.
         config()->setValue(mixxx::library::prefs::kSyncSeratoMetadataConfigKey, true);
         CueSuggestionsTest::SetUp();

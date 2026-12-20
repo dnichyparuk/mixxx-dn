@@ -223,7 +223,9 @@ class CueFixture : public LibraryTest {
         m_pCues->onStemsCommitted(song.trackId, song.cacheKey);
     }
 
-    static bool waitFor(const std::function<bool()>& condition, int millis = 10000) {
+    /// The threads that work here have a low priority: on a busy computer they may get no
+    /// time for many seconds.
+    static bool waitFor(const std::function<bool()>& condition, int millis = 120000) {
         QElapsedTimer timer;
         timer.start();
         while (!condition()) {

@@ -8,6 +8,8 @@
 #include <QMutexLocker>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
+#include <utility>
 
 #include "control/controlproxy.h"
 #include "errordialoghandler.h"
@@ -18,6 +20,7 @@
 #include "preferences/waveformsettings.h"
 #include "stems/cache/stemorigincheck.h"
 #include "stems/cues/cuesuggestions.h"
+#include "stems/engine/enginebufferstemswap.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -25,6 +28,7 @@
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemdeckcontrols.h"
+#include "stems/stemsettings.h"
 #include "stems/stemswapowner.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "track/globaltrackcache.h"
@@ -44,12 +48,8 @@ namespace {
 const Logger kLogger("StemService");
 
 const QString kDefaultCacheDirName = QStringLiteral("stems-cache");
-const QString kDefaultGeneratorProviderId = QStringLiteral("cli.mixxx-demucs");
-const QString kDefaultGeneratorDevice = QStringLiteral("cuda");
-const QString kDefaultGeneratorCodec = QStringLiteral("alac");
 
 constexpr int kStemCount = 4;
-constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
 constexpr int kProblemRetryMillis = 500;
 constexpr int kProblemAttempts = 60;
 
@@ -83,20 +83,12 @@ StemGenerationSettings settingsFromConfig(const UserSettingsPointer& pConfig,
         const QString& preset,
         const QString& modelOverride) {
     StemGenerationSettings settings;
-    settings.providerId = pConfig
-                                  ->getValue(StemService::kGeneratorProviderConfigKey,
-                                          kDefaultGeneratorProviderId)
-                                  .trimmed();
+    settings.providerId = settings::kGeneratorProvider.get(pConfig);
     settings.preset = preset;
     settings.modelId = modelOverride;
-    settings.device =
-            pConfig->getValue(StemService::kGeneratorDeviceConfigKey, kDefaultGeneratorDevice)
-                    .trimmed();
-    settings.segment =
-            std::max(0, pConfig->getValue(StemService::kGeneratorSegmentConfigKey, 0));
-    settings.codec =
-            pConfig->getValue(StemService::kGeneratorCodecConfigKey, kDefaultGeneratorCodec)
-                    .trimmed();
+    settings.device = settings::kGeneratorDevice.get(pConfig);
+    settings.segment = settings::kGeneratorSegment.get(pConfig);
+    settings.codec = settings::kGeneratorCodec.get(pConfig);
     for (const auto& profile : CliProfile::builtInProfiles()) {
         if (profile.id != settings.providerId) {
             continue;
@@ -119,58 +111,6 @@ TrackPointer lookupInGlobalTrackCache(TrackId trackId) {
 } // anonymous namespace
 
 // static
-const QString StemService::kConfigGroup = QStringLiteral("[Stems]");
-// static
-const ConfigKey StemService::kUseCachedStemsConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("use_cached_stems"));
-// static
-const ConfigKey StemService::kCacheDirConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("cache_dir"));
-
-// static
-const ConfigKey StemService::kGeneratorProviderConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_provider"));
-// static
-const ConfigKey StemService::kGeneratorPresetConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_preset"));
-// static
-const ConfigKey StemService::kDeckGeneratorPresetConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("deck_generator_preset"));
-// static
-const ConfigKey StemService::kGeneratorModelConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_model"));
-// static
-const ConfigKey StemService::kGeneratorDeviceConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_device"));
-// static
-const ConfigKey StemService::kGeneratorSegmentConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_segment"));
-// static
-const ConfigKey StemService::kGeneratorCodecConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("generator_codec"));
-
-// static
-const ConfigKey StemService::kFfmpegPathConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("ffmpeg_path"));
-
-// static
-const ConfigKey StemService::kCacheQuotaGbConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("cache_quota_gb"));
-
-// static
-const ConfigKey StemService::kPauseDuringPlaybackConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("pause_during_playback"));
-// static
-const ConfigKey StemService::kAutoGenerateOnPlayConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("auto_generate_on_play"));
-// static
-const ConfigKey StemService::kDeckCpuJobsDuringPlaybackConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("deck_cpu_jobs_during_playback"));
-// static
-const ConfigKey StemService::kAutoWaveformConfigKey =
-        ConfigKey(StemService::kConfigGroup, QStringLiteral("auto_waveform"));
-
-// static
 std::atomic<StemService*> StemService::s_pInstance = nullptr;
 
 // static
@@ -180,7 +120,7 @@ void StemService::setInstance(StemService* pInstance) {
 
 // static
 QString StemService::cacheDirFromConfig(const UserSettingsPointer& pConfig) {
-    const QString cacheDir = pConfig->getValueString(kCacheDirConfigKey).trimmed();
+    const QString cacheDir = settings::kCacheDir.get(pConfig);
     if (!cacheDir.isEmpty()) {
         return cacheDir;
     }
@@ -191,18 +131,15 @@ QString StemService::cacheDirFromConfig(const UserSettingsPointer& pConfig) {
 StemGenerationSettings StemService::generationSettingsFromConfig(
         const UserSettingsPointer& pConfig) {
     return settingsFromConfig(pConfig,
-            pConfig->getValue(kGeneratorPresetConfigKey, QString(CliProfile::kPresetDefault))
-                    .trimmed(),
-            pConfig->getValueString(kGeneratorModelConfigKey).trimmed());
+            settings::kGeneratorPreset.get(pConfig),
+            settings::kGeneratorModel.get(pConfig));
 }
 
 // static
 StemGenerationSettings StemService::deckGenerationSettingsFromConfig(
         const UserSettingsPointer& pConfig) {
-    return settingsFromConfig(pConfig,
-            pConfig->getValue(kDeckGeneratorPresetConfigKey, QString(CliProfile::kPresetDefault))
-                    .trimmed(),
-            QString());
+    return settingsFromConfig(
+            pConfig, settings::kDeckGeneratorPreset.get(pConfig), QString());
 }
 
 // static
@@ -218,11 +155,7 @@ QString StemService::profileIdFromSettings(const StemGenerationSettings& setting
 
 // static
 qint64 StemService::cacheQuotaBytesFromConfig(const UserSettingsPointer& pConfig) {
-    double quotaGb = pConfig->getValue(kCacheQuotaGbConfigKey, kDefaultCacheQuotaGb);
-    if (!(quotaGb > 0.0)) {
-        quotaGb = kDefaultCacheQuotaGb;
-    }
-    return static_cast<qint64>(quotaGb * kBytesPerGb);
+    return settings::kCacheQuotaGb.bytes(pConfig);
 }
 
 // static
@@ -249,13 +182,14 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
         : QObject(pParent),
           m_pConfig(std::move(pConfig)),
           m_cacheManager(cacheDirFromConfig(m_pConfig)),
+          m_batchRoom(m_pConfig, &m_cacheManager),
           m_trackLookup(lookupInGlobalTrackCache),
           m_pRegistry(std::make_shared<StemGeneratorRegistry>()),
           m_pWorker(std::make_unique<StemGenerationWorker>(&m_cacheManager, m_pRegistry)),
           m_pExporter(std::make_unique<StemExporter>()),
           m_pScheduler(std::make_unique<StemGenerationScheduler>(
                   &m_cacheManager, m_pWorker.get())) {
-    m_cacheManager.index()->setEnabled(m_pConfig->getValue(kUseCachedStemsConfigKey, true));
+    m_cacheManager.index()->setEnabled(settings::kUseCachedStems.get(m_pConfig));
     m_pWorker->setPeriodicFlush([this]() {
         persistPendingState();
     });
@@ -286,6 +220,17 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
     m_pScheduler->setBatchGate([this]() {
         return m_pCueSuggestions->mayStartBatchJob();
     });
+    m_pScheduler->setBatchRoomCheck([this](const StemBatchJob& job) {
+        return m_batchRoom.problem(job);
+    });
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::batchStopped,
+            this,
+            [this](const QList<TrackId>& trackIds, const QString& reason) {
+                m_tracksWithoutRoom.unite(QSet<TrackId>(trackIds.cbegin(), trackIds.cend()));
+                m_noRoomReason = reason;
+                showBatchStopped();
+            });
     connect(m_pCueSuggestions.get(),
             &CueSuggestions::batchGateChanged,
             m_pScheduler.get(),
@@ -389,6 +334,7 @@ bool StemService::initialize(WorkerMode workerMode) {
         kLogger.info() << "Keeping" << sweep.missingOriginalBindings.size()
                        << "bindings whose original file is missing";
     }
+    m_batchRoom.measureDisk();
     if (workerMode == WorkerMode::Thread) {
         m_pWorker->startWorker();
     }
@@ -533,7 +479,10 @@ QString StemService::unknownFilesText() const {
             nullptr,
             count)
             .arg(QDir::toNativeSeparators(m_cacheManager.objectsDir()),
-                    QString::number(m_cacheManager.unknownBytes() / kBytesPerGb, 'f', 2));
+                    QString::number(m_cacheManager.unknownBytes() /
+                                    settings::CacheLimit::kBytesPerGb,
+                            'f',
+                            2));
 }
 
 void StemService::rebuildDeckPlayProxies() {
@@ -557,11 +506,11 @@ void StemService::rebuildDeckPlayProxies() {
 }
 
 bool StemService::isPauseDuringPlayback() const {
-    return m_pConfig->getValue(kPauseDuringPlaybackConfigKey, false);
+    return settings::kPauseDuringPlayback.get(m_pConfig);
 }
 
 void StemService::setPauseDuringPlayback(bool pauseDuringPlayback) {
-    m_pConfig->setValue(kPauseDuringPlaybackConfigKey, pauseDuringPlayback);
+    m_pConfig->setValue(settings::kPauseDuringPlayback, pauseDuringPlayback);
     updateAutoPause();
 }
 
@@ -576,11 +525,13 @@ void StemService::updateAutoPause() {
     }
     // P2-D46: before resume(), so that a deck job that waited goes first.
     const bool holdCpuJobs = anyDeckPlaying &&
-            !m_pConfig->getValue(kDeckCpuJobsDuringPlaybackConfigKey, false);
+            !settings::kDeckCpuJobsDuringPlayback.get(m_pConfig);
     m_pScheduler->setDeckJobHold(holdCpuJobs
                     ? StemGenerationScheduler::DeckJobHold::CpuJobs
                     : StemGenerationScheduler::DeckJobHold::None);
     m_pCueSuggestions->setDeckPlaying(anyDeckPlaying);
+    m_anyDeckPlaying = anyDeckPlaying;
+    showBatchStopped();
     const bool pauseBatchJobs = anyDeckPlaying && isPauseDuringPlayback();
     if (pauseBatchJobs == m_autoPaused) {
         return;
@@ -617,7 +568,7 @@ void StemService::onStemWaveformDue(TrackId trackId, bool isShown) {
     if (!trackId.isValid()) {
         return;
     }
-    if (m_shutDown || !m_pConfig->getValue(kAutoWaveformConfigKey, true) ||
+    if (m_shutDown || !settings::kAutoWaveform.get(m_pConfig) ||
             isNativeStemTrack(trackId)) {
         m_stemWaveformStates.remove(trackId);
         emit statusChanged(trackId);
@@ -885,7 +836,7 @@ bool StemService::isEnabled() const {
 }
 
 void StemService::setEnabled(bool enabled) {
-    m_pConfig->setValue(kUseCachedStemsConfigKey, enabled);
+    m_pConfig->setValue(settings::kUseCachedStems, enabled);
     m_cacheManager.index()->setEnabled(enabled && !m_cacheUnavailable);
     if (m_pSwapOwner) {
         m_pSwapOwner->cancelForbiddenSwaps();
@@ -1236,9 +1187,73 @@ bool StemService::deleteCachedStems(TrackId trackId) {
     return true;
 }
 
+StemBatchRoom::Question StemService::prepareBatch(const TrackPointerList& tracks,
+        const QList<TrackId>& withStems,
+        bool replacesOldStems) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    m_pScheduler->protectBatchTracks(withStems);
+    QList<StemBatchJob> jobs;
+    for (const auto& pTrack : tracks) {
+        if (!m_pScheduler->isScheduled(pTrack->getId())) {
+            jobs.append({pTrack->getId(), pTrack->getDuration(), replacesOldStems});
+        }
+    }
+    m_batchRoom.measureDisk();
+    return m_batchRoom.question(m_pScheduler->batchJobs(), jobs);
+}
+
+void StemService::cancelBatch() {
+    m_pScheduler->releaseBatchTracksIfIdle();
+}
+
+void StemService::showBatchStopped() {
+    // Without players nobody is there to read it: tests, or Mixxx is closing.
+    if (m_tracksWithoutRoom.isEmpty() || m_anyDeckPlaying || !m_playersBound || m_shutDown) {
+        return;
+    }
+    const QSet<TrackId> stopped = std::exchange(m_tracksWithoutRoom, {});
+    // The user may have asked for them again while a deck played.
+    const auto count = std::count_if(
+            stopped.cbegin(), stopped.cend(), [this](const TrackId& trackId) {
+                return !cacheStatus(trackId).errorMessage.isEmpty();
+            });
+    if (count == 0) {
+        return;
+    }
+    auto* const pDialogHandler = ErrorDialogHandler::instance();
+    ErrorDialogProperties* const pProperties = pDialogHandler->newDialogProperties();
+    pProperties->setType(DLG_INFO);
+    pProperties->setTitle(tr("Stem generation stopped"));
+    pProperties->setText(m_noRoomReason + QChar(' ') +
+            tr("%n track(s) got no new stems. The stems that are made stay.",
+                    nullptr,
+                    static_cast<int>(count)));
+    pProperties->setInfoText(
+            tr("Make room, or choose a larger size limit in Preferences > Stems. Then "
+               "choose Generate Stems again."));
+    pProperties->setKey(QStringLiteral("stem_batch_stopped"));
+    pProperties->setModal(false);
+    pDialogHandler->requestErrorDialog(pProperties);
+}
+
+// static
+void StemService::applySettings(const UserSettingsPointer& pConfig) {
+    // Applies to the next load of a track.
+    EngineBufferStemSwap::setOriginalsOnStemPath(settings::kHotSwap.get(pConfig));
+    StemService* const pService = instance();
+    if (!pService) {
+        return;
+    }
+    // Registers the providers again with the new paths, and reads the settings for the
+    // jobs that are scheduled afterwards.
+    pService->reloadGenerationSettings();
+    pService->setEnabled(settings::kUseCachedStems.get(pConfig));
+}
+
 StemCacheEvictionResult StemService::enforceQuota(const QString& protectedCacheKey) {
     const qint64 quotaBytes = cacheQuotaBytesFromConfig(m_pConfig);
     StemCacheEvictionResult result = m_cacheManager.evictToQuota(quotaBytes, protectedCacheKey);
+    m_batchRoom.measureDisk();
     if (result.removedBindings.isEmpty()) {
         return result;
     }

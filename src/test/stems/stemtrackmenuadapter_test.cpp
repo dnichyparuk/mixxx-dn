@@ -4,22 +4,29 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 #include <atomic>
 #include <memory>
 
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
+#include "test/pagepicture.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
 
@@ -105,11 +112,11 @@ class StemTrackMenuAdapterTest : public MixxxTest, public ::SoundSourceProviderR
         ASSERT_TRUE(QDir().mkpath(m_tempDir.filePath(QStringLiteral("music"))));
         m_originalPath = m_tempDir.filePath(QStringLiteral("music/trance.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_originalPath);
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
-        config()->setValue(StemService::kGeneratorProviderConfigKey, kProviderId);
-        config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("test"));
-        config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+        config()->setValue(settings::kGeneratorProvider, kProviderId);
+        config()->setValue(settings::kGeneratorModel, QStringLiteral("test"));
+        config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
         m_pTrack = Track::newDummy(m_originalPath, kTrackId);
     }
 
@@ -512,5 +519,147 @@ TEST_F(StemTrackMenuAdapterTest, BypassActionsInSubmenuAndLoadMenu) {
     EXPECT_EQ(nullptr,
             StemTrackMenuAdapter::addLoadBypassAction(
                     &menu, pOtherTrack, QStringLiteral("Deck 2"), [] {}));
+}
+
+/// The real window: only the button "Generate" starts something.
+TEST_F(StemTrackMenuAdapterTest, TheQuestionBeforeABatch) {
+    createService();
+    m_pService->batchRoom().setFreeDiskSpace([] { return qint64{-1}; });
+    StemCacheEntry entry;
+    entry.cacheKey = QStringLiteral("old");
+    entry.relativePath = entry.cacheKey;
+    entry.codecProfile = QStringLiteral("alac");
+    entry.fileSizeBytes = 270'000'000;
+    entry.sampleRate = 44100;
+    entry.frameLength = 300 * 44100;
+    m_pService->cacheManager().index()->insertEntry(entry);
+    const TrackPointerList tracks{
+            m_pTrack, Track::newDummy(m_originalPath, TrackId(QVariant(78)))};
+    StemTrackMenuAdapter adapter(nullptr, [&]() { return tracks; });
+    adapter.generateAction()->setEnabled(true);
+    /// Sets a limit of so many tracks, and presses the button or Escape.
+    const auto ask = [&](double limit, const QString& buttonText, const QString& picture) {
+        config()->setValue(settings::kCacheQuotaGb,
+                limit * 270e6 / settings::CacheLimit::kBytesPerGb);
+        QString text;
+        QTimer::singleShot(0, [&]() {
+            auto* pBox = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(pBox);
+            text = pBox->text();
+            savePicture(pBox, picture);
+            const auto buttons = pBox->buttons();
+            for (auto* pButton : buttons) {
+                if (pButton->text() == buttonText) {
+                    pButton->click();
+                    return;
+                }
+            }
+            EXPECT_TRUE(buttonText.isEmpty());
+            pBox->reject();
+        });
+        adapter.generateAction()->trigger();
+        return text;
+    };
+    EXPECT_TRUE(ask(2.5, QString(), QStringLiteral("question-fits"))
+                    .contains(QStringLiteral("deletes the stems of about 1 other")));
+    EXPECT_TRUE(ask(1.5, QString(), QStringLiteral("question-stops"))
+                    .contains(QStringLiteral("About 1 of them fit")));
+    EXPECT_TRUE(ask(0.5, QStringLiteral("OK"), QStringLiteral("question-impossible"))
+                    .contains(QStringLiteral("not started")));
+    EXPECT_FALSE(m_pService->scheduler()->isScheduled(kTrackId));
+    EXPECT_FALSE(ask(2.5, QStringLiteral("Generate"), QStringLiteral("question-fits")).isEmpty());
+    EXPECT_TRUE(m_pService->scheduler()->isScheduled(kTrackId));
+}
+
+/// C112: a batch that does not fit removes older stems, but never its own. The limit
+/// has room for three and a half of the six tracks.
+TEST_F(StemTrackMenuAdapterTest, ABatchNeverRemovesItsOwnStems) {
+    const qint64 stemBytes = QFileInfo(alacFixture()).size();
+    config()->setValue(settings::kCacheQuotaGb,
+            3.5 * static_cast<double>(stemBytes) / settings::CacheLimit::kBytesPerGb);
+    createService();
+    QHash<TrackId, TrackPointer> tracks;
+    TrackPointerList selection;
+    for (int i = 0; i < 7; ++i) {
+        // Another audio for each, or they would share their stems.
+        const QString path = m_tempDir.filePath(QStringLiteral("music/%1.wav").arg(i));
+        ASSERT_TRUE(QFile::copy(m_originalPath, path));
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite) && file.seek(1000));
+        file.write(QByteArray(4, static_cast<char>(i + 1)));
+        file.close();
+        const auto pTrack = Track::newDummy(path, TrackId(QVariant(100 + i)));
+        tracks.insert(pTrack->getId(), pTrack);
+        selection.append(pTrack);
+    }
+    m_pService->setTrackLookup([&](TrackId trackId) { return tracks.value(trackId); });
+    StemTrackMenuAdapter adapter(nullptr, [&] { return selection; });
+    QList<StemBatchRoom::Question> questions;
+    bool answer = false;
+    adapter.setBatchConfirmation([&](const StemBatchRoom::Question& question) {
+        questions.append(question);
+        return answer;
+    });
+    QSignalSpy stopped(m_pService->scheduler(), &StemGenerationScheduler::batchStopped);
+    const auto isIdle = [&] {
+        for (const auto& pTrack : std::as_const(tracks)) {
+            if (m_pService->scheduler()->isScheduled(pTrack->getId())) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // An older track
+    const TrackPointerList all = selection;
+    const TrackId oldTrackId = all.first()->getId();
+    // The length is not known, so five minutes are expected, which do not fit.
+    selection = {all.first()};
+    ASSERT_TRUE(m_pService->importExistingStem(
+            oldTrackId, all.first()->getLocation(), alacFixture()));
+    ASSERT_TRUE(m_pService->hasCachedStems(oldTrackId));
+    // The estimate of the others comes from its stems, if they have the same format.
+    selection = all.mid(1);
+
+    // "Cancel" starts nothing and protects nothing.
+    adapter.generateAction()->setEnabled(true);
+    adapter.generateAction()->trigger();
+    ASSERT_EQ(1, questions.size());
+    EXPECT_TRUE(isIdle());
+    EXPECT_EQ(0, m_pService->cacheManager().index()->space().fixedBytes);
+
+    answer = true;
+    for (const auto& pTrack : selection) {
+        pTrack->setAudioProperties(audio::ChannelCount(2),
+                audio::SampleRate(44100),
+                audio::Bitrate(),
+                Duration::fromSeconds(12));
+    }
+    adapter.generateAction()->trigger();
+    ASSERT_EQ(2, questions.size());
+    EXPECT_FALSE(questions.last().isImpossible);
+    EXPECT_TRUE(questions.last().text.contains(QStringLiteral("About 3 of them fit")))
+            << questions.last().text.toStdString();
+    ASSERT_TRUE(waitFor(isIdle));
+    EXPECT_EQ(1, stopped.size());
+    EXPECT_EQ(3, stopped.first().first().value<QList<TrackId>>().size());
+    EXPECT_EQ(3, m_pProvider->m_callCount.load());
+    EXPECT_FALSE(m_pService->hasCachedStems(oldTrackId));
+    for (int i = 0; i < selection.size(); ++i) {
+        const auto status = m_pService->cacheStatus(selection.at(i)->getId());
+        EXPECT_EQ(i < 3 ? StemCacheStatus::State::Cached : StemCacheStatus::State::Error,
+                status.state)
+                << i;
+    }
+    // Afterwards they are stems like any others.
+    EXPECT_EQ(0, m_pService->cacheManager().index()->space().fixedBytes);
+
+    // One track takes the place of the oldest without a question.
+    selection = {selection.last()};
+    adapter.generateAction()->trigger();
+    EXPECT_EQ(2, questions.size());
+    ASSERT_TRUE(waitFor(isIdle));
+    EXPECT_TRUE(m_pService->hasCachedStems(selection.first()->getId()));
+    EXPECT_FALSE(m_pService->hasCachedStems(all.at(1)->getId()));
 }
 // AI-generated: this file was autonomously generated by an AI agent.

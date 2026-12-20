@@ -194,7 +194,7 @@ QJsonObject CliProfile::toJson() const {
 CliProfile CliProfile::mixxxDemucs() {
     CliProfile p;
     p.id = QStringLiteral("cli.mixxx-demucs");
-    p.displayName = QStringLiteral("Mixxx Demucs wrapper");
+    p.displayName = QStringLiteral("Demucs");
     p.label = QStringLiteral("Demucs on GPU, any sample rate");
     p.program = QStringLiteral("python");
     // D2: the device is passed through; there is never an automatic CPU

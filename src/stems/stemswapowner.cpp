@@ -12,6 +12,7 @@
 #include "moc_stemswapowner.cpp"
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/stemsubstitution.h"
 #include "track/steminfoimporter.h"
 #include "track/track.h"
@@ -45,10 +46,6 @@ struct StemSwapOwner::Deck {
     /// The last logged reason, since the track was loaded.
     QString refusalReason;
 };
-
-// static
-const ConfigKey StemSwapOwner::kHotSwapAutoConfigKey =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("hot_swap_auto"));
 
 StemSwapOwner::StemSwapOwner(StemService* pService, UserSettingsPointer pConfig)
         : StemSwapOwner(
@@ -271,7 +268,7 @@ void StemSwapOwner::onStemsReady(
 
 bool StemSwapOwner::isAutoSwapOn() const {
     return m_pService && EngineBufferStemSwap::originalsOnStemPath() &&
-            m_pConfig->getValue(kHotSwapAutoConfigKey, false);
+            settings::kHotSwapAuto.get(m_pConfig);
 }
 
 QString StemSwapOwner::refusalReason(const TrackPointer& pTrack) const {
