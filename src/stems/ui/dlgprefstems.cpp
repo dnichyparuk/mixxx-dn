@@ -94,7 +94,15 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
                 &mixxx::stems::CueSuggestions::problemChanged,
                 this,
                 &DlgPrefStems::showSuggestCuesStatus);
+        connect(pService->cueSuggestions(),
+                &mixxx::stems::CueSuggestions::requestChanged,
+                this,
+                &DlgPrefStems::showSuggestCuesStatus);
     }
+    connect(m_pUi->suggestCuesStop,
+            &QPushButton::clicked,
+            this,
+            &DlgPrefStems::slotSuggestCuesStop);
     connect(m_pUi->suggestCuesStartAgain,
             &QPushButton::clicked,
             this,
@@ -214,6 +222,18 @@ void DlgPrefStems::showSuggestCuesStatus() {
     m_pUi->suggestCuesStatusLabel->setVisible(!text.isEmpty());
     m_pUi->suggestCuesStartAgain->setVisible(pService &&
             pService->cueSuggestions()->problem() == CueSuggestions::Problem::DecisionsLost);
+    const QString request = pService ? pService->cueSuggestions()->requestText() : QString();
+    m_pUi->suggestCuesRequestLabel->setText(request);
+    m_pUi->suggestCuesRequestLabel->setVisible(!request.isEmpty());
+    m_pUi->suggestCuesStop->setVisible(
+            pService && pService->cueSuggestions()->hasOpenRequest());
+}
+
+void DlgPrefStems::slotSuggestCuesStop() {
+    auto* pService = StemService::instance();
+    if (pService) {
+        pService->cueSuggestions()->stopRequest();
+    }
 }
 
 void DlgPrefStems::slotSuggestCuesStartAgain() {

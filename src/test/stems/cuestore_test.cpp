@@ -63,6 +63,9 @@ TEST_F(CueStoreTest, JobsKeepTheirContentAndOrder) {
     CueJob second = job(QStringLiteral("a"));
     second.trackId = TrackId();
     ASSERT_TRUE(CueJobStore::insertOrReplace(m_db, second));
+    // Many can be entered in one millisecond.
+    QSqlQuery query(m_db);
+    ASSERT_TRUE(query.exec(QStringLiteral("UPDATE cue_jobs SET created_at_utc=1")));
     first.state = CueJob::State::Ready;
     first.result.drop = 500;
     first.result.reasonBass = QStringLiteral("too late");
@@ -96,6 +99,37 @@ TEST_F(CueStoreTest, AStateOfANewerBuildIsIgnored) {
     QSqlQuery query(m_db);
     ASSERT_TRUE(query.exec(QStringLiteral("UPDATE cue_jobs SET state='asked'")));
     EXPECT_TRUE(CueJobStore::load(m_db)->isEmpty());
+}
+
+TEST_F(CueStoreTest, RequestsHaveATableOnlyWhenNeeded) {
+    ASSERT_TRUE(CueRequestStore::load(m_db));
+    EXPECT_TRUE(CueRequestStore::load(m_db)->isEmpty());
+    EXPECT_FALSE(m_db.tables().contains(QStringLiteral("cue_requests")));
+    ASSERT_TRUE(CueRequestStore::createTable(m_db));
+    ASSERT_TRUE(CueRequestStore::createTable(m_db));
+    CueRequest request;
+    request.path = QStringLiteral("/music/a.mp3");
+    request.trackId = TrackId(QVariant(42));
+    request.repeat = CueRequest::Repeat::Yes;
+    request.overruledId = 7;
+    ASSERT_TRUE(CueRequestStore::insertOrReplace(m_db, request));
+    for (int i = 0; i < CueRequest::kOutcomes; ++i) {
+        request.outcome = static_cast<CueRequest::Outcome>(i);
+        ASSERT_TRUE(CueRequestStore::insertOrReplace(m_db, request));
+        const auto requests = CueRequestStore::load(m_db);
+        ASSERT_TRUE(requests);
+        ASSERT_EQ(1, requests->size());
+        EXPECT_EQ(request.path, requests->first().path);
+        EXPECT_EQ(request.trackId, requests->first().trackId);
+        EXPECT_EQ(request.outcome, requests->first().outcome);
+        EXPECT_EQ(request.repeat, requests->first().repeat);
+        EXPECT_EQ(request.overruledId, requests->first().overruledId);
+    }
+    ASSERT_TRUE(CueRequestStore::remove(m_db, request.path));
+    EXPECT_TRUE(CueRequestStore::load(m_db)->isEmpty());
+    ASSERT_TRUE(CueRequestStore::insertOrReplace(m_db, request));
+    ASSERT_TRUE(CueRequestStore::clear(m_db));
+    EXPECT_TRUE(CueRequestStore::load(m_db)->isEmpty());
 }
 
 TEST_F(CueStoreTest, HandledByFingerprintOrPath) {

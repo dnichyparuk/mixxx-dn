@@ -48,6 +48,14 @@ struct CueJob {
     /// For Failed and Nothing, if it does not stand in `result`.
     QString message;
     int attempts = 0;
+
+    // Not in the table.
+
+    /// Entered for a request of the DJ, not for new stems.
+    bool isByRequest = false;
+    /// Set by CueRunner::nextCandidate(): the DJ has asked for it, so the setting does
+    /// not matter.
+    bool isRequested = false;
 };
 
 /// The table in the stem cache. Every function needs the connection of the calling
@@ -60,6 +68,63 @@ class CueJobStore final {
     static std::optional<QList<CueJob>> load(const QSqlDatabase& db);
     static bool insertOrReplace(const QSqlDatabase& db, const CueJob& job);
     static bool remove(const QSqlDatabase& db, const QString& fingerprint);
+};
+
+/// One row of `cue_requests` in the stem cache: a track of the last "Suggest Cue
+/// Points". It is the queue of what was asked for, and the result that the DJ sees.
+struct CueRequest {
+    /// In this order in the counts that are kept in mixxx.cfg: only append.
+    enum class Outcome {
+        /// Not done yet.
+        Open,
+        Written,
+        Nothing,
+        /// Stems of a model for which the rules were not tested.
+        Untested,
+        Failed,
+        OwnCues,
+        /// Had suggestions before, or the same sound has them.
+        Handled,
+        /// The DJ has taken the suggestions back before.
+        Removed,
+        NoStems,
+        /// Not in the library, or the file is not there.
+        Missing,
+        /// The DJ has stopped the request.
+        Stopped,
+    };
+    static constexpr int kOutcomes = static_cast<int>(Outcome::Stopped) + 1;
+
+    /// What happens to a track that was handled before.
+    enum class Repeat {
+        /// One of many: it is left out.
+        No,
+        /// Asked for on purpose: the search is done again.
+        Yes,
+        /// The same, but the track has cues now.
+        HasCues,
+    };
+
+    /// The original, canonical. The key.
+    QString path;
+    TrackId trackId;
+    Outcome outcome = Outcome::Open;
+    Repeat repeat = Repeat::No;
+    /// The decision that the DJ has overruled with Repeat::Yes, 0 if none. It stays in
+    /// the file of decisions. A newer one counts.
+    qint64 overruledId = 0;
+};
+
+/// The table in the stem cache, like CueJobStore.
+class CueRequestStore final {
+  public:
+    /// Adds the table, if needed. Only for a request: without one it does not exist.
+    static bool createTable(const QSqlDatabase& db);
+    /// Empty if there is no table.
+    static std::optional<QList<CueRequest>> load(const QSqlDatabase& db);
+    static bool insertOrReplace(const QSqlDatabase& db, const CueRequest& request);
+    static bool remove(const QSqlDatabase& db, const QString& path);
+    static bool clear(const QSqlDatabase& db);
 };
 
 /// One row of `cue_decisions`: the track was handled.

@@ -77,6 +77,11 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
             &QAction::triggered,
             this,
             &StemTrackMenuAdapter::slotExportStems);
+    m_pSuggestCuesAction = make_parented<QAction>(tr("Suggest Cue Points"), this);
+    connect(m_pSuggestCuesAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotSuggestCues);
     //: Takes back the hotcues that Mixxx has set by itself
     m_pRemoveSuggestedCuesAction =
             make_parented<QAction>(tr("Remove Suggested Cue Points"), this);
@@ -93,6 +98,8 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
     addSeparator();
     addAction(m_pExportAction);
     addAction(m_pDeleteAction);
+    addSeparator();
+    addAction(m_pSuggestCuesAction);
     addAction(m_pRemoveSuggestedCuesAction);
     m_pRemoveSuggestedCuesAction->setVisible(false);
     for (QAction* pAction : {m_pGenerateAction.get(),
@@ -101,7 +108,8 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
                  m_pLoadOriginalAction.get(),
                  m_pUseCachedStemsAction.get(),
                  m_pExportAction.get(),
-                 m_pDeleteAction.get()}) {
+                 m_pDeleteAction.get(),
+                 m_pSuggestCuesAction.get()}) {
         pAction->setEnabled(false);
     }
 }
@@ -117,6 +125,7 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     bool canDelete = false;
     bool canExport = false;
     bool canRemoveCues = false;
+    m_trackRefs = trackRefs;
     QString toolsMissing;
     StemService* const pService = StemService::instance();
     if (pService) {
@@ -163,7 +172,42 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     m_pDeleteAction->setEnabled(canDelete);
     m_pRemoveSuggestedCuesAction->setVisible(canRemoveCues);
     m_pRemoveSuggestedCuesAction->setEnabled(canRemoveCues && !trackRefs.isEmpty());
+    // The same tracks as for the export.
+    updateSuggestCues(canExport);
     setEnabled(pService != nullptr);
+}
+
+void StemTrackMenuAdapter::updateSuggestCues(bool anyCachedStems) {
+    const StemService* const pService = StemService::instance();
+    if (!pService) {
+        m_pSuggestCuesAction->setEnabled(false);
+        return;
+    }
+    const CueSuggestions* const pCues = pService->cueSuggestions();
+    const auto problem = pCues->requestProblem();
+    QString text = tr("Suggest Cue Points");
+    QString toolTip;
+    if (problem == CueSuggestions::Problem::PartsMissing) {
+        //: The program that finds the cue points is not installed
+        text = tr("Suggest Cue Points (parts are missing)");
+        toolTip = pCues->requestProblemText();
+    } else if (problem == CueSuggestions::Problem::DecisionsLost) {
+        //: There is a button to start again
+        text = tr("Suggest Cue Points (see Preferences > Stems)");
+        toolTip = pCues->requestProblemText();
+    } else if (problem != CueSuggestions::Problem::None) {
+        //: The tooltip says why
+        text = tr("Suggest Cue Points (not possible now)");
+        toolTip = pCues->requestProblemText();
+    } else if (!anyCachedStems) {
+        toolTip = tr("None of these tracks has cached stems.");
+    } else {
+        toolTip = pCues->requestText();
+    }
+    m_pSuggestCuesAction->setText(text);
+    m_pSuggestCuesAction->setToolTip(toolTip);
+    m_pSuggestCuesAction->setEnabled(
+            problem == CueSuggestions::Problem::None && anyCachedStems);
 }
 
 void StemTrackMenuAdapter::slotGenerateStems() {
@@ -233,6 +277,12 @@ void StemTrackMenuAdapter::slotExportStems() {
     }
     // The leases are taken now, at the click.
     showStemExport(QApplication::activeWindow(), pService->planExport(m_trackPointersProvider()));
+}
+
+void StemTrackMenuAdapter::slotSuggestCues() {
+    if (StemService* const pService = StemService::instance()) {
+        pService->cueSuggestions()->suggestForTracks(m_trackRefs);
+    }
 }
 
 void StemTrackMenuAdapter::slotRemoveSuggestedCues() {

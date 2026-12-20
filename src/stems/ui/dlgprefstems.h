@@ -44,6 +44,7 @@ class DlgPrefStems : public DlgPreferencePage {
     void slotTestFinished();
     void slotProviderChanged();
     void slotSuggestCuesStartAgain();
+    void slotSuggestCuesStop();
     void slotDeviceChanged();
 
   private:
@@ -55,7 +56,7 @@ class DlgPrefStems : public DlgPreferencePage {
     /// Shows the tools of the service's snapshot: path and source, or what is
     /// missing.
     void showToolStatus();
-    /// Why the automatic cue points do nothing.
+    /// Why the automatic cue points do nothing, and the result of the last request.
     void showSuggestCuesStatus();
     /// What is wrong with the cache, and files that it does not know.
     void showCacheStatus();

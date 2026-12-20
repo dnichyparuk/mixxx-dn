@@ -48,6 +48,9 @@ class StemTrackMenuAdapter : public QMenu {
     /// - Delete Cached Stems: at least one track has cached stems and no
     ///   generation job.
     /// - Export Stems...: at least one track has cached stems.
+    /// - Suggest Cue Points: at least one track that is not a native stem file has
+    ///   cached stems, and the search is possible. Otherwise the entry says why not.
+    ///   Also with the setting off.
     /// - Remove Suggested Cue Points: only there if the automatic cue points are on
     ///   or were on before. At least one track with a TrackId.
     void updateForTracks(const QList<TrackRef>& trackRefs);
@@ -69,6 +72,9 @@ class StemTrackMenuAdapter : public QMenu {
     }
     QAction* exportAction() const {
         return m_pExportAction.get();
+    }
+    QAction* suggestCuesAction() const {
+        return m_pSuggestCuesAction.get();
     }
     QAction* removeSuggestedCuesAction() const {
         return m_pRemoveSuggestedCuesAction.get();
@@ -103,10 +109,17 @@ class StemTrackMenuAdapter : public QMenu {
     void slotLoadOriginal();
     void slotUseCachedStems();
     void slotExportStems();
+    void slotSuggestCues();
     void slotRemoveSuggestedCues();
 
   private:
+    /// Text and state of Suggest Cue Points.
+    void updateSuggestCues(bool anyCachedStems);
+
     const TrackPointersProvider m_trackPointersProvider;
+    /// Of the last update: Suggest Cue Points needs no Track objects, so that a whole
+    /// library can be selected.
+    QList<TrackRef> m_trackRefs;
     parented_ptr<QAction> m_pGenerateAction;
     parented_ptr<QAction> m_pDeleteAction;
     parented_ptr<QAction> m_pRegenerateAction;
@@ -114,6 +127,7 @@ class StemTrackMenuAdapter : public QMenu {
     parented_ptr<QAction> m_pLoadOriginalAction;
     parented_ptr<QAction> m_pUseCachedStemsAction;
     parented_ptr<QAction> m_pExportAction;
+    parented_ptr<QAction> m_pSuggestCuesAction;
     parented_ptr<QAction> m_pRemoveSuggestedCuesAction;
 };
 

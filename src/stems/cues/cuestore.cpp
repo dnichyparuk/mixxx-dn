@@ -5,6 +5,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+#include <iterator>
 
 #include "util/logger.h"
 
@@ -44,6 +45,14 @@ const QString kJobColumns = QStringLiteral(
         "canonical_path,source_size_bytes,source_mtime_utc,track_id,sample_rate,"
         "frames,rules_id,bpm,bass_frame,drop_frame,reason_bass,reason_drop,message,"
         "attempts");
+
+const QString kCreateRequests = QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS cue_requests ("
+        "canonical_path TEXT PRIMARY KEY,"
+        "track_id INTEGER,"
+        "outcome TEXT NOT NULL,"
+        "repeat INTEGER NOT NULL,"
+        "overruled_id INTEGER NOT NULL)");
 
 // NOCASE: on Windows two spellings are one file. Elsewhere two files with almost
 // the same name then share a decision, and the second one gets nothing.
@@ -89,6 +98,25 @@ constexpr DecisionStateName kDecisionStates[] = {
         {CueDecision::State::Removed, QLatin1String("removed")},
         {CueDecision::State::OwnCues, QLatin1String("own_cues")},
 };
+
+struct OutcomeName {
+    CueRequest::Outcome state;
+    QLatin1String name;
+};
+constexpr OutcomeName kOutcomeNames[] = {
+        {CueRequest::Outcome::Open, QLatin1String("open")},
+        {CueRequest::Outcome::Written, QLatin1String("written")},
+        {CueRequest::Outcome::Nothing, QLatin1String("nothing")},
+        {CueRequest::Outcome::Untested, QLatin1String("untested")},
+        {CueRequest::Outcome::Failed, QLatin1String("failed")},
+        {CueRequest::Outcome::OwnCues, QLatin1String("own_cues")},
+        {CueRequest::Outcome::Handled, QLatin1String("handled")},
+        {CueRequest::Outcome::Removed, QLatin1String("removed")},
+        {CueRequest::Outcome::NoStems, QLatin1String("no_stems")},
+        {CueRequest::Outcome::Missing, QLatin1String("missing")},
+        {CueRequest::Outcome::Stopped, QLatin1String("stopped")},
+};
+static_assert(std::size(kOutcomeNames) == CueRequest::kOutcomes);
 
 template<typename Names, typename State>
 QString nameOf(const Names& names, State state) {
@@ -244,9 +272,11 @@ std::optional<QList<CueJob>> CueJobStore::load(const QSqlDatabase& db) {
 // static
 bool CueJobStore::insertOrReplace(const QSqlDatabase& db, const CueJob& job) {
     QSqlQuery query(db);
-    // The date of an existing row stays, so that the order does.
+    // Date and number of an existing row stay, so that the order does: many rows can
+    // have the same date.
     query.prepare(
-            QStringLiteral("INSERT OR REPLACE INTO cue_jobs (%1,created_at_utc) VALUES (%2,"
+            QStringLiteral("INSERT OR REPLACE INTO cue_jobs (%1,rowid,created_at_utc) VALUES (%2,"
+                           "(SELECT rowid FROM cue_jobs WHERE audio_fingerprint = ?),"
                            "coalesce((SELECT created_at_utc FROM cue_jobs "
                            "WHERE audio_fingerprint = ?), ?))")
                     .arg(kJobColumns, placeholders(kJobColumns)));
@@ -270,6 +300,7 @@ bool CueJobStore::insertOrReplace(const QSqlDatabase& db, const CueJob& job) {
     query.addBindValue(notNull(job.message));
     query.addBindValue(job.attempts);
     query.addBindValue(job.fingerprint);
+    query.addBindValue(job.fingerprint);
     query.addBindValue(QDateTime::currentMSecsSinceEpoch());
     return exec(query);
 }
@@ -279,6 +310,81 @@ bool CueJobStore::remove(const QSqlDatabase& db, const QString& fingerprint) {
     QSqlQuery query(db);
     query.prepare(QStringLiteral("DELETE FROM cue_jobs WHERE audio_fingerprint = ?"));
     query.addBindValue(fingerprint);
+    return exec(query);
+}
+
+// static
+bool CueRequestStore::createTable(const QSqlDatabase& db) {
+    QSqlQuery query(db);
+    query.prepare(kCreateRequests);
+    return exec(query);
+}
+
+// static
+std::optional<QList<CueRequest>> CueRequestStore::load(const QSqlDatabase& db) {
+    if (!db.tables().contains(QStringLiteral("cue_requests"))) {
+        return QList<CueRequest>();
+    }
+    QSqlQuery query(db);
+    query.setForwardOnly(true);
+    query.prepare(
+            QStringLiteral("SELECT canonical_path,track_id,outcome,repeat,overruled_id "
+                           "FROM cue_requests ORDER BY rowid"));
+    if (!exec(query)) {
+        return std::nullopt;
+    }
+    QList<CueRequest> requests;
+    while (query.next()) {
+        CueRequest request;
+        request.path = query.value(0).toString();
+        const QVariant trackId = query.value(1);
+        request.trackId = trackId.isNull() ? TrackId() : TrackId(trackId);
+        const auto outcome =
+                stateOf<CueRequest::Outcome>(kOutcomeNames, query.value(2).toString());
+        if (!outcome) {
+            // Of a newer build.
+            continue;
+        }
+        request.outcome = *outcome;
+        request.repeat = query.value(3).toInt() == static_cast<int>(CueRequest::Repeat::Yes)
+                ? CueRequest::Repeat::Yes
+                : CueRequest::Repeat::No;
+        request.overruledId = query.value(4).toLongLong();
+        requests.append(request);
+    }
+    if (!readAll(query)) {
+        return std::nullopt;
+    }
+    return requests;
+}
+
+// static
+bool CueRequestStore::insertOrReplace(const QSqlDatabase& db, const CueRequest& request) {
+    QSqlQuery query(db);
+    query.prepare(
+            QStringLiteral("INSERT OR REPLACE INTO cue_requests "
+                           "(canonical_path,track_id,outcome,repeat,overruled_id) "
+                           "VALUES (?,?,?,?,?)"));
+    query.addBindValue(request.path);
+    query.addBindValue(request.trackId.isValid() ? request.trackId.toVariant() : QVariant());
+    query.addBindValue(nameOf(kOutcomeNames, request.outcome));
+    query.addBindValue(static_cast<int>(request.repeat));
+    query.addBindValue(request.overruledId);
+    return exec(query);
+}
+
+// static
+bool CueRequestStore::remove(const QSqlDatabase& db, const QString& path) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral("DELETE FROM cue_requests WHERE canonical_path = ?"));
+    query.addBindValue(path);
+    return exec(query);
+}
+
+// static
+bool CueRequestStore::clear(const QSqlDatabase& db) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral("DELETE FROM cue_requests"));
     return exec(query);
 }
 

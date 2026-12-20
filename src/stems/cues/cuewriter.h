@@ -83,6 +83,12 @@ class CueWriter final {
 
     explicit CueWriter(CueLibrary library);
 
+    /// The track from the library, null if it is not there or not now. **A track that
+    /// this has loaded is clean afterwards**, so that letting it go writes no file.
+    TrackPointer open(TrackId trackId) const;
+    /// Whatever has a number: hotcue, saved loop or jump.
+    static bool hasOwnCues(const TrackPointer& pTrack);
+
     /// Checks 3 (the part about the library), 5, 6 and 7. Changes no cue.
     Offer prepare(const CueJob& job) const;
     /// The same checks once more, after the decision was stored.
@@ -103,7 +109,8 @@ class CueWriter final {
             double* pDistanceBeats = nullptr);
 
   private:
-    static bool hasOwnCues(const TrackPointer& pTrack);
+    /// `pIsBusy`: the library could not be written.
+    TrackPointer open(TrackId trackId, bool* pIsBusy) const;
     static bool isAsWritten(const Cue& cue,
             int hotcue,
             const std::optional<CueDecision::Mark>& mark,

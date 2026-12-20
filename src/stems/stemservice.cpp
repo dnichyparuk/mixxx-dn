@@ -327,6 +327,12 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
                 pProperties->setModal(false);
                 pDialogHandler->requestErrorDialog(pProperties);
             });
+    connect(m_pCueSuggestions.get(),
+            &CueSuggestions::stemCheckWanted,
+            this,
+            [this](TrackId trackId, const QString& canonicalPath) {
+                queueReverification(trackId, canonicalPath, false);
+            });
     m_pStatusAdapter = std::make_unique<StemLibraryStatusAdapter>(this);
     m_pToolLocator = std::make_unique<StemToolLocator>([pSettings = m_pConfig]() {
         return StemToolSearchInput::fromConfig(pSettings);
@@ -954,6 +960,13 @@ void StemService::runReverification(TrackId trackId, const QString& canonicalPat
     const StemReverifyResult result =
             StemReverifier::run(&m_cacheManager, StemReverifyRequest{trackId, canonicalPath});
     if (result.failed || !result.hasChanges()) {
+        // A request for cue points may wait for the answer.
+        QMetaObject::invokeMethod(
+                this,
+                [this, trackId]() {
+                    m_pCueSuggestions->onStemsVerified(trackId);
+                },
+                Qt::AutoConnection);
         return;
     }
     kLogger.info() << "Re-verified" << canonicalPath << "for track" << trackId << ":"
@@ -974,7 +987,7 @@ void StemService::runReverification(TrackId trackId, const QString& canonicalPat
 }
 
 void StemService::onReverified(const StemReverifyResult& result) {
-    m_pCueSuggestions->onStemsVerified();
+    m_pCueSuggestions->onStemsVerified(result.trackId);
     const TrackId trackId = result.trackId;
     if (!trackId.isValid()) {
         return;

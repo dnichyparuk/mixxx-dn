@@ -9,6 +9,7 @@
 #include <QMutexLocker>
 #include <QProcess>
 #include <QSqlQuery>
+#include <algorithm>
 #include <utility>
 
 #include "moc_cuerunner.cpp"
@@ -37,13 +38,27 @@ constexpr int kFinishTimeoutMillis = 5000;
 constexpr int kThreads = 2;
 constexpr int kMaxAttempts = 2;
 constexpr int kStderrTailBytes = 2000;
+/// Tracks of a request in one task. A deck that starts must not wait for thousands.
+constexpr int kEnterAtOnce = 100;
+/// CueRequest::overruledId of a track that had no decision when it was asked for.
+constexpr qint64 kNothingToOverrule = -1;
+const QString kPresetMessage = QStringLiteral("preset %1");
+const QString kPresetMessageStart = QStringLiteral("preset ");
 const QString kLosslessCodec = QStringLiteral("alac");
 
 /// The presets for which a test has shown that the rules find the same marks. New
 /// stems have an empty one only if the DJ has chosen another model.
-bool isPresetTested(const QString& preset) {
-    return preset == CliProfile::kPresetDefault || preset == CliProfile::kPresetFast ||
-            preset == CliProfile::kPresetQuality;
+///
+/// Stems from before 2026-12-16 have an empty one, too. With our wrapper and this model
+/// they are as good as tested: every build has taken the overlap from a preset, so it was
+/// 0.1 or 0.25, which are `fast` and `default`.
+bool isTestedPreset(const StemCacheEntry& entry) {
+    return entry.preset == CliProfile::kPresetDefault ||
+            entry.preset == CliProfile::kPresetFast ||
+            entry.preset == CliProfile::kPresetQuality ||
+            (entry.preset.isEmpty() &&
+                    entry.providerId == QLatin1String("cli.mixxx-demucs") &&
+                    entry.modelId == QLatin1String("htdemucs"));
 }
 
 CueStatus statusOf(const CueJob& job) {
@@ -88,6 +103,19 @@ CueStatus statusOf(const CueDecision& decision) {
     status.reasonBass = decision.reasonBass;
     status.reasonDrop = decision.reasonDrop;
     return status;
+}
+
+/// What the DJ reads about a track that was handled before.
+CueRequest::Outcome outcomeOf(const CueDecision& decision) {
+    switch (decision.state) {
+    case CueDecision::State::Written:
+        return CueRequest::Outcome::Handled;
+    case CueDecision::State::Removed:
+        return CueRequest::Outcome::Removed;
+    case CueDecision::State::OwnCues:
+        break;
+    }
+    return CueRequest::Outcome::OwnCues;
 }
 
 /// Size and date of a file, -1 if it is not there.
@@ -170,13 +198,14 @@ void CueRunner::setTools(const CueTools& tools) {
     m_tools = tools;
 }
 
-void CueRunner::grantTurn(int turnId) {
+void CueRunner::grantTurn(int turnId, TurnScope scope) {
     DEBUG_ASSERT(turnId > 0);
     const QMutexLocker locker(&m_mutex);
     if (m_stopRequested) {
         return;
     }
     m_grantedTurnId = turnId;
+    m_grantedScope = scope;
     m_turnId.store(turnId);
     m_condition.wakeAll();
 }
@@ -224,6 +253,7 @@ void CueRunner::run() {
     }
     while (true) {
         int turnId = 0;
+        TurnScope scope = TurnScope::All;
         {
             const QMutexLocker locker(&m_mutex);
             while (!m_stopRequested && m_tasks.isEmpty() && m_grantedTurnId == 0) {
@@ -234,13 +264,14 @@ void CueRunner::run() {
                     break;
                 }
                 turnId = std::exchange(m_grantedTurnId, 0);
+                scope = m_grantedScope;
             }
         }
         if (turnId == 0) {
             runTask(false);
             continue;
         }
-        const TurnResult result = takeTurn(turnId);
+        const TurnResult result = takeTurn(turnId, scope);
         // Unless another turn was granted meanwhile.
         int endedTurnId = turnId;
         m_turnId.compare_exchange_strong(endedTurnId, 0);
@@ -270,6 +301,7 @@ DecisionFile::State CueRunner::openDecisions(bool wasMade, bool mayMake) {
             }
             emit statusChanged(changes);
         }
+        requeueAllRequests();
     }
     return m_decisions.file().state();
 }
@@ -277,29 +309,49 @@ DecisionFile::State CueRunner::openDecisions(bool wasMade, bool mayMake) {
 DecisionFile::State CueRunner::startDecisionsAgain() {
     DEBUG_ASSERT(isOnThread());
     m_decisions.file().startAgain();
+    requeueAllRequests();
     emit decisionsChanged(m_decisions.file().state());
     return m_decisions.file().state();
 }
 
-bool CueRunner::useJobs() {
+bool CueRunner::useJobs(bool wasStopped) {
     DEBUG_ASSERT(isOnThread());
     if (m_usesJobs) {
+        // What could not be entered, because a file was busy.
+        requeueAllRequests();
         return true;
     }
     if (!m_hasConnection || !CueJobStore::createTable(cacheDatabase())) {
         return false;
     }
     const auto jobs = CueJobStore::load(cacheDatabase());
-    if (!jobs) {
+    const auto requests = CueRequestStore::load(cacheDatabase());
+    if (!jobs || !requests) {
         return false;
     }
     m_usesJobs = true;
     m_jobs = *jobs;
+    for (const auto& request : *requests) {
+        m_requests.insert(request.path, request);
+    }
+    for (auto& job : m_jobs) {
+        job.isByRequest = isOpenRequest(job.path);
+    }
+    if (wasStopped) {
+        stopRequest(m_requestId);
+    }
     CueStatusMap changes;
     bool anyReady = false;
     for (auto& job : m_jobs) {
-        const bool failedOnce =
-                job.state == CueJob::State::Failed && job.attempts < kMaxAttempts;
+        const auto decision = m_decisions.find(job.fingerprint, job.path);
+        if (decision && isHandled(*decision, job.path)) {
+            // The decision says it all. nextCandidate() drops marks that are left.
+            anyReady |= job.state == CueJob::State::Ready;
+            continue;
+        }
+        // Not for a request: that one has told the DJ that the search has failed.
+        const bool failedOnce = m_automatic.load() && job.state == CueJob::State::Failed &&
+                job.attempts < kMaxAttempts;
         const bool hasOtherRules = (job.state == CueJob::State::Ready ||
                                            job.state == CueJob::State::Nothing) &&
                 job.rulesId != CueResult::kRulesId;
@@ -310,14 +362,331 @@ bool CueRunner::useJobs() {
             CueJobStore::insertOrReplace(cacheDatabase(), job);
         }
         anyReady |= job.state == CueJob::State::Ready;
-        const auto decision = m_decisions.find(job.fingerprint, job.path);
-        if (!decision || decision->id == 0) {
-            changes.insert(job.path, statusOf(job));
-        }
+        changes.insert(job.path, statusOfJob(job));
     }
     emit statusChanged(changes);
+    emitRequest();
+    requeueAllRequests();
     if (anyReady) {
         emit marksReady();
+    }
+    return true;
+}
+
+CueStatus CueRunner::statusOfJob(const CueJob& job) const {
+    CueStatus status = statusOf(job);
+    status.isRequested = isOpenRequest(job.path);
+    return status;
+}
+
+bool CueRunner::isOpenRequest(const QString& path) const {
+    const auto it = m_requests.constFind(path);
+    return it != m_requests.constEnd() && it->outcome == CueRequest::Outcome::Open;
+}
+
+bool CueRunner::isHandled(const CueDecision& decision, const QString& path) const {
+    if (decision.id == 0) {
+        return false;
+    }
+    const auto it = m_requests.constFind(path);
+    return it == m_requests.constEnd() || it->outcome != CueRequest::Outcome::Open ||
+            it->overruledId != decision.id;
+}
+
+void CueRunner::storeRequest(const CueRequest& request) {
+    m_requests.insert(request.path, request);
+    // If this fails, the rest of the request is gone with this session, no more.
+    CueRequestStore::insertOrReplace(cacheDatabase(), request);
+}
+
+void CueRunner::closeRequest(const QString& path, CueRequest::Outcome outcome) {
+    const auto it = m_requests.constFind(path);
+    if (it == m_requests.constEnd() || it->outcome == outcome) {
+        return;
+    }
+    if (it->outcome != CueRequest::Outcome::Open && it->outcome != CueRequest::Outcome::Failed &&
+            it->outcome != CueRequest::Outcome::Stopped) {
+        // Final. A failed search may be tried again, and a stop may come too late.
+        return;
+    }
+    CueRequest request = *it;
+    request.outcome = outcome;
+    m_unchecked.remove(path);
+    storeRequest(request);
+    if (!m_isBulk) {
+        emitRequest();
+    }
+}
+
+void CueRunner::emitRequest() {
+    CueRequestSummary summary;
+    summary.id = m_requestId;
+    for (const auto& request : std::as_const(m_requests)) {
+        ++summary.counts[static_cast<std::size_t>(request.outcome)];
+    }
+    for (const auto& job : std::as_const(m_jobs)) {
+        if (job.state == CueJob::State::Ready && isOpenRequest(job.path)) {
+            ++summary.found;
+        }
+    }
+    summary.unchecked = static_cast<int>(m_unchecked.size());
+    emit requestChanged(summary);
+}
+
+void CueRunner::request(int id, const QList<CueRequest>& tracks) {
+    DEBUG_ASSERT(isOnThread());
+    m_requestId = id;
+    if (!m_usesJobs) {
+        // The cache cannot be read or written at the moment.
+        CueRequestSummary summary;
+        summary.id = id;
+        summary.counts[static_cast<std::size_t>(CueRequest::Outcome::Failed)] =
+                static_cast<int>(tracks.size());
+        emit requestChanged(summary);
+        return;
+    }
+    const bool isRunning = std::any_of(
+            m_requests.cbegin(), m_requests.cend(), [](const CueRequest& request) {
+                return request.outcome == CueRequest::Outcome::Open;
+            });
+    auto db = cacheDatabase();
+    const bool hasTransaction = db.transaction();
+    CueRequestStore::createTable(db);
+    if (!isRunning) {
+        m_requests.clear();
+        CueRequestStore::clear(db);
+    }
+    for (CueRequest track : tracks) {
+        const bool isOpen = isOpenRequest(track.path);
+        if (track.repeat != CueRequest::Repeat::Yes &&
+                (isOpen ||
+                        m_requests.value(track.path).outcome == CueRequest::Outcome::Written)) {
+            // Waits, or was written a moment ago by the request that this one joins.
+            continue;
+        }
+        if (isOpen) {
+            track.overruledId = m_requests.value(track.path).overruledId;
+        }
+        storeRequest(track);
+        m_checksAsked.remove(track.path);
+        if (track.outcome == CueRequest::Outcome::Open) {
+            m_toEnter.append(track.path);
+        }
+    }
+    if (hasTransaction && !db.commit()) {
+        db.rollback();
+    }
+    emitRequest();
+    enterLater();
+}
+
+void CueRunner::stopRequest(int id) {
+    DEBUG_ASSERT(isOnThread());
+    m_requestId = id;
+    m_toEnter.clear();
+    m_unchecked.clear();
+    QStringList fingerprints;
+    for (const auto& job : std::as_const(m_jobs)) {
+        // New stems have their turn without the request.
+        if (isOpenRequest(job.path) && (job.isByRequest || !m_automatic.load())) {
+            fingerprints.append(job.fingerprint);
+        }
+    }
+    auto db = cacheDatabase();
+    const bool hasTransaction = db.transaction();
+    const auto requests = m_requests;
+    for (auto request : requests) {
+        if (request.outcome == CueRequest::Outcome::Open) {
+            request.outcome = CueRequest::Outcome::Stopped;
+            storeRequest(request);
+        }
+    }
+    for (const auto& fingerprint : std::as_const(fingerprints)) {
+        dropJob(fingerprint);
+    }
+    if (hasTransaction && !db.commit()) {
+        db.rollback();
+    }
+    emitRequest();
+}
+
+void CueRunner::retryUnchecked(TrackId trackId) {
+    DEBUG_ASSERT(isOnThread());
+    const auto unchecked = m_unchecked;
+    for (const auto& path : unchecked) {
+        if (m_requests.value(path).trackId == trackId) {
+            requeueRequest(path);
+        }
+    }
+}
+
+void CueRunner::requeueRequest(const QString& path) {
+    if (isOpenRequest(path) && !m_toEnter.contains(path)) {
+        m_toEnter.append(path);
+        enterLater();
+    }
+}
+
+void CueRunner::requeueAllRequests() {
+    QSet<QString> entered(m_toEnter.cbegin(), m_toEnter.cend());
+    for (const auto& job : std::as_const(m_jobs)) {
+        if (job.state == CueJob::State::Waiting || job.state == CueJob::State::Ready) {
+            entered.insert(job.path);
+        }
+    }
+    for (const auto& request : std::as_const(m_requests)) {
+        if (request.outcome == CueRequest::Outcome::Open && !entered.contains(request.path)) {
+            m_toEnter.append(request.path);
+        }
+    }
+    enterLater();
+}
+
+void CueRunner::enterLater() {
+    if (m_isEntering || m_toEnter.isEmpty()) {
+        return;
+    }
+    m_isEntering = post([this]() {
+        enterNext();
+    });
+}
+
+void CueRunner::enterNext() {
+    m_isEntering = false;
+    auto db = cacheDatabase();
+    const bool hasTransaction = db.transaction();
+    m_isBulk = true;
+    bool hasWork = false;
+    for (int i = 0; i < kEnterAtOnce && !m_toEnter.isEmpty() && !m_stopping.load(); ++i) {
+        const CueRequest request = m_requests.value(m_toEnter.takeFirst());
+        if (!request.path.isEmpty() && request.outcome == CueRequest::Outcome::Open) {
+            hasWork |= enterRequest(request);
+        }
+    }
+    m_isBulk = false;
+    if (hasTransaction && !db.commit()) {
+        db.rollback();
+    }
+    emitRequest();
+    if (hasWork) {
+        emit requestEntered();
+    }
+    enterLater();
+}
+
+bool CueRunner::enterRequest(CueRequest request) {
+    m_unchecked.remove(request.path);
+    const auto& pIndex = m_pCacheManager->index();
+    // The stems that a deck would get, but rather those of a tested preset.
+    std::optional<StemCacheBinding> binding;
+    std::optional<StemCacheEntry> entry;
+    bool isTested = false;
+    bool anyUnproven = false;
+    const auto bindings = pIndex->bindingsForPath(request.path);
+    for (const auto& candidate : bindings) {
+        const auto candidateEntry = pIndex->entry(candidate.cacheKey);
+        if (!candidateEntry || !candidateEntry->isUsable()) {
+            continue;
+        }
+        if (!candidate.isVerified()) {
+            anyUnproven = true;
+            continue;
+        }
+        if (!entry || (!isTested && isTestedPreset(*candidateEntry))) {
+            binding = candidate;
+            entry = candidateEntry;
+            isTested = isTestedPreset(*candidateEntry);
+        }
+    }
+    const auto decision =
+            m_decisions.find(binding ? binding->fingerprint2 : QString(), request.path);
+    if (!decision) {
+        // The file of decisions is not usable. requeueAllRequests() follows when it is.
+        return false;
+    }
+    if (decision->id != 0 && decision->id == m_unconfirmedId &&
+            std::any_of(m_jobs.cbegin(), m_jobs.cend(), [&](const CueJob& job) {
+                return job.path == request.path;
+            })) {
+        // The writer has the track at this moment. confirmWritten() or takeBack() follows.
+        return false;
+    }
+    if (request.repeat == CueRequest::Repeat::Yes && request.overruledId == 0) {
+        // Once. A decision that comes later is the answer to this request.
+        request.overruledId = decision->id != 0 ? decision->id : kNothingToOverrule;
+        storeRequest(request);
+    }
+    if (isHandled(*decision, request.path)) {
+        const bool hasCuesNow = request.repeat == CueRequest::Repeat::HasCues &&
+                decision->state != CueDecision::State::Written;
+        closeRequest(request.path,
+                hasCuesNow ? CueRequest::Outcome::OwnCues : outcomeOf(*decision));
+        return false;
+    }
+    if (!isTested) {
+        bool isElsewhere = false;
+        if (!entry && !anyUnproven) {
+            // The file was moved, and the stem cache has not noticed yet.
+            const auto others = pIndex->bindingsForTrack(request.trackId);
+            isElsewhere = std::any_of(
+                    others.cbegin(), others.cend(), [&](const StemCacheBinding& other) {
+                        return other.canonicalPath != request.path;
+                    });
+        }
+        const bool wasAsked = m_checksAsked.contains(request.path);
+        if (anyUnproven || (isElsewhere && !wasAsked)) {
+            m_unchecked.insert(request.path);
+            if (!wasAsked) {
+                m_checksAsked.insert(request.path);
+                emit checkWanted(request.trackId, request.path);
+            }
+            return false;
+        }
+        if (!entry) {
+            closeRequest(request.path, CueRequest::Outcome::NoStems);
+            return false;
+        }
+    }
+    const int index = jobIndex(binding->fingerprint2);
+    if (index >= 0) {
+        CueJob known = m_jobs[index];
+        const bool isOpen = known.state == CueJob::State::Waiting ||
+                known.state == CueJob::State::Ready;
+        const bool isSameFile = known.path == request.path;
+        if (isOpen && !isSameFile && isWanted(known)) {
+            // The same sound is in the queue already. As everywhere, a copy gets none.
+            closeRequest(request.path, CueRequest::Outcome::Handled);
+            return false;
+        }
+        const bool isCurrent = known.relativePath == entry->relativePath &&
+                known.rulesId == CueResult::kRulesId;
+        if (isOpen && isSameFile && isCurrent) {
+            known.trackId = request.trackId;
+            storeJob(known);
+            if (known.state == CueJob::State::Ready) {
+                emit marksReady();
+            }
+            return true;
+        }
+        const bool wasTested = !known.message.startsWith(kPresetMessageStart);
+        if (known.state == CueJob::State::Nothing && isCurrent && wasTested == isTested &&
+                request.repeat == CueRequest::Repeat::No) {
+            // The same rules find the same.
+            closeRequest(request.path,
+                    isTested ? CueRequest::Outcome::Nothing : CueRequest::Outcome::Untested);
+            return false;
+        }
+        removeJobAt(index);
+        if (!isSameFile) {
+            emit statusChanged({{known.path, CueStatus()}});
+        }
+    }
+    CueJob job = makeJob(*binding, *entry, request.trackId);
+    job.isByRequest = true;
+    storeJob(job);
+    if (job.state == CueJob::State::Nothing) {
+        closeRequest(request.path, CueRequest::Outcome::Untested);
+        return false;
     }
     return true;
 }
@@ -340,7 +709,7 @@ void CueRunner::storeJob(const CueJob& job) {
     }
     // If this fails, the result is gone with this session, no more.
     CueJobStore::insertOrReplace(cacheDatabase(), job);
-    emit statusChanged({{job.path, statusOf(job)}});
+    emit statusChanged({{job.path, statusOfJob(job)}});
 }
 
 void CueRunner::removeJobAt(int index) {
@@ -349,17 +718,48 @@ void CueRunner::removeJobAt(int index) {
     CueJobStore::remove(cacheDatabase(), job.fingerprint);
 }
 
-void CueRunner::dropJob(const QString& fingerprint) {
+void CueRunner::dropJob(
+        const QString& fingerprint, std::optional<CueRequest::Outcome> outcome) {
     DEBUG_ASSERT(isOnThread());
     const int index = jobIndex(fingerprint);
     if (index < 0) {
         return;
     }
     const QString path = m_jobs[index].path;
+    if (outcome) {
+        closeRequest(path, *outcome);
+    }
     removeJobAt(index);
     const auto decision = m_decisions.find(fingerprint, path);
     emit statusChanged({{path,
             decision && decision->id != 0 ? statusOf(*decision) : CueStatus()}});
+    // Its stems may have been made again.
+    requeueRequest(path);
+}
+
+// static
+CueJob CueRunner::makeJob(const StemCacheBinding& binding,
+        const StemCacheEntry& entry,
+        TrackId trackId) {
+    CueJob job;
+    job.fingerprint = binding.fingerprint2;
+    if (entry.hasFingerprint2() && entry.fingerprint2 == binding.fingerprint2) {
+        job.decoder = entry.fingerprint2Decoder;
+    }
+    job.cacheKey = entry.cacheKey;
+    job.relativePath = entry.relativePath;
+    job.path = binding.canonicalPath;
+    job.sizeBytes = binding.sourceSizeBytes;
+    job.mtimeUtc = binding.sourceMtimeUtc;
+    job.trackId = trackId;
+    job.sampleRate = entry.sampleRate;
+    job.frames = entry.frameLength;
+    job.rulesId = CueResult::kRulesId;
+    if (!isTestedPreset(entry)) {
+        job.state = CueJob::State::Nothing;
+        job.message = kPresetMessage.arg(entry.preset);
+    }
+    return job;
 }
 
 void CueRunner::enter(TrackId trackId, const QString& cacheKey) {
@@ -378,33 +778,25 @@ void CueRunner::enter(TrackId trackId, const QString& cacheKey) {
             continue;
         }
         const int index = jobIndex(binding.fingerprint2);
+        QString replacedPath;
         if (index >= 0) {
+            replacedPath = m_jobs[index].path;
             removeJobAt(index);
         }
         const auto decision = m_decisions.find(binding.fingerprint2, binding.canonicalPath);
-        if (decision && decision->id != 0) {
+        if (decision && isHandled(*decision, binding.canonicalPath)) {
             kLogger.info() << "Track" << trackId << "was handled, no new cue points";
+            requeueRequest(replacedPath);
             continue;
         }
-        CueJob job;
-        job.fingerprint = binding.fingerprint2;
-        if (entry->hasFingerprint2() && entry->fingerprint2 == binding.fingerprint2) {
-            job.decoder = entry->fingerprint2Decoder;
-        }
-        job.cacheKey = cacheKey;
-        job.relativePath = entry->relativePath;
-        job.path = binding.canonicalPath;
-        job.sizeBytes = binding.sourceSizeBytes;
-        job.mtimeUtc = binding.sourceMtimeUtc;
-        job.trackId = trackId;
-        job.sampleRate = entry->sampleRate;
-        job.frames = entry->frameLength;
-        job.rulesId = CueResult::kRulesId;
-        if (!isPresetTested(entry->preset)) {
-            job.state = CueJob::State::Nothing;
-            job.message = QStringLiteral("preset %1").arg(entry->preset);
-        }
+        const CueJob job = makeJob(binding, *entry, trackId);
         storeJob(job);
+        if (job.state == CueJob::State::Nothing) {
+            closeRequest(job.path, CueRequest::Outcome::Untested);
+        }
+        if (replacedPath != job.path) {
+            requeueRequest(replacedPath);
+        }
     }
 }
 
@@ -418,6 +810,15 @@ void CueRunner::followMove(CueJob* pJob) {
     for (const auto& binding : bindings) {
         if (binding.isVerified() && binding.fingerprint2 == pJob->fingerprint) {
             emit statusChanged({{pJob->path, CueStatus()}});
+            if (m_requests.contains(pJob->path)) {
+                CueRequest request = m_requests.take(pJob->path);
+                CueRequestStore::remove(cacheDatabase(), request.path);
+                if (!m_requests.contains(binding.canonicalPath)) {
+                    request.path = binding.canonicalPath;
+                    request.trackId = binding.trackId;
+                    storeRequest(request);
+                }
+            }
             pJob->path = binding.canonicalPath;
             pJob->sizeBytes = binding.sourceSizeBytes;
             pJob->mtimeUtc = binding.sourceMtimeUtc;
@@ -428,10 +829,11 @@ void CueRunner::followMove(CueJob* pJob) {
     }
 }
 
-int CueRunner::nextWaiting() {
+int CueRunner::nextWaiting(TurnScope scope) {
     const auto& pIndex = m_pCacheManager->index();
     for (int i = 0; i < m_jobs.size();) {
-        if (m_jobs[i].state != CueJob::State::Waiting) {
+        if (m_jobs[i].state != CueJob::State::Waiting || !isWanted(m_jobs[i]) ||
+                (scope == TurnScope::NewStems && m_jobs[i].isByRequest)) {
             ++i;
             continue;
         }
@@ -469,20 +871,25 @@ int CueRunner::nextWaiting() {
             }
             return i;
         }
+        if (entry->corrupted && isOpenRequest(job.path)) {
+            // That does not get better. Otherwise the request would never end.
+            dropJob(job.fingerprint, CueRequest::Outcome::NoStems);
+            continue;
+        }
         // The disk is away, or the check of the stems is not done: wait.
         ++i;
     }
     return -1;
 }
 
-CueRunner::TurnResult CueRunner::takeTurn(int turnId) {
+CueRunner::TurnResult CueRunner::takeTurn(int turnId, TurnScope scope) {
     if (isTurnOver(turnId)) {
         return TurnResult::Interrupted;
     }
     if (!m_usesJobs) {
         return TurnResult::NothingToDo;
     }
-    const int index = nextWaiting();
+    const int index = nextWaiting(scope);
     if (index < 0) {
         return TurnResult::NothingToDo;
     }
@@ -492,7 +899,8 @@ CueRunner::TurnResult CueRunner::takeTurn(int turnId) {
     const auto lease = pIndex->acquireLease(job.cacheKey);
     const auto entry = pIndex->entry(job.cacheKey);
     if (!lease || !entry || entry->relativePath != job.relativePath) {
-        return TurnResult::NothingToDo;
+        // The next turn drops the job. Not NothingToDo: others may wait.
+        return TurnResult::Analysed;
     }
     CueExpectation expected;
     expected.sampleRate = entry->sampleRate;
@@ -530,6 +938,7 @@ CueRunner::TurnResult CueRunner::takeTurn(int turnId) {
         done.message = run.answer.message;
         ++done.attempts;
         storeJob(done);
+        closeRequest(done.path, CueRequest::Outcome::Failed);
         return TurnResult::Analysed;
     }
     done.result = run.answer.result;
@@ -541,7 +950,12 @@ CueRunner::TurnResult CueRunner::takeTurn(int turnId) {
                    << done.result.drop.value_or(-1) << done.result.reasonDrop;
     storeJob(done);
     if (done.state == CueJob::State::Ready) {
+        if (isOpenRequest(done.path)) {
+            emitRequest();
+        }
         emit marksReady();
+    } else {
+        closeRequest(done.path, CueRequest::Outcome::Nothing);
     }
     return TurnResult::Analysed;
 }
@@ -746,7 +1160,7 @@ std::optional<CueJob> CueRunner::nextCandidate() {
     }
     // Each step either removes the job, changes its state or defers it, or goes on.
     for (int i = 0; i < m_jobs.size() && !m_stopping.load();) {
-        if (m_jobs[i].state != CueJob::State::Ready ||
+        if (m_jobs[i].state != CueJob::State::Ready || !isWanted(m_jobs[i]) ||
                 m_deferred.contains(m_jobs[i].fingerprint)) {
             ++i;
             continue;
@@ -757,15 +1171,16 @@ std::optional<CueJob> CueRunner::nextCandidate() {
         if (!decision) {
             return std::nullopt;
         }
-        if (decision->id != 0) {
-            dropJob(job.fingerprint);
+        if (isHandled(*decision, job.path)) {
+            dropJob(job.fingerprint, outcomeOf(*decision));
             continue;
         }
         const FileCheck file = checkFile(&job);
         if (file == FileCheck::Other) {
             kLogger.info() << "The file of track" << job.trackId
                            << "sounds different now, no cue points";
-            dropJob(job.fingerprint);
+            // They are the stems of another sound.
+            dropJob(job.fingerprint, CueRequest::Outcome::NoStems);
             continue;
         }
         const TagCheck tags =
@@ -783,8 +1198,10 @@ std::optional<CueJob> CueRunner::nextCandidate() {
             job.state = CueJob::State::Nothing;
             job.message = QStringLiteral("serato");
             storeJob(job);
+            closeRequest(job.path, CueRequest::Outcome::Nothing);
             continue;
         }
+        job.isRequested = isOpenRequest(job.path);
         return job;
     }
     return std::nullopt;
@@ -797,7 +1214,9 @@ bool CueRunner::isFileUnchanged(const CueJob& job) {
 
 void CueRunner::defer(const QString& fingerprint) {
     DEBUG_ASSERT(isOnThread());
-    m_deferred.insert(fingerprint);
+    if (jobIndex(fingerprint) >= 0) {
+        m_deferred.insert(fingerprint);
+    }
 }
 
 void CueRunner::clearDeferred() {
@@ -817,12 +1236,14 @@ qint64 CueRunner::storeWritten(const CueDecision& decision) {
     return m_unconfirmedId;
 }
 
-void CueRunner::confirmWritten(qint64 id, const QString& fingerprint) {
+void CueRunner::confirmWritten(qint64 id, const CueJob& job) {
     DEBUG_ASSERT(isOnThread());
     if (m_unconfirmedId == id) {
         m_unconfirmedId = 0;
     }
-    dropJob(fingerprint);
+    // The job may be gone, if the DJ has stopped the request at this moment.
+    closeRequest(job.path, CueRequest::Outcome::Written);
+    dropJob(job.fingerprint);
 }
 
 void CueRunner::takeBack(qint64 id) {
@@ -849,7 +1270,7 @@ void CueRunner::storeOwnCues(const CueJob& job) {
         emit decisionsChanged(DecisionFile::State::Unusable);
         return;
     }
-    dropJob(job.fingerprint);
+    dropJob(job.fingerprint, CueRequest::Outcome::OwnCues);
 }
 
 std::optional<CueDecision> CueRunner::findDecision(

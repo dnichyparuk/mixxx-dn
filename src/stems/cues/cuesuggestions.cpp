@@ -3,11 +3,17 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QLocale>
+#include <QSet>
+#include <QStringList>
+#include <algorithm>
+#include <utility>
 
 #include "library/library_prefs.h"
 #include "moc_cuesuggestions.cpp"
 #include "stems/cache/stemcachemanager.h"
 #include "stems/stemsettings.h"
+#include "track/steminfoimporter.h"
 #include "track/track.h"
 #include "util/assert.h"
 #include "util/logger.h"
@@ -17,6 +23,8 @@ namespace mixxx::stems {
 namespace {
 
 const Logger kLogger("CueSuggestions");
+
+using Outcome = CueRequest::Outcome;
 
 /// The reasons of the program, see docs/stems/features/auto-cues.md.
 QString reasonText(const QString& reason) {
@@ -82,6 +90,17 @@ CueSuggestions::CueSuggestions(UserSettingsPointer pConfig,
             this,
             &CueSuggestions::onDecisionsChanged);
     connect(m_pRunner.get(), &CueRunner::statusChanged, this, &CueSuggestions::onStatusChanged);
+    qRegisterMetaType<CueRequestSummary>("mixxx::stems::CueRequestSummary");
+    connect(m_pRunner.get(), &CueRunner::requestChanged, this, &CueSuggestions::onRequestChanged);
+    connect(m_pRunner.get(), &CueRunner::requestEntered, this, [this]() {
+        expectWork();
+        updateTurn();
+    });
+    connect(m_pRunner.get(),
+            &CueRunner::checkWanted,
+            this,
+            &CueSuggestions::stemCheckWanted);
+    loadRequestState();
     m_retryTimer.setSingleShot(true);
     connect(&m_retryTimer, &QTimer::timeout, this, &CueSuggestions::retryDeferred);
 }
@@ -138,14 +157,17 @@ void CueSuggestions::applySettings() {
             m_pConfig->getValue(settings::kSuggestCues, settings::kSuggestCuesDefault);
     const bool changed = enabled != m_enabled;
     m_enabled = enabled;
-    if (m_enabled && m_pCacheManager->isOpen()) {
-        startRunner();
-        const bool wasMade = m_pConfig->getValue(settings::kSuggestCuesStoreCreated, false);
+    m_pRunner->setAutomatic(enabled);
+    if (!m_enabled) {
+        m_mayHaveNewStems = false;
+        if (changed && m_turnId != 0) {
+            // Perhaps not for a request. What was asked for gets its turn again.
+            m_pRunner->endTurn();
+        }
+    }
+    if (isActive() && m_pCacheManager->isOpen()) {
         // Again at every Apply: the DJ may have made room on the disk.
-        m_pRunner->post([this, wasMade]() {
-            m_pRunner->openDecisions(wasMade, true);
-            m_pRunner->useJobs();
-        });
+        openRunner();
         expectWork();
         marksMayBeReady();
     }
@@ -157,6 +179,15 @@ void CueSuggestions::applySettings() {
             emit statusChanged(it.key());
         }
     }
+}
+
+void CueSuggestions::openRunner() {
+    startRunner();
+    const bool wasMade = m_pConfig->getValue(settings::kSuggestCuesStoreCreated, false);
+    m_pRunner->post([this, wasMade, wasStopped = m_wasStopped]() {
+        m_pRunner->openDecisions(wasMade, true);
+        m_pRunner->useJobs(wasStopped);
+    });
 }
 
 void CueSuggestions::setTools(const CueTools& tools) {
@@ -188,29 +219,42 @@ void CueSuggestions::onStemJobsChanged() {
 }
 
 void CueSuggestions::onStemsCommitted(TrackId trackId, const QString& cacheKey) {
-    if (!m_enabled || !isRunnerUsable()) {
+    if (!isActive() || !isRunnerUsable()) {
         return;
     }
-    m_pRunner->post([this, trackId, cacheKey]() {
-        m_pRunner->enter(trackId, cacheKey);
+    m_pRunner->post([this, trackId, cacheKey, isEnabled = m_enabled]() {
+        if (isEnabled) {
+            m_pRunner->enter(trackId, cacheKey);
+        }
+        // New stems need no check.
+        m_pRunner->retryUnchecked(trackId);
     });
     expectWork();
-    updateTurn();
+    if (m_enabled) {
+        updateTurn();
+    }
+    // Otherwise perhaps for a track of the request, and the next stem job goes first.
 }
 
-void CueSuggestions::onStemsVerified() {
+void CueSuggestions::onStemsVerified(TrackId trackId) {
+    if (hasOpenRequest() && isRunnerUsable()) {
+        m_pRunner->post([this, trackId]() {
+            m_pRunner->retryUnchecked(trackId);
+        });
+    }
     expectWork();
     updateTurn();
 }
 
 void CueSuggestions::expectWork() {
-    m_mayHaveWork = true;
+    m_mayHaveNewStems = m_enabled;
+    m_mayHaveRequested = hasOpenRequest();
     // A turn may just have ended without work, and we have not heard of it yet.
     m_hasNewWork = true;
 }
 
 bool CueSuggestions::mayAnalyse() const {
-    return m_enabled && isRunnerUsable() && m_decisions == DecisionFile::State::Ok &&
+    return isActive() && isRunnerUsable() && m_decisions == DecisionFile::State::Ok &&
             !m_deckPlaying && m_hasTools && m_unavailable.isEmpty() && !m_isStemJobRunning();
 }
 
@@ -218,7 +262,8 @@ bool CueSuggestions::mayStartBatchJob() const {
     if (!mayAnalyse()) {
         return true;
     }
-    return m_turnId == 0 && (m_hadTurn || !m_mayHaveWork);
+    // Not for a request: its stems are old ones, and stem jobs go before it.
+    return m_turnId == 0 && (m_hadTurn || !m_mayHaveNewStems);
 }
 
 void CueSuggestions::updateTurn() {
@@ -227,16 +272,18 @@ void CueSuggestions::updateTurn() {
             // turnEnded() follows.
             m_pRunner->endTurn();
         }
-        if (m_turnId != 0 || m_enabled) {
+        if (m_turnId != 0 || isActive()) {
             emit batchGateChanged();
         }
         return;
     }
-    if (m_turnId == 0 && m_mayHaveWork) {
+    if (m_turnId == 0 && (m_mayHaveNewStems || m_mayHaveRequested)) {
         m_turnId = ++m_lastTurnId;
+        m_turnScope = m_mayHaveNewStems ? CueRunner::TurnScope::NewStems
+                                        : CueRunner::TurnScope::All;
         m_hasNewWork = false;
         m_hasNewTools = false;
-        m_pRunner->grantTurn(m_turnId);
+        m_pRunner->grantTurn(m_turnId, m_turnScope);
     }
 }
 
@@ -251,7 +298,10 @@ void CueSuggestions::onTurnEnded(int turnId, CueRunner::TurnResult result) {
         break;
     case CueRunner::TurnResult::NothingToDo:
     case CueRunner::TurnResult::Unavailable:
-        m_mayHaveWork = m_hasNewWork;
+        if (m_turnScope == CueRunner::TurnScope::All) {
+            m_mayHaveRequested = m_hasNewWork && hasOpenRequest();
+        }
+        m_mayHaveNewStems = m_hasNewWork && m_enabled;
         break;
     case CueRunner::TurnResult::Interrupted:
         break;
@@ -288,8 +338,17 @@ bool CueSuggestions::isSeratoExportOn() const {
 }
 
 bool CueSuggestions::mayWrite() const {
-    return m_enabled && m_pWriter && isRunnerUsable() && !m_deckPlaying &&
+    return isActive() && m_pWriter && isRunnerUsable() && !m_deckPlaying &&
             m_decisions == DecisionFile::State::Ok && !isSeratoExportOn();
+}
+
+bool CueSuggestions::mayWrite(const CueJob& job) const {
+    // Switched off or stopped since the runner has offered it. A request that is open now
+    // may be another one.
+    if (!mayWrite() || (m_stoppedWhileWriting && job.isByRequest)) {
+        return false;
+    }
+    return m_enabled || (job.isRequested && hasOpenRequest() && !m_stoppedWhileWriting);
 }
 
 void CueSuggestions::marksMayBeReady() {
@@ -307,6 +366,7 @@ void CueSuggestions::writeNext() {
         return;
     }
     m_mayHaveMarks = false;
+    m_stoppedWhileWriting = false;
     m_writing = true;
     const bool posted = m_pRunner->postLong([this]() {
         const auto job = m_pRunner->nextCandidate();
@@ -337,7 +397,7 @@ void CueSuggestions::onCandidate(const std::optional<CueJob>& job, bool hasDefer
     }
     // There may be more.
     m_mayHaveMarks = true;
-    if (!mayWrite()) {
+    if (!mayWrite(*job)) {
         finishWriting();
         return;
     }
@@ -374,7 +434,7 @@ void CueSuggestions::settle(const CueJob& job, CueWriter::Verdict verdict) {
         kLogger.info() << "The library has no track" << job.trackId
                        << "with the file of these cue points";
         m_pRunner->post([this, fingerprint = job.fingerprint]() {
-            m_pRunner->dropJob(fingerprint);
+            m_pRunner->dropJob(fingerprint, Outcome::Missing);
         });
         break;
     case CueWriter::Verdict::OwnCues:
@@ -403,7 +463,7 @@ void CueSuggestions::onStored(const CueJob& job, qint64 id, bool isFileUnchanged
         finishWriting();
     };
     // 1, 3, 5, 6 and 7 once more: time has passed.
-    if (!mayWrite() || !isFileUnchanged) {
+    if (!mayWrite(job) || !isFileUnchanged) {
         takeBack(CueWriter::Verdict::Later);
         return;
     }
@@ -414,8 +474,8 @@ void CueSuggestions::onStored(const CueJob& job, qint64 id, bool isFileUnchanged
     }
     switch (m_pWriter->write(m_offer.pTrack, m_offer.decision)) {
     case CueWriter::Result::Written:
-        m_pRunner->post([this, id, fingerprint = job.fingerprint]() {
-            m_pRunner->confirmWritten(id, fingerprint);
+        m_pRunner->post([this, id, job]() {
+            m_pRunner->confirmWritten(id, job);
         });
         finishWriting();
         return;
@@ -433,7 +493,7 @@ void CueSuggestions::onStored(const CueJob& job, qint64 id, bool isFileUnchanged
 }
 
 void CueSuggestions::scheduleRetry() {
-    if (!m_enabled || m_shutDown || m_retryTimer.isActive()) {
+    if (!isActive() || m_shutDown || m_retryTimer.isActive()) {
         return;
     }
     m_retryTimer.start(m_retryMillis);
@@ -441,7 +501,7 @@ void CueSuggestions::scheduleRetry() {
 }
 
 void CueSuggestions::retryDeferred() {
-    if (!m_enabled || !isRunnerUsable()) {
+    if (!isActive() || !isRunnerUsable()) {
         return;
     }
     m_retryTimer.stop();
@@ -462,7 +522,7 @@ void CueSuggestions::onPlayerTrackChanged(TrackId trackId) {
             return;
         }
         m_recentlyInPlayer.erase(it);
-        if (m_enabled && !m_deckPlaying) {
+        if (isActive() && !m_deckPlaying) {
             m_retryMillis = kRetryMillis;
             retryDeferred();
         }
@@ -470,9 +530,14 @@ void CueSuggestions::onPlayerTrackChanged(TrackId trackId) {
 }
 
 CueSuggestions::Problem CueSuggestions::problem() const {
-    if (!m_enabled) {
-        return Problem::None;
+    if (!isActive() && m_decisions == DecisionFile::State::Lost) {
+        // A request has found it. It cannot be made again before "Start again".
+        return Problem::DecisionsLost;
     }
+    return isActive() ? findProblem() : Problem::None;
+}
+
+CueSuggestions::Problem CueSuggestions::findProblem() const {
     if (!m_pCacheManager->isOpen()) {
         return Problem::CacheNotOpen;
     }
@@ -495,9 +560,19 @@ CueSuggestions::Problem CueSuggestions::problem() const {
     return isSeratoExportOn() ? Problem::SeratoExport : Problem::None;
 }
 
+CueSuggestions::Problem CueSuggestions::requestProblem() const {
+    const Problem problem = findProblem();
+    // A request opens the file of decisions, or tries again.
+    return problem == Problem::DecisionsUnusable ? Problem::None : problem;
+}
+
 QString CueSuggestions::problemText() const {
+    return textOf(problem());
+}
+
+QString CueSuggestions::textOf(Problem problem) const {
     const QString fileName = CueDecisionStore::kFileName;
-    switch (problem()) {
+    switch (problem) {
     case Problem::None:
         break;
     case Problem::CacheNotOpen:
@@ -545,7 +620,8 @@ CueStatus CueSuggestions::status(const QString& canonicalPath) const {
     const CueStatus status = m_status.value(canonicalPath);
     const bool isOpen = status.state == CueStatus::State::Waiting ||
             status.state == CueStatus::State::Ready;
-    return isOpen && !m_enabled ? CueStatus() : status;
+    const bool goesOn = m_enabled || (status.isRequested && hasOpenRequest());
+    return isOpen && !goesOn ? CueStatus() : status;
 }
 
 // static
@@ -568,7 +644,9 @@ QString CueSuggestions::statusText(const CueStatus& status) {
             return tr("Suggested cues: none, the Serato tags of the file are damaged");
         }
         if (!status.message.isEmpty()) {
-            return tr("Suggested cues: none, not tested with the model of these stems");
+            return tr(
+                    "Suggested cues: none, not tested with the model of these stems. Clear "
+                    "\"Model override\" in Preferences > Stems, then Regenerate Stems");
         }
         return tr("Suggested cues: none (%1)")
                 .arg(reasonText(status.reasonDrop.isEmpty() ? status.reasonBass
@@ -582,6 +660,178 @@ QString CueSuggestions::statusText(const CueStatus& status) {
     return status.hasBass
             ? tr("Suggested cues: bass only (%1)").arg(reasonText(status.reasonDrop))
             : tr("Suggested cues: drop only (%1)").arg(reasonText(status.reasonBass));
+}
+
+void CueSuggestions::suggestForTracks(const QList<TrackRef>& tracks) {
+    if (!m_started || m_shutDown || !m_pWriter || requestProblem() != Problem::None) {
+        return;
+    }
+    QList<CueRequest> requests;
+    QSet<QString> paths;
+    for (const auto& track : tracks) {
+        CueRequest request;
+        request.trackId = track.getId();
+        // The menu has looked at the files already.
+        request.path = track.hasCanonicalLocation() ? track.getCanonicalLocation()
+                                                    : track.getLocation();
+        if (request.path.isEmpty() || paths.contains(request.path)) {
+            // A playlist may hold a track twice.
+            continue;
+        }
+        paths.insert(request.path);
+        if (!request.trackId.isValid() || !track.hasCanonicalLocation()) {
+            request.outcome = Outcome::Missing;
+        } else if (StemInfoImporter::hasStemFileExtension(track.getLocation())) {
+            request.outcome = Outcome::NoStems;
+        }
+        requests.append(request);
+    }
+    if (requests.isEmpty()) {
+        return;
+    }
+    if (requests.size() == 1 && requests.first().outcome == Outcome::Open) {
+        // Asked for on purpose, so also if it was handled before. Not if it has cues:
+        // they are ours or those of the DJ.
+        if (const auto pTrack = m_pWriter->open(requests.first().trackId)) {
+            requests.first().repeat = CueWriter::hasOwnCues(pTrack)
+                    ? CueRequest::Repeat::HasCues
+                    : CueRequest::Repeat::Yes;
+        }
+    }
+    kLogger.info() << "Cue points were asked for:" << requests.size() << "track(s)";
+    // Counted exactly by the runner.
+    if (!hasOpenRequest()) {
+        m_request = CueRequestSummary();
+    }
+    m_request.id = ++m_lastRequestId;
+    m_request.counts[static_cast<std::size_t>(Outcome::Open)] +=
+            static_cast<int>(requests.size());
+    m_requestDate = QDateTime::currentDateTime();
+    storeRequestState(true);
+    openRunner();
+    m_wasStopped = false;
+    m_pRunner->post([this, id = m_lastRequestId, requests]() {
+        m_pRunner->request(id, requests);
+    });
+    emit requestChanged();
+    emit problemChanged();
+}
+
+void CueSuggestions::stopRequest() {
+    if (m_shutDown || !hasOpenRequest()) {
+        return;
+    }
+    kLogger.info() << "Stopped the request for cue points";
+    // At once: nothing more is written.
+    auto& counts = m_request.counts;
+    counts[static_cast<std::size_t>(Outcome::Stopped)] +=
+            std::exchange(counts[static_cast<std::size_t>(Outcome::Open)], 0);
+    m_request.found = 0;
+    m_request.unchecked = 0;
+    m_wasStopped = true;
+    m_stoppedWhileWriting = m_writing;
+    m_request.id = ++m_lastRequestId;
+    storeRequestState(true);
+    if (m_turnId != 0) {
+        m_pRunner->endTurn();
+    }
+    if (isRunnerUsable()) {
+        m_pRunner->post([this, id = m_lastRequestId]() {
+            m_pRunner->stopRequest(id);
+        });
+    }
+    expectWork();
+    updateTurn();
+    emit requestChanged();
+    emit problemChanged();
+}
+
+void CueSuggestions::onRequestChanged(const CueRequestSummary& summary) {
+    if (m_shutDown || summary.id < m_lastRequestId) {
+        return;
+    }
+    const bool wasOpen = hasOpenRequest();
+    if (summary.total() == 0 && !wasOpen) {
+        // None, or the cache is another one. The result of then is still true.
+        return;
+    }
+    m_request = summary;
+    const bool hasEnded = wasOpen && !hasOpenRequest();
+    if (!m_requestDate.isValid()) {
+        m_requestDate = QDateTime::currentDateTime();
+    }
+    storeRequestState(hasEnded);
+    emit requestChanged();
+    if (hasEnded) {
+        kLogger.info() << requestText();
+        emit problemChanged();
+        updateTurn();
+        emit batchGateChanged();
+    }
+}
+
+void CueSuggestions::storeRequestState(bool saveNow) {
+    QStringList parts{QString::number(m_requestDate.toMSecsSinceEpoch())};
+    for (const int count : m_request.counts) {
+        parts.append(QString::number(count));
+    }
+    m_pConfig->setValue(settings::kSuggestCuesRequest,
+            m_request.total() > 0 ? parts.join(QChar(' ')) : QString());
+    if (saveNow) {
+        // Otherwise a crash would lose an open request while the setting is off.
+        m_pConfig->save();
+    }
+}
+
+void CueSuggestions::loadRequestState() {
+    const QStringList parts = m_pConfig->getValueString(settings::kSuggestCuesRequest)
+                                      .split(QChar(' '), Qt::SkipEmptyParts);
+    if (parts.size() != CueRequest::kOutcomes + 1) {
+        return;
+    }
+    m_requestDate = QDateTime::fromMSecsSinceEpoch(parts.first().toLongLong());
+    for (int i = 0; i < CueRequest::kOutcomes; ++i) {
+        m_request.counts[static_cast<std::size_t>(i)] = std::max(0, parts[i + 1].toInt());
+    }
+    m_wasStopped = !hasOpenRequest() && m_request.count(Outcome::Stopped) > 0;
+}
+
+QString CueSuggestions::requestText() const {
+    if (m_request.total() == 0) {
+        return QString();
+    }
+    QStringList parts;
+    const auto add = [&parts](int count, const QString& text) {
+        if (count > 0) {
+            parts.append(text.arg(count));
+        }
+    };
+    add(m_request.count(Outcome::Written), tr("%1 written"));
+    add(m_request.count(Outcome::Nothing), tr("%1 nothing found"));
+    add(m_request.count(Outcome::OwnCues), tr("%1 with own cues"));
+    add(m_request.count(Outcome::Handled), tr("%1 already handled"));
+    add(m_request.count(Outcome::Removed),
+            tr("%1 left out because you have removed their suggestions"));
+    add(m_request.count(Outcome::NoStems), tr("%1 without cached stems"));
+    add(m_request.count(Outcome::Untested),
+            tr("%1 with stems of a model that was not tested for this (clear \"Model "
+               "override\" in Preferences > Stems, then Regenerate Stems)"));
+    add(m_request.count(Outcome::Missing), tr("%1 not found"));
+    add(m_request.count(Outcome::Failed), tr("%1 failed"));
+    add(m_request.count(Outcome::Stopped), tr("%1 stopped"));
+    add(m_request.open() - m_request.found - m_request.unchecked,
+            tr("%1 waiting for the search"));
+    add(m_request.unchecked, tr("%1 waiting for the check of their stems"));
+    add(m_request.found, tr("%1 found, waiting until no deck plays and they are not loaded"));
+    //: %1 is a date with time, %2 a list such as "41 written, 4 nothing found"
+    QString text = tr("Suggest Cue Points, %1. %n track(s): %2.", nullptr, m_request.total())
+                           .arg(QLocale().toString(m_requestDate, QLocale::ShortFormat),
+                                   parts.join(QStringLiteral(", ")));
+    if (hasOpenRequest()) {
+        text += QChar(' ') +
+                tr("It pauses while a deck plays and goes on after a restart.");
+    }
+    return text;
 }
 
 bool CueSuggestions::canRemove() const {
