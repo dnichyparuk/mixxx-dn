@@ -4,7 +4,7 @@
 
 Review of 2026-12-19 at `fc9a45b956`, by a lead agent with a UX agent and an architect agent who worked independently. Faults were found by reading the code; no C++ was run. Marks: **[source]** read in the code, **[measured]** tried with synthetic files, **[calculated]**, **[judgement]**, **[unmeasured]**. Paths are in `src/` unless they say otherwise.
 
-It builds on [auxiliary-database.md](auxiliary-database.md), whose decisions stay (C53 to C55), with [one addition](#one-addition-to-the-accepted-plan). **An independent architect has reviewed this page on the same day:** ready, with small changes. Stages 1 to 3 are being built in `fix/stem-cache-safety`. Options and their pages belong to the review of the settings, `docs/ideas/foundation/settings-organisation.md`.
+It builds on [auxiliary-database.md](auxiliary-database.md), whose decisions stay (C53 to C55), with [one addition](#one-addition-to-the-accepted-plan). **An independent architect has reviewed this page on the same day:** ready, with small changes. Stages 1 to 3 are built and in `develop` (2026-12-20), see [cache-safety.md](../../stems/features/cache-safety.md). Options and their pages belong to the review of the settings, `docs/ideas/foundation/settings-organisation.md`.
 
 ## Result
 
