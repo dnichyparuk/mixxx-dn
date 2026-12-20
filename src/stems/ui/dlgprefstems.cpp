@@ -10,12 +10,14 @@
 #include <optional>
 
 #include "moc_dlgprefstems.cpp"
+#include "stems/cues/cuesuggestions.h"
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/providers/stemtoollocator.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/stemswapowner.h"
 #include "stems/ui/ui_dlgprefstemsdlg.h"
 #include "util/assert.h"
@@ -88,7 +90,15 @@ DlgPrefStems::DlgPrefStems(QWidget* pParent, UserSettingsPointer pConfig)
                 &StemService::generatorToolsChanged,
                 this,
                 &DlgPrefStems::slotToolsChanged);
+        connect(pService->cueSuggestions(),
+                &mixxx::stems::CueSuggestions::problemChanged,
+                this,
+                &DlgPrefStems::showSuggestCuesStatus);
     }
+    connect(m_pUi->suggestCuesStartAgain,
+            &QPushButton::clicked,
+            this,
+            &DlgPrefStems::slotSuggestCuesStartAgain);
 
     setScrollSafeGuardForAllInputWidgets(this);
     populateProviders();
@@ -159,6 +169,9 @@ void DlgPrefStems::slotUpdate() {
             m_pConfig->getValue(StemSwapOwner::kHotSwapAutoConfigKey, false));
     m_pUi->hotSwapAuto->setEnabled(m_pUi->hotSwap->isChecked());
 
+    m_pUi->suggestCues->setChecked(m_pConfig->getValue(
+            mixxx::stems::settings::kSuggestCues, mixxx::stems::settings::kSuggestCuesDefault));
+
     setComboByData(m_pUi->providerCombo,
             m_pConfig->getValue(StemService::kGeneratorProviderConfigKey, kDefaultProvider)
                     .trimmed());
@@ -190,6 +203,24 @@ void DlgPrefStems::slotUpdate() {
     }
     showToolStatus();
     showCacheStatus();
+    showSuggestCuesStatus();
+}
+
+void DlgPrefStems::showSuggestCuesStatus() {
+    using mixxx::stems::CueSuggestions;
+    const auto* pService = StemService::instance();
+    const QString text = pService ? pService->cueSuggestions()->problemText() : QString();
+    m_pUi->suggestCuesStatusLabel->setText(text);
+    m_pUi->suggestCuesStatusLabel->setVisible(!text.isEmpty());
+    m_pUi->suggestCuesStartAgain->setVisible(pService &&
+            pService->cueSuggestions()->problem() == CueSuggestions::Problem::DecisionsLost);
+}
+
+void DlgPrefStems::slotSuggestCuesStartAgain() {
+    auto* pService = StemService::instance();
+    if (pService) {
+        pService->cueSuggestions()->startDecisionsAgain();
+    }
 }
 
 void DlgPrefStems::showCacheStatus() {
@@ -218,6 +249,8 @@ void DlgPrefStems::slotApply() {
     m_pConfig->setValue(EngineBufferStemSwap::kHotSwapConfigKey, m_pUi->hotSwap->isChecked());
     m_pConfig->setValue(StemSwapOwner::kHotSwapAutoConfigKey, m_pUi->hotSwapAuto->isChecked());
     EngineBufferStemSwap::setOriginalsOnStemPath(m_pUi->hotSwap->isChecked());
+    m_pConfig->setValue(
+            mixxx::stems::settings::kSuggestCues, m_pUi->suggestCues->isChecked());
     m_pConfig->set(StemService::kGeneratorProviderConfigKey,
             ConfigValue(m_pUi->providerCombo->currentData().toString()));
     m_pConfig->set(StemService::kGeneratorPresetConfigKey,
@@ -245,6 +278,7 @@ void DlgPrefStems::slotApply() {
         pService->reloadGenerationSettings();
         pService->setEnabled(m_pUi->useCachedStems->isChecked());
     }
+    showSuggestCuesStatus();
 }
 
 void DlgPrefStems::slotResetToDefaults() {
@@ -257,6 +291,7 @@ void DlgPrefStems::slotResetToDefaults() {
     m_pUi->deckCpuJobsDuringPlayback->setChecked(false);
     m_pUi->hotSwap->setChecked(false);
     m_pUi->hotSwapAuto->setChecked(false);
+    m_pUi->suggestCues->setChecked(mixxx::stems::settings::kSuggestCuesDefault);
     setComboByData(m_pUi->providerCombo, kDefaultProvider);
     setComboByData(m_pUi->presetCombo, QString(CliProfile::kPresetDefault));
     setComboByData(m_pUi->deckPresetCombo, QString(CliProfile::kPresetDefault));

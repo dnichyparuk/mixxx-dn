@@ -55,6 +55,8 @@ class StemLibraryStatusAdapter : public QObject {
         StemService::StemWaveformState waveformState = StemService::StemWaveformState::None;
         /// [Stems],use_cached_stems
         bool cacheEnabled = true;
+        /// Line about the suggested cue points, or empty.
+        QString suggestedCues;
         /// For Generating; -1 means indeterminate. Not part of a transition.
         int progressPercent = -1;
 

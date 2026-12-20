@@ -31,6 +31,7 @@ namespace mixxx {
 
 namespace stems {
 
+class CueSuggestions;
 class StemGenerationScheduler;
 class StemGeneratorRegistry;
 class StemToolLocator;
@@ -274,10 +275,25 @@ class StemService : public QObject, public IStemResolver {
     /// that was cancelled for a deck can be queued again. Set by
     /// CoreServices, called on the GUI thread before shutdown() only.
     void setTrackLoader(TrackLookup trackLoader);
+    /// Saves a changed track to the library database and nowhere else, and marks it
+    /// clean. Called on the GUI thread before shutdown() only. Set by CoreServices
+    /// **once the library and the GlobalTrackCache exist**: the automatic cue points
+    /// start with it, and events are processed while Mixxx starts.
+    using TrackSaver = std::function<bool(const TrackPointer&)>;
+    void setTrackSaver(TrackSaver trackSaver);
     /// Deletes stored waveform analyses after an eviction or Delete Cached
     /// Stems (plan 5). Set by CoreServices (see libraryWaveformCleanup());
     /// without it stored waveforms are left alone. Any thread.
     void setWaveformCleanup(WaveformCleanup waveformCleanup);
+
+    /// The automatic cue points. Never null.
+    CueSuggestions* cueSuggestions() const {
+        return m_pCueSuggestions.get();
+    }
+    /// "Remove Suggested Cue Points". Leaves tracks on playing decks out.
+    void removeSuggestedCues(const TrackPointerList& tracks);
+    /// One line for the tooltip of the library, empty if there is nothing to say.
+    QString suggestedCuesText(TrackId trackId) const;
 
     /// What is wrong with the cache, for the user; empty if nothing is. Set by
     /// initialize(). GUI thread.
@@ -453,6 +469,9 @@ class StemService : public QObject, public IStemResolver {
     /// Holds back or releases batch jobs and deck jobs on the CPU from the
     /// play state of the decks.
     void updateAutoPause();
+    /// Gives the automatic cue points what is there by now.
+    void updateCueLibrary();
+    void updateCueTools();
     /// GUI thread: StemGenerationScheduler::stemWaveformDue().
     /// `isShown`: a deck shows the track, after a swap.
     void onStemWaveformDue(TrackId trackId, bool isShown);
@@ -500,6 +519,8 @@ class StemService : public QObject, public IStemResolver {
     /// cache key -> relative path of the file that was reported
     QHash<QString, QString> m_pendingCorrupted;
     TrackLookup m_trackLookup;
+    TrackLookup m_trackLoader;
+    TrackSaver m_trackSaver;
     /// Guarded by m_mutex (set on the GUI thread, used on the worker).
     WaveformCleanup m_waveformCleanup;
 
@@ -513,6 +534,7 @@ class StemService : public QObject, public IStemResolver {
     std::unique_ptr<ControlProxy> m_pNumDecksProxy;
     std::vector<std::unique_ptr<ControlProxy>> m_deckPlayProxies;
     bool m_autoPaused = false;
+    bool m_playersBound = false;
     bool m_shutDown = false;
     /// initialize() failed: off for this session, whatever the settings say.
     bool m_cacheUnavailable = false;
@@ -522,6 +544,7 @@ class StemService : public QObject, public IStemResolver {
     /// eviction, dropped binding): the stored waveform analyses are deleted
     /// on the worker before the next stem waveform job is requested.
     QSet<TrackId> m_stemWaveformResetPending;
+    std::unique_ptr<CueSuggestions> m_pCueSuggestions;
     /// Declared last: destroyed first, while the scheduler still exists.
     std::unique_ptr<StemLibraryStatusAdapter> m_pStatusAdapter;
     /// From bindToPlayers() on.

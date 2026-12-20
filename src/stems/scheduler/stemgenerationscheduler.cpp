@@ -362,7 +362,21 @@ int StemGenerationScheduler::nextDispatchableIndex() const {
             return i;
         }
     }
-    return !m_suspended && batchHead < m_queue.size() ? batchHead : -1;
+    if (m_suspended || batchHead >= m_queue.size()) {
+        return -1;
+    }
+    // Not while a job runs: then the answer is only needed later.
+    const bool isGateOpen = m_runningJob || !m_mayStartBatchJob || m_mayStartBatchJob();
+    return isGateOpen ? batchHead : -1;
+}
+
+void StemGenerationScheduler::setBatchGate(std::function<bool()> mayStartBatchJob) {
+    m_mayStartBatchJob = std::move(mayStartBatchJob);
+    dispatchNext();
+}
+
+void StemGenerationScheduler::batchGateChanged() {
+    dispatchNext();
 }
 
 void StemGenerationScheduler::setGeneratorHold(bool hold) {
@@ -422,6 +436,7 @@ void StemGenerationScheduler::dispatchNext() {
     m_runningJob = RunningJob{
             queued.jobId, queued.trackId, std::move(queued.settings), queued.origin};
     m_runningJob->replacesOldStems = queued.replacesOldStems;
+    emit runningChanged();
 }
 
 void StemGenerationScheduler::requeuePreempted(const RunningJob& job) {
@@ -508,6 +523,7 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
     case StemGeneratorStatus::Succeeded:
         // Recomputes the status from the new binding: Cached.
         setStatus(trackId, StemCacheStatus::State::None, QString());
+        emit stemsCommitted(trackId, result.cacheKey);
         emit trackStemsReady(trackId, ReadyReason::Committed);
         publish(trackId);
         if (!m_pendingPublications.contains(trackId)) {
@@ -539,6 +555,9 @@ void StemGenerationScheduler::slotJobFinished(const StemGenerationJobResult& res
         break;
     }
     dispatchNext();
+    if (!m_runningJob) {
+        emit runningChanged();
+    }
     emitFinishedIfIdle();
 }
 

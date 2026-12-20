@@ -5,6 +5,7 @@
 #include <QApplication>
 
 #include "moc_stemtrackmenuadapter.cpp"
+#include "stems/cues/cuesuggestions.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/providers/stemtoollocator.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
@@ -76,6 +77,13 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
             &QAction::triggered,
             this,
             &StemTrackMenuAdapter::slotExportStems);
+    //: Takes back the hotcues that Mixxx has set by itself
+    m_pRemoveSuggestedCuesAction =
+            make_parented<QAction>(tr("Remove Suggested Cue Points"), this);
+    connect(m_pRemoveSuggestedCuesAction,
+            &QAction::triggered,
+            this,
+            &StemTrackMenuAdapter::slotRemoveSuggestedCues);
     addAction(m_pGenerateAction);
     addAction(m_pRegenerateAction);
     addAction(m_pCancelAction);
@@ -85,6 +93,8 @@ StemTrackMenuAdapter::StemTrackMenuAdapter(
     addSeparator();
     addAction(m_pExportAction);
     addAction(m_pDeleteAction);
+    addAction(m_pRemoveSuggestedCuesAction);
+    m_pRemoveSuggestedCuesAction->setVisible(false);
     for (QAction* pAction : {m_pGenerateAction.get(),
                  m_pRegenerateAction.get(),
                  m_pCancelAction.get(),
@@ -106,6 +116,7 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     bool canUnbypass = false;
     bool canDelete = false;
     bool canExport = false;
+    bool canRemoveCues = false;
     QString toolsMissing;
     StemService* const pService = StemService::instance();
     if (pService) {
@@ -117,6 +128,7 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
         }
         // A tool that was installed meanwhile shows at the next opening.
         pService->toolLocator()->refreshIfMissing(kToolRecheckMillis);
+        canRemoveCues = pService->cueSuggestions()->canRemove();
         for (const auto& trackRef : trackRefs) {
             const TrackId trackId = trackRef.getId();
             // OQ-4: no stem cache without a TrackId.
@@ -149,6 +161,8 @@ void StemTrackMenuAdapter::updateForTracks(const QList<TrackRef>& trackRefs) {
     m_pUseCachedStemsAction->setEnabled(canUnbypass);
     m_pExportAction->setEnabled(canExport);
     m_pDeleteAction->setEnabled(canDelete);
+    m_pRemoveSuggestedCuesAction->setVisible(canRemoveCues);
+    m_pRemoveSuggestedCuesAction->setEnabled(canRemoveCues && !trackRefs.isEmpty());
     setEnabled(pService != nullptr);
 }
 
@@ -219,6 +233,14 @@ void StemTrackMenuAdapter::slotExportStems() {
     }
     // The leases are taken now, at the click.
     showStemExport(QApplication::activeWindow(), pService->planExport(m_trackPointersProvider()));
+}
+
+void StemTrackMenuAdapter::slotRemoveSuggestedCues() {
+    StemService* const pService = StemService::instance();
+    if (!pService || !m_trackPointersProvider) {
+        return;
+    }
+    pService->removeSuggestedCues(m_trackPointersProvider());
 }
 
 void StemTrackMenuAdapter::slotLoadOriginal() {

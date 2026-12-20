@@ -9,6 +9,7 @@ if(STEM_CACHE)
   endif()
   target_compile_definitions(mixxx-lib PUBLIC __STEM_CACHE__)
   include(src/util/audiofingerprint.cmake)
+  include(src/util/decisionfile.cmake)
 
   # Each work area owns exactly one list below.
   set(
@@ -61,6 +62,23 @@ if(STEM_CACHE)
     src/stems/stemswapowner.cpp
     src/stems/scheduler/stemreverifier.cpp
   )
+  # Automatic cue points, see docs/stems/features/auto-cues-engine.md.
+  set(
+    STEM_CACHE_CUES_SOURCES
+    src/stems/cues/cueresult.cpp
+    src/stems/cues/cuerunner.cpp
+    src/stems/cues/cuestore.cpp
+    src/stems/cues/cuesuggestions.cpp
+    src/stems/cues/cuewriter.cpp
+  )
+  set(
+    STEM_CACHE_CUES_TEST_SOURCES
+    src/test/stems/cueresult_test.cpp
+    src/test/stems/cuestore_test.cpp
+    src/test/stems/cuerunner_test.cpp
+    src/test/stems/cuewriter_test.cpp
+    src/test/stems/cuesuggestions_test.cpp
+  )
   set(
     STEM_CACHE_TEST_SOURCES
     src/test/stems/cliprofile_test.cpp
@@ -109,12 +127,27 @@ if(STEM_CACHE)
       ${STEM_CACHE_PROCESS_SOURCES}
       ${STEM_CACHE_SCHED_SOURCES}
       ${STEM_CACHE_UI_SOURCES}
+      ${STEM_CACHE_CUES_SOURCES}
   )
   target_sources(mixxx-lib PRIVATE ${STEM_CACHE_TOOLS_SOURCES})
   # The wrapper of the Mixxx Demucs profile, found next to the resources.
-  install(FILES tools/stems/mixxx_stem_cli.py DESTINATION "${MIXXX_INSTALL_DATADIR}/tools/stems")
+  # The other two find the cue points.
+  foreach(STEM_CACHE_SCRIPT mixxx_stem_cli.py mixxx_cue_cli.py cue_rules.py)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/stems/${STEM_CACHE_SCRIPT}")
+      install(
+        FILES "tools/stems/${STEM_CACHE_SCRIPT}"
+        DESTINATION "${MIXXX_INSTALL_DATADIR}/tools/stems"
+      )
+    endif()
+  endforeach()
   if(TARGET mixxx-test)
-    target_sources(mixxx-test PRIVATE ${STEM_CACHE_TEST_SOURCES} ${STEM_CACHE_TOOLS_TEST_SOURCES})
+    target_sources(
+      mixxx-test
+      PRIVATE
+        ${STEM_CACHE_TEST_SOURCES}
+        ${STEM_CACHE_TOOLS_TEST_SOURCES}
+        ${STEM_CACHE_CUES_TEST_SOURCES}
+    )
     # --- fake generator CLI for tests (plain C++, no Qt) ---
     add_executable(mixxx-stem-fakecli src/test/stems/fakecli/fakecli.cpp)
     set_target_properties(mixxx-stem-fakecli PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)

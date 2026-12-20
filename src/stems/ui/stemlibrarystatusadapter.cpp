@@ -103,7 +103,7 @@ bool StemLibraryStatusAdapter::Snapshot::isSameState(const Snapshot& other) cons
     return state == other.state && codecProfile == other.codecProfile &&
             modelId == other.modelId && preset == other.preset && errorMessage == other.errorMessage &&
             confirmed == other.confirmed && waveformState == other.waveformState &&
-            cacheEnabled == other.cacheEnabled;
+            cacheEnabled == other.cacheEnabled && suggestedCues == other.suggestedCues;
 }
 
 StemLibraryStatusAdapter::StemLibraryStatusAdapter(StemService* pService)
@@ -167,6 +167,7 @@ StemLibraryStatusAdapter::Snapshot StemLibraryStatusAdapter::snapshot(TrackId tr
         snapshot.errorMessage = status.errorMessage;
         snapshot.confirmed = status.confirmed;
         snapshot.waveformState = m_pService->stemWaveformState(trackId);
+        snapshot.suggestedCues = m_pService->suggestedCuesText(trackId);
         break;
     case State::Generating:
         snapshot.progressPercent = status.progressPercent;
@@ -291,6 +292,9 @@ QString StemLibraryStatusAdapter::toolTipForSnapshot(const Snapshot& snapshot) {
         break;
     case StemService::StemWaveformState::None:
         break;
+    }
+    if (!snapshot.suggestedCues.isEmpty()) {
+        lines.append(snapshot.suggestedCues);
     }
     return lines.join(QChar('\n'));
 }

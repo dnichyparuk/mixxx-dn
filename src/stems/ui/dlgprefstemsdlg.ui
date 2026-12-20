@@ -324,6 +324,42 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="suggestCuesGroup">
+     <property name="title">
+      <string>Automatic cues</string>
+     </property>
+     <layout class="QVBoxLayout" name="suggestCuesLayout">
+      <item>
+       <widget class="QCheckBox" name="suggestCues">
+        <property name="toolTip">
+         <string>Hotcue 2 where the bass comes in, hotcue 3 at the main drop. Only for tracks without own cues, after their stems are made. Pauses while a deck plays.</string>
+        </property>
+        <property name="text">
+         <string>Suggest cue points for new stems</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="suggestCuesStatusLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="suggestCuesStartAgain">
+        <property name="text">
+         <string>Start again</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Vertical</enum>

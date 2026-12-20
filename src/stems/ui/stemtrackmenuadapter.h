@@ -48,6 +48,8 @@ class StemTrackMenuAdapter : public QMenu {
     /// - Delete Cached Stems: at least one track has cached stems and no
     ///   generation job.
     /// - Export Stems...: at least one track has cached stems.
+    /// - Remove Suggested Cue Points: only there if the automatic cue points are on
+    ///   or were on before. At least one track with a TrackId.
     void updateForTracks(const QList<TrackRef>& trackRefs);
 
     QAction* generateAction() const {
@@ -67,6 +69,9 @@ class StemTrackMenuAdapter : public QMenu {
     }
     QAction* exportAction() const {
         return m_pExportAction.get();
+    }
+    QAction* removeSuggestedCuesAction() const {
+        return m_pRemoveSuggestedCuesAction.get();
     }
     QAction* useCachedStemsAction() const {
         return m_pUseCachedStemsAction.get();
@@ -98,6 +103,7 @@ class StemTrackMenuAdapter : public QMenu {
     void slotLoadOriginal();
     void slotUseCachedStems();
     void slotExportStems();
+    void slotRemoveSuggestedCues();
 
   private:
     const TrackPointersProvider m_trackPointersProvider;
@@ -108,6 +114,7 @@ class StemTrackMenuAdapter : public QMenu {
     parented_ptr<QAction> m_pLoadOriginalAction;
     parented_ptr<QAction> m_pUseCachedStemsAction;
     parented_ptr<QAction> m_pExportAction;
+    parented_ptr<QAction> m_pRemoveSuggestedCuesAction;
 };
 
 } // namespace stems

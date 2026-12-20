@@ -611,6 +611,10 @@ void CoreServices::initialize() {
             &mixxx::stems::StemService::analyzeTracks,
             m_pLibrary.get(),
             &Library::analyzeTracks);
+    m_pStemService->setTrackSaver([this](const TrackPointer& pTrack) {
+        return m_pTrackCollectionManager->internalCollection()->getTrackDAO().saveTrack(
+                pTrack.get());
+    });
 #endif
 
     OverviewCache* pOverviewCache = OverviewCache::createInstance(pConfig, m_pDbConnectionPool);

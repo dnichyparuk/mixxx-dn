@@ -79,7 +79,8 @@ struct StemGenerationJobResult {
 /// The single generation thread (plan 2.4): runs the pipeline of one job at
 /// a time at QThread::LowestPriority and holds a DbConnectionPooler for the
 /// cache database during its whole run. Other threads may write as well:
-/// StemCacheManager takes a mutex for each change.
+/// StemCacheManager takes a mutex for each change, and CueRunner writes its own
+/// table `cue_jobs` through a connection of its own.
 ///
 /// Pipeline per job (plan 4, 11.2a, R18b):
 ///   1. stat the original, then open it WITHOUT the substitution opt-in
