@@ -49,6 +49,8 @@ Without any controller: [list of related tracks](djtools/related-list.md), [set 
 | A setting or its default | The page of the function. If it is in the mapping: section «Настройки маппинга» of that guide. If it is switched on or off at first: the table «Коротко» |
 | Behaviour without a button | The page of the function and the guide to the functions |
 | What is checked before Mixxx writes a cue, its colour, text or place | [auto-cues-engine.md](stems/features/auto-cues-engine.md), the section in the [guide to the functions](djtools/guide-ru.md). The colour also in the countdown |
+| The program for cue points, its rules or packages (`tools/stems/cue*`, `mixxx_cue_cli.py`) | [auto-cues.md](stems/features/auto-cues.md), for packages also [generation.md](stems/technical/generation.md) and the [installation manual](stems/manuals/install-new-notebook-ru.md). Changed rules: a new `RULES_ID` and new golden data |
+| The colour or numbers of suggested cues | [auto-cues-design.md](stems/ideas/auto-cues-design.md), [launch-countdown.md](djtools/launch-countdown.md) |
 | **A new function** | A page of its own, a row in the index of its area, the map above, the guide to the functions with a footnote for both controllers, and in both controller guides either a section or a row in «Чего на этом контроллере нет» |
 | A function was removed | All of the above, search for its name: `grep -rn "<name>" docs` |
 

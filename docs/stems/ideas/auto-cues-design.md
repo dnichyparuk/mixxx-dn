@@ -2,7 +2,7 @@
 
 # Suggested cue points: technical design
 
-Design of 2026-12-19 by an Opus agent, read at `fc9a45b956`. Question C78. **Nothing is built yet.** The user has approved the implementation in a new branch. An independent architect has reviewed and changed this page on the same day: **ready to build** after the cache repair. Matched with the accepted reviews of the storage (`docs/ideas/foundation/data-storage.md`) and of the settings (`docs/ideas/foundation/settings-organisation.md`); both are still on branches of their own, so they are not linked here. What the user wants and the rules for writing are in [auto-cue-points.md](auto-cue-points.md), the evidence in [E33 and E35](../reports/experiments.md). Once it is built, the feature gets its own page in `docs/stems/features/`.
+Design of 2026-12-19 by an Opus agent, read at `fc9a45b956`. Question C78. **Built on 2026-12-19: steps 1, 2, 3 and 5**, see [auto-cues.md](../features/auto-cues.md). The user has approved the implementation in a new branch. An independent architect has reviewed and changed this page on the same day: **ready to build** after the cache repair. Matched with the accepted reviews of the storage (`docs/ideas/foundation/data-storage.md`) and of the settings (`docs/ideas/foundation/settings-organisation.md`); both are still on branches of their own, so they are not linked here. What the user wants and the rules for writing are in [auto-cue-points.md](auto-cue-points.md), the evidence in [E33 and E35](../reports/experiments.md).
 
 Marks: **[source]** read in the code, with file and line, **[measured]** on 2026-12-19 for this page unless another experiment is named, **[calculated]**, **[judgement]**, **[unmeasured]**.
 
@@ -89,7 +89,7 @@ stem job ends, entry in the cache        (StemGenerationScheduler, as today)
 
 | Level | Data | Passed when |
 |---|---|---|
-| 1. Rules | `tools/stems/cue_golden.json`: for each of the 25 real and 40 synthetic tracks of E35 a running number, beats and bar lines, level per beat of kick, bass and mix, expected marks. **No titles, paths, codes or sound** | The same beat, or the same silence with the same reason, in all |
+| 1. Rules | `tools/stems/cue_golden.json`: for each of the 25 real and 40 synthetic tracks of E35 a running number, beats and bar lines, level per beat of kick, bass and mix, expected marks. **No titles, paths, codes or sound.** The real tracks with changed tempo, length and levels, see [auto-cues.md](../features/auto-cues.md#the-rules) | The same beat, or the same silence with the same reason, in all |
 | 2. Program | Mix and stems of the 25 real tracks in the experiment folder, outside the repository | All marks within 5 ms |
 | 3. Through Mixxx | The same files as Mixxx decodes and separates them | The same place within half a beat, after taking off the constant offset, or both silent, in at least 90% of the places (proposed) |
 
@@ -125,12 +125,13 @@ Style of the stem wrapper: JSON lines on stdout, text on stderr, exit codes as t
 
 ```
 mixxx_cue_cli.py --input X.stem.mp4 --ffmpeg F --threads 2
+mixxx_cue_cli.py --check --ffmpeg F
 ```
 ```json
 {"type": "result", "v": 1, "rules_id": "e35-1", "beat_model": "beat_this-final0@8c328b45",
- "sample_rate": 44100, "frames": 7232400,
- "status": "ok", "bpm": 126.0,
- "bass": {"frame": 1766179}, "drop": {"frame": 5294646},
+ "sample_rate": 44100, "frames": 6140484,
+ "status": "ok", "bpm": 125.0,
+ "bass": {"frame": 1376802}, "drop": {"frame": 4424942},
  "reason_bass": "", "reason_drop": ""}
 ```
 
@@ -140,6 +141,13 @@ mixxx_cue_cli.py --input X.stem.mp4 --ffmpeg F --threads 2
 | `rules_id` | Set by hand in the program and as a constant in C++. A test compares both, and the hash of the rules file. Another value: Mixxx refuses the answer, because program and Mixxx do not belong together |
 | `sample_rate`, `frames` | Must equal the cache entry |
 | Positions | Whole frames in the stem file. Inside the track, bass before drop. **Mixxx trusts nothing** |
+
+**Settled while building (agent, 2026-12-19), full contract in [auto-cues.md](../features/auto-cues.md#the-program):**
+
+- `--check` answers with a line of type `check`. The setup needs it, because its test file of 10 s is too short to reach the model. Mixxx can use it when it checks the tools again.
+- With `outside`, `reason_bass` and `reason_drop` hold the same reason. `frames` is there too, also for a file that is too long.
+- **AAC:** Mixxx accepts AAC stems that are up to one codec frame short (`stemfilevalidator.cpp` 107-109) [source]. The number of frames then needs the same tolerance. In 25 files it was equal [measured].
+- A file over 10 minutes is refused before the model runs, so it costs only its decoding.
 
 ### Offset of decoders
 
@@ -304,11 +312,11 @@ The page Stems is sorted anew after this feature. The group then stays as it is,
 
 | Step | Content | Passed when |
 |---|---|---|
-| **1. Presets, no C++** | The 25 tracks of E35 with `fast` and `quality`, against the marks of `default`, with the scripts of the experiment. Runs in the background; only the writer waits for it | Same place, or both silent, in at least 90% of the 50. Otherwise stems of that preset are not analysed (the entry knows its preset; an empty one counts as `default`) |
-| **2. Program and port** | Rules and filter copied, the program | Level 1 and 2 |
-| **3. Installation** | Setup, offline package | Works in an empty folder. Without the new parts the stems are made as before |
+| **1. Presets, no C++.** Passed, E37: `fast` 49 of 50, `quality` 47 of 50 | The 25 tracks of E35 with `fast` and `quality`, against the marks of `default`, with the scripts of the experiment. Runs in the background; only the writer waits for it | Same place, or both silent, in at least 90% of the 50. Otherwise stems of that preset are not analysed (the entry knows its preset; an empty one counts as `default`) |
+| **2. Program and port.** Passed: level 1 65 of 65 tracks, level 2 50 of 50 places | Rules and filter copied, the program | Level 1 and 2 |
+| **3. Installation.** Passed on this computer | Setup, offline package | Works in an empty folder. Without the new parts the stems are made as before |
 | **4. Runner and stores** | Result in the cache and the log, decision file with its copies, **no cue**. The log also says how far each mark is from Mixxx's grid | **Level 3: tracks of E35 through this Mixxx, with a test profile. If it fails: stop and report.** Deck start and stem job end the process within 1 s. Damage, newer version, full disk, missing copy of the decision file |
-| **5. Countdown** | Skips the suggestions | Simulation |
+| **5. Countdown.** Passed | Skips the suggestions | Simulation |
 | **6. Writer, setting, removal, tooltip** | All checks above | Tests below |
 | **7. The user tries it** | A few dozen tracks of their own choice | [Below](#by-the-user) |
 

@@ -518,6 +518,64 @@ check(sim.leds[stutter[0]] > 0 && sim.leds[stutter[1]] === undefined, "countdown
     check(got === expected, `countdown: ${name}`, got);
 });
 
+// Suggested hotcues (colour 0xFFB000): 2 is "~bass", 3 is "~drop". Nothing writes them yet.
+const SUGGESTED = 0xFFB000;
+const color = (s, deck, n, value = SUGGESTED) => s.set(`[Channel${deck}]`, `hotcue_${n}_color`, value);
+const cue = (s, deck, n, seconds, value = SUGGESTED) => {
+    s.set(`[Channel${deck}]`, `hotcue_${n}_position`, seconds * SECOND);
+    color(s, deck, n, value);
+};
+[
+    // The suggestion at 220 s would be the target (light on); the own cue at 225 s is 10 beats later
+    ["suggestion ahead on the playing deck, the own cue is the target", "off", (s) => {
+        s.set("[Channel1]", "hotcue_3_position", 225 * SECOND);
+        cue(s, 1, 4, 220);
+        s.set("[Channel2]", "hotcue_2_position", 52 * SECOND);
+    }],
+    ["only suggestions on the playing deck", "-", (s) => color(s, 1, 3)],
+    ["only suggestions on the playing deck, outro start set", "on", (s) => {
+        cue(s, 1, 3, 205);
+        s.set("[Channel1]", "outro_start_position", 200 * SECOND);
+    }],
+    ["hotcue 3 in our colour on the playing deck", "-", (s) => color(s, 1, 3)],
+    ["waiting deck: ~bass nearer, ~drop later, the drop is the arrival", "on", (s) => {
+        cue(s, 2, 2, 20);
+        cue(s, 2, 3, 32);
+    }],
+    ["waiting deck: ~bass only", "-", (s) => color(s, 2, 2)],
+    ["waiting deck: ~drop only, 8 beats ahead", "on", (s) => {
+        s.set("[Channel2]", "hotcue_2_position", -1);
+        cue(s, 2, 3, 32);
+    }],
+    ["waiting deck: ~drop nearer than 8 beats, nothing else", "-", (s) => {
+        s.set("[Channel2]", "hotcue_2_position", -1);
+        cue(s, 2, 3, 3);
+    }],
+    ["waiting deck: ~drop nearer than 8 beats, own cue ahead", "on", (s) => cue(s, 2, 3, 3)],
+    ["waiting deck: own cue nearer than ~drop", "on", (s) => cue(s, 2, 3, 40)],
+    ["waiting deck: ~drop is not the nearest one, own cue is", "on", (s) => {
+        s.set("[Channel2]", "hotcue_2_position", 20 * SECOND);
+        cue(s, 2, 3, 32);
+        s.set("[Channel1]", "hotcue_3_position", 188 * SECOND);
+    }],
+    ["waiting deck: another suggestion (4) is not an arrival", "-", (s) => {
+        s.set("[Channel2]", "hotcue_2_position", -1);
+        cue(s, 2, 4, 32);
+    }],
+    ["recoloured suggestions are ordinary cues", "on", (s) => {
+        color(s, 1, 3, 0xFF0000);
+        color(s, 2, 2, 0x00FF00);
+    }],
+    ["recoloured ~bass on the waiting deck is the arrival", "on", (s) => cue(s, 2, 2, 32, 0xFF0000)],
+    ["no colour: -1", "on", (s) => {
+        color(s, 1, 3, -1);
+        color(s, 2, 2, -1);
+    }],
+].forEach(function([name, expected, prepare]) {
+    const got = launchLight(0, prepare);
+    check(got === expected, `countdown: suggestions: ${name}`, got);
+});
+
 sim = launch(20);
 // From 20 beats before to 1 beat after, in steps of 50 ms
 let flashes = 0;

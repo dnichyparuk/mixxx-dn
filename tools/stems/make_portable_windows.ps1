@@ -43,7 +43,8 @@ Remove-Item -Force (Join-Path $app "*.pdb")
 
 $tools = Join-Path $app "tools\stems"
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($file in "mixxx_stem_cli.py", "setup_windows.ps1", "requirements-windows.txt") {
+foreach ($file in "mixxx_stem_cli.py", "mixxx_cue_cli.py", "cue_rules.py", "setup_windows.ps1",
+    "requirements-windows.txt", "requirements-cues-windows.txt") {
     Copy-Item (Join-Path $here $file) $tools
 }
 foreach ($file in "setup-stems.cmd", "start-mixxx-stems.cmd") {
@@ -103,6 +104,22 @@ if ($Offline) {
     $pip = @("tool", "run", "--python", $pythonVersion, "pip", "download", "--no-deps", "--only-binary", ":all:", "--dest", $wheels)
     Invoke-Native "Getting PyTorch" $uv ($pip + @("--index-url", "https://download.pytorch.org/whl/$tag", $torch))
     Invoke-Native "Getting the packages" $uv ($pip + @("-r", (Join-Path $here "requirements-windows.txt")))
+    Invoke-Native "Getting the packages for the cue points" $uv ($pip + @("-r", (Join-Path $here "requirements-cues-windows.txt")))
+
+    # The beat model: from the local installation, otherwise from its authors.
+    $beatModel = Join-Path $offlineDir "beat_this-final0.ckpt"
+    $beatModelSha256 = Get-SetupVersion "BeatModelSha256"
+    $installed = Join-Path $stems "models\beat_this-final0.ckpt"
+    if ((Test-Path $installed) -and (Get-FileHash -Algorithm SHA256 $installed).Hash -eq $beatModelSha256) {
+        Copy-Item $installed $beatModel
+    } else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = "SilentlyContinue"
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri (Get-SetupVersion "BeatModelUrl") -OutFile $beatModel
+    }
+    if ((Get-FileHash -Algorithm SHA256 $beatModel).Hash -ne $beatModelSha256) {
+        throw "The beat model is damaged or another version."
+    }
 
     # Only the snapshot folders: the generator asks for fixed versions, so it
     # needs nothing else. They are copied as real files, never as links.

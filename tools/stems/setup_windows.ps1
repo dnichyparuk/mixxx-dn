@@ -5,7 +5,9 @@ Installs everything that Mixxx needs to generate stems on a Windows computer.
 
 .DESCRIPTION
 Installs uv and ffmpeg with winget, Python 3.14, PyTorch and Demucs in their
-own folder, downloads the models and generates one short test file.
+own folder, downloads the models and generates one short test file. At the end
+it adds the parts for suggested cue points. If only these fail, it warns, and
+stem generation works without them.
 No administrator rights are needed. It can be started again after a failure.
 
 If the package has a folder "offline" (make_portable_windows.ps1 -Offline),
@@ -32,6 +34,12 @@ param(
     [string]$FfmpegVersion = "9.1"
 )
 
+# Weights of Beat This!, MIT licence, from the server of its authors
+# (github.com/CPJKU/beat_this). The packages for the cue points are in
+# requirements-cues-windows.txt.
+$BeatModelUrl = "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt"
+$BeatModelSha256 = "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"
+
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $venv = Join-Path $InstallDir "venv"
@@ -57,6 +65,38 @@ function Invoke-Checked([string]$What, [string]$Exe, [string[]]$Arguments) {
     if ($code -ne 0) {
         throw "$What failed (exit code $code)."
     }
+}
+
+function Get-BeatModel([string]$Target) {
+    # Only a complete and checked file gets the final name.
+    $part = "$Target.part"
+    if (-not $offline) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = "SilentlyContinue"
+        # The time is for the first answer, not for the whole download.
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri $BeatModelUrl -OutFile $part
+    } else {
+        Copy-Item -Force (Join-Path $offlineDir "beat_this-final0.ckpt") $part
+    }
+    if ((Get-FileHash -Algorithm SHA256 $part).Hash -ne $BeatModelSha256) {
+        Remove-Item -Force $part
+        throw "The beat model is damaged or another version."
+    }
+    Move-Item -Force $part $Target
+}
+
+function Install-CueParts {
+    # --no-deps: the packages of the stems stay as they are.
+    Invoke-Checked "Installing the packages" $uv (@("pip", "install", "--python", $python, "--no-deps", "--require-hashes") +
+        $packageSource + @("-r", (Join-Path $here "requirements-cues-windows.txt")))
+    Invoke-Checked "The check of the packages" $uv @("pip", "check", "--python", $python)
+    $models = Join-Path $InstallDir "models"
+    New-Item -ItemType Directory -Force $models | Out-Null
+    $model = "$models\beat_this-final0.ckpt"
+    if (-not (Test-Path $model) -or (Get-FileHash -Algorithm SHA256 $model).Hash -ne $BeatModelSha256) {
+        Get-BeatModel $model
+    }
+    Invoke-Checked "The test" $python @("-B", (Join-Path $here "mixxx_cue_cli.py"), "--check", "--ffmpeg", $ffmpegCopy)
 }
 
 function Update-SessionPath {
@@ -99,7 +139,7 @@ function Install-Program([string]$Name, [string]$Id, [string]$Version) {
     return $found
 }
 
-Write-Step "1/6 Checking this computer"
+Write-Step "1/7 Checking this computer"
 if (-not [Environment]::Is64BitOperatingSystem) {
     throw "64-bit Windows is required."
 }
@@ -118,7 +158,7 @@ if (-not $Cpu) {
     Invoke-Checked "nvidia-smi" $smi.Source @("--query-gpu=name,driver_version,memory.total", "--format=csv,noheader")
 }
 
-Write-Step "2/6 uv and ffmpeg"
+Write-Step "2/7 uv and ffmpeg"
 if ($offline) {
     Write-Host "Using the offline packages in $offlineDir"
     $uv = Join-Path $offlineDir "uv.exe"
@@ -143,7 +183,7 @@ if ($ffmpegBanner -notmatch "version $([regex]::Escape($FfmpegVersion))(-|\s|$)"
 Write-Host "uv:     $uv"
 Write-Host "ffmpeg: $ffmpegCopy"
 
-Write-Step "3/6 Python $PythonVersion"
+Write-Step "3/7 Python $PythonVersion"
 # A private copy, so that nothing depends on other Python installations.
 $env:UV_PYTHON_INSTALL_DIR = $pythonDir
 if (-not (Test-Path $python)) {
@@ -164,7 +204,7 @@ foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_a
     }
 }
 
-Write-Step "4/6 PyTorch and Demucs (online: a download of 2 to 3 GB)"
+Write-Step "4/7 PyTorch and Demucs (online: a download of 2 to 3 GB)"
 if ($Cpu) { $tag = "cpu" } else { $tag = $CudaTag }
 if ($offline) {
     $torchSource = @("--no-index", "--find-links", (Join-Path $offlineDir "wheels"))
@@ -183,7 +223,7 @@ Invoke-Checked "Installing Demucs" $uv (@("pip", "install", "--python", $python,
     @("-r", (Join-Path $here "requirements-windows.txt")))
 Invoke-Checked "The check of the packages" $uv @("pip", "check", "--python", $python)
 
-Write-Step "5/6 Checking the device and getting the models"
+Write-Step "5/7 Checking the device and getting the models"
 if ($offline) {
     # The folder in which the generator looks for the models.
     $hub = [string](& $python -c "from huggingface_hub import constants; print(constants.HF_HUB_CACHE)")
@@ -225,7 +265,7 @@ $wav = Join-Path $work "test.wav"
 $stem = Join-Path $work "test.stem.mp4"
 Invoke-Checked "The check of PyTorch and Demucs" $python @("-B", $check, $device, $wav, $here)
 
-Write-Step "6/6 Generating test stems"
+Write-Step "6/7 Generating test stems"
 if (Test-Path $stem) {
     Remove-Item -Force $stem
 }
@@ -237,10 +277,21 @@ if (-not (Test-Path $stem)) {
 Remove-Item -Force $wav, $stem, $check
 Remove-Item -Force $work
 
+Write-Step "7/7 Parts for suggested cue points"
+$cueError = ""
+try {
+    Install-CueParts
+} catch {
+    $cueError = [string]$_
+}
+
 Write-Host ""
 Write-Host "Done. Stem generation works on this computer." -ForegroundColor Green
 if ($Cpu) {
     Write-Host "In Mixxx choose Preferences > Stems > Device: CPU (slow)."
+}
+if ($cueError) {
+    Write-Warning "Suggested cue points do not work: $cueError Everything else does. To try again, start this script again."
 }
 Write-Host "Start Mixxx with start-mixxx-stems.cmd."
 # AI-generated: this file was autonomously generated by an AI agent.
