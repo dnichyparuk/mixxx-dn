@@ -22,7 +22,7 @@ The steady light is shown only if quantize is on, both decks have the same tempo
 
 **Which cue is which.** The *arrival* is the nearest hotcue of the waiting deck that is at least 8 beats ahead of where it stands: its drop. The *target* is the nearest hotcue of the playing deck that is not yet more than half a beat behind the moment of the arrival. If there is no such hotcue, the outro start marker of the playing deck, if it was set by hand.
 
-**Suggested cues (decision C80).** A hotcue is a *suggestion* if `hotcue_X_color` is `0xFFB000` (`StemsLaunch.suggestedColor`). A program will later write "~bass" as hotcue 2 and "~drop" as hotcue 3 in this colour. **Nothing writes such cues yet.** Without them nothing changes. The rules:
+**Suggested cues (decision C80).** A hotcue is a *suggestion* if `hotcue_X_color` is `0xFFB000` (`StemsLaunch.suggestedColor`). If the setting is on, [Mixxx writes](../stems/features/auto-cues-engine.md) "~bass" as hotcue 2 and "~drop" as hotcue 3 in this colour. Without them nothing changes. The rules:
 
 - On the **playing** deck a suggestion is never the target. Own hotcues and the outro start stay as before.
 - On the **waiting** deck a suggestion is never the arrival, except hotcue 3 (`StemsLaunch.suggestedDropHotcue`), which counts like an own cue. The nearest one at least 8 beats ahead still wins.

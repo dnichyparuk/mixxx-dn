@@ -4,7 +4,7 @@
 
 Mixxx shall suggest two hotcues for a track with stems: where the bass comes in and the main drop. Design, decisions and all rules: [auto-cues-design.md](../ideas/auto-cues-design.md). Why we trust the rules: E33, E35 and E37 in the [experiments](../reports/experiments.md).
 
-**State of 2026-12-19: the program, its installation and the countdown are ready. Mixxx does not start the program yet, so there are no suggested cues and no setting.**
+**State of 2026-12-20: built, off by default, not yet tried on a DJ setup.** What Mixxx does with the program: [auto-cues-engine.md](auto-cues-engine.md).
 
 | Part | State |
 |---|---|
@@ -12,9 +12,9 @@ Mixxx shall suggest two hotcues for a track with stems: where the bass comes in 
 | Setup and offline package | Built, see [what was checked](#what-was-checked) |
 | Launch countdown skips the suggestions | Built, tested in the simulation, see [launch-countdown.md](../../djtools/launch-countdown.md) |
 | Comparison of the presets | Done: the marks may be used for all three presets. `fast` gives the place of `default` in 49 of 50, `quality` in 47 of 50, limit 45 (E37) |
-| Queue, result in the cache, decision file | Open, step 4 of the design |
-| Writing the hotcues, setting, removal, tooltip | Open, step 6 |
-| `stems.cmake` installs only `mixxx_stem_cli.py` | Open: add `mixxx_cue_cli.py` and `cue_rules.py`. `make_portable_windows.ps1` already packs them |
+| Queue, result in the cache, decision file | Built, tested, see [auto-cues-engine.md](auto-cues-engine.md). Same marks as rated in 50 of 50 places (E38) |
+| Writing the hotcues, setting, removal, tooltip | Built, tested with synthetic libraries |
+| Installed with Mixxx | `stems.cmake` installs `mixxx_cue_cli.py` and `cue_rules.py` beside `mixxx_stem_cli.py`, `make_portable_windows.ps1` packs them |
 
 ## The program
 

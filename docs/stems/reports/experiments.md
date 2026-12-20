@@ -690,6 +690,19 @@ Raw data, protocol, change log and kits: `cue-points-repair-2026-12-18` in the f
 
 Raw data, protocol and scripts: `auto-cues-presets-2026-12-19` in the folder of raw data. Titles and audio stay there.
 
+### E38. Does Mixxx itself come to the rated marks, and do they lie on the beat? (12-20)
+
+- **Question:** E37 checked the program alone. Does the whole way through Mixxx give the marks of E35, and is a written cue at the right moment?
+- **Setup, marks:** copies of the 25 original MP3 files of E35, Mixxx's decoder, the real generator on the graphics card (`default`, ALAC), cache, queue and program, with a temporary profile. Protocol and limit written first: 45 of 50 places within half a beat after taking out the median distance. No cue was written into a library.
+- **Result: 50 of 50 places,** 48 marks and 2 places silent in both. Median distance -25.9 ms. After taking it out: median 3.5 ms, 95% within 15.3 ms, largest 49.4 ms. The copies were unchanged.
+- **Run 1 is void:** the installation it used was deleted meanwhile. Its marks were never compared. Run 2 repeated everything.
+- **Where the distance comes from:** 24 tracks lie about 26 ms earlier and one lies 23.5 ms later than in E35. ffmpeg, used in E35, and Mixxx begin an MP3 file at different samples. It depends on the info frame of the file.
+- **Setup, position:** synthetic pulses through decoder, stem job, cache, queue, writer and library, as MP3, AAC and FLAC files, 44.1 and 48 kHz, ALAC and AAC stems. Separation and search were replaced by simple stand-ins.
+- **Result: 0 frames off in all 32 cues,** in the original and in the stems. So the marks of Mixxx are right on its own time axis.
+- **What it does not show:** other music, a real library with beatgrids, real AAC stems, a DJ setup.
+
+Raw data: `auto-cues-level3-2026-12-20` and `auto-cues-time-axis-2026-12-20` in the folder of raw data. Titles and audio stay there.
+
 ## Cue points in exported files
 
 ### E36. Can Mixxx's own writer put cue points into exported stems? (12-19)

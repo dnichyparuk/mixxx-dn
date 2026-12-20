@@ -518,7 +518,7 @@ check(sim.leds[stutter[0]] > 0 && sim.leds[stutter[1]] === undefined, "countdown
     check(got === expected, `countdown: ${name}`, got);
 });
 
-// Suggested hotcues (colour 0xFFB000): 2 is "~bass", 3 is "~drop". Nothing writes them yet.
+// Suggested hotcues (colour 0xFFB000): 2 is "~bass", 3 is "~drop".
 const SUGGESTED = 0xFFB000;
 const color = (s, deck, n, value = SUGGESTED) => s.set(`[Channel${deck}]`, `hotcue_${n}_color`, value);
 const cue = (s, deck, n, seconds, value = SUGGESTED) => {
