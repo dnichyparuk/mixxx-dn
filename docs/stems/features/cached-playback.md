@@ -10,13 +10,13 @@ A deck that loads a track with cached stems opens the stem file instead. The ori
 - **Load Original (Stereo)** bypasses the stems of a track for this session, **Use Cached Stems** ends that. Both act at the next load (D33).
 - **Delete Cached Stems** removes only the link of this track. The file goes when no other track uses it (D31), and later if a deck plays it.
 - When the cache is larger than its limit, the entries not used for the longest time go first. Files in use stay.
-- If an original has changed, its stems are not used until a check has confirmed them.
+- If an original has changed, its stems are not used until a check has confirmed them. What is deleted and when, damaged lists, a second Mixxx: [safety of the cache](cache-safety.md).
 - If the stems of a track are ready, a job builds their waveform, once the track is on no deck.
 
 ## Settings in `[Stems]`
 
 | Key | Default | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | `use_cached_stems` | on | Main switch |
 | `cache_dir` | `stems-cache` in the profile | Takes effect at the next start |
 | `cache_quota_gb` | 10 | Size limit |
@@ -24,12 +24,12 @@ A deck that loads a track with cached stems opens the stem file instead. The ori
 
 ## Code
 
-`stemservice.*` (start, end, resolver), `stemsubstitution.*` (the hook), `istemresolver.h` (the only interface that `SoundSourceProxy` knows), `cache/` (database, index, leases, fingerprint, validation, alignment), `scheduler/stemreverifier.*`. Traps: [cache and track notes](../technical/cache-and-tracks.md).
+`stemservice.*` (start, end, resolver), `stemsubstitution.*` (the hook), `istemresolver.h` (the only interface that `SoundSourceProxy` knows), `cache/` (database, index, leases, validation, alignment), `src/util/audiofingerprint.*`, `scheduler/stemreverifier.*`. Traps: [cache and track notes](../technical/cache-and-tracks.md).
 
 ## Upstream files
 
 | File | Added lines | What and why |
-|---|---|---|
+| --- | --- | --- |
 | `src/coreservices.*` | 56 | Creates, connects and destroys `StemService`. **The order matters**, see below |
 | `src/sources/audiosource.h` | 13 | Opt-in flag `stemCacheSubstitution` in `OpenParams` |
 | `src/sources/soundsourceproxy.*` | 41 | Asks the resolver first if the flag is set |
@@ -46,13 +46,13 @@ A deck that loads a track with cached stems opens the stem file instead. The ori
 
 **Data that has to survive:**
 
-- `stems_cache.sqlite` lies in the cache folder, not in Mixxx's database. `PRAGMA user_version` is 1. The column `preset` was added without a new version, so that older builds can still open the file (P2-D96). A change that they cannot read needs a new version and a migration in `StemCacheDb::initialize()`.
-- The cache key is a hash of audio fingerprint, provider, model, codec and stem format version. A change of this rule makes every stored file unreachable. The preset is not part of it.
+- `stems_cache.sqlite` lies in the cache folder, not in Mixxx's database. `PRAGMA user_version` is 1. The column `preset`, those for fingerprint version 2 and the table `pending_deletes` were added without a new version, so that older builds can still open the file (P2-D96). A table that this code does not know is ignored. A change that they cannot read needs a new version and a migration in `StemCacheDb::initialize()`.
+- The cache key is a hash of audio fingerprint (version 2, or version 1 for older entries), provider, model, codec and stem format version. A change of this rule makes every stored file unreachable. The preset is not part of it.
 - Mixxx's own database holds nothing of ours but the stem waveforms, in the normal analysis tables.
 
 ## Tests and evidence
 
-Tests: `StemCache*`, `StemService*`, `StemSubstitution*`, `StemBypass*`, `StemReverify*`, `StemWaveform*`, `StemLeaseAudioSource*`, `AudioFingerprint*`, `TrackResolvedStemInfo*`, `StemAlignment*`, `StemFileValidator*` in `src/test/stems/`. Decisions: D1 to D33 in the [Phase 1 plan](../plans/phase1-implementation-plan.md), P2-D96. Experiments: E7, E29, E30.
+Tests: `StemCache*` (with `StemCacheSafety*`), `StemService*`, `StemSubstitution*`, `StemBypass*`, `StemReverify*`, `StemWaveform*`, `StemLeaseAudioSource*`, `AudioFingerprint*`, `TrackResolvedStemInfo*`, `StemAlignment*`, `StemFileValidator*` in `src/test/stems/` and `src/test/`. Decisions: D1 to D33 in the [Phase 1 plan](../plans/phase1-implementation-plan.md), P2-D96. Experiments: E7, E29, E30.
 
 ## Known limits
 

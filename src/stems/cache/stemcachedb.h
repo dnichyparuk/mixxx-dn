@@ -7,6 +7,8 @@
 #include <QSet>
 #include <QSqlDatabase>
 #include <QString>
+#include <QStringList>
+#include <optional>
 
 #include "stems/cache/stemcacheindex.h"
 #include "util/db/dbconnectionpool.h"
@@ -32,10 +34,26 @@ namespace stems {
 /// All timestamps are milliseconds since the epoch (UTC).
 class StemCacheDb final {
   public:
-    /// The column `preset` was added without a new version: builds that do not
-    /// know it can still use the database.
+    /// Columns and tables that were added since do not change the version:
+    /// builds that do not know them can still use the database, and this one
+    /// ignores tables and columns it does not know.
     static constexpr int kSchemaVersion = 1;
     static const QString kFileName;
+
+    /// The outcome of initialize(). Everything but Ok and Created means: do not
+    /// use the database, and do not conclude anything about the stem files.
+    enum class State {
+        Ok,
+        /// There was no database, or an empty file.
+        Created,
+        /// SQLite says that the content is damaged.
+        Damaged,
+        /// Made by a newer build.
+        Newer,
+        /// Any other error: locked, read error, disk gone, no rights. Says
+        /// nothing about the content.
+        Unreadable,
+    };
 
     /// `filePath` is the absolute path of the SQLite file. Creates its parent
     /// directory, so that a DbConnectionPooler can open the file.
@@ -59,9 +77,17 @@ class StemCacheDb final {
     /// DbConnectionPooler for connectionPool().
     QSqlDatabase connection() const;
 
-    /// Creates the schema on an empty file or verifies an existing one.
-    /// Fails for a schema version newer than kSchemaVersion.
+    /// Creates the schema on an empty file or verifies an existing one
+    /// (`PRAGMA quick_check`). True for State::Ok and State::Created.
     bool initialize();
+    State state() const {
+        return m_state;
+    }
+    /// Renames a damaged database, together with its write-ahead log, so that
+    /// initialize() can create a new one. Never deletes it. Returns the new file
+    /// name, or an empty string if nothing was changed. The calling thread must
+    /// hold the only connection.
+    QString moveAside();
 
     /// `PRAGMA user_version`, or -1 on error.
     int schemaVersion() const;
@@ -69,34 +95,46 @@ class StemCacheDb final {
     bool insertOrReplaceEntry(const StemCacheEntry& entry);
     bool insertOrReplaceBinding(const StemCacheBinding& binding);
     /// Both in one transaction.
-    bool insertEntryAndBinding(const StemCacheEntry& entry, const StemCacheBinding& binding);
-    /// Bindings referencing the entry are deleted by ON DELETE CASCADE.
+    /// Also ends the pending delete of the file of the entry, and begins one for
+    /// `retiredPath`, the file that the entry had before, if not empty.
+    bool insertEntryAndBinding(const StemCacheEntry& entry,
+            const StemCacheBinding& binding,
+            const QString& retiredPath = QString());
+    /// Bindings referencing the entry are deleted by ON DELETE CASCADE. Its file
+    /// becomes a pending delete in the same transaction.
     bool deleteEntry(const QString& cacheKey);
+
+    /// Relative paths of files that this program wants gone: a deleted or
+    /// replaced entry, or a new file whose entry is not stored yet. Only these
+    /// files are ever deleted without an entry.
+    bool addPendingDelete(const QString& relativePath);
+    bool removePendingDelete(const QString& relativePath);
+    /// Without paths that an entry uses. No value on error.
+    std::optional<QStringList> loadPendingDeletes() const;
     bool deleteBinding(const QString& canonicalPath, const QString& profileId);
-    bool updateBindingStat(const QString& canonicalPath,
-            const QString& profileId,
-            qint64 sourceSizeBytes,
-            qint64 sourceMtimeUtc);
-    /// Re-binding (R18a): inserts `newBinding` and, if `deleteOldPath` is
-    /// not empty, deletes the binding (deleteOldPath, newBinding.profileId)
-    /// in the same transaction.
-    bool replaceBinding(const StemCacheBinding& newBinding, const QString& deleteOldPath);
-    bool setEntryCorrupted(const QString& cacheKey, bool corrupted);
+    /// Stores the result of a verification: the binding, and the fingerprints of
+    /// its entry, in one transaction.
+    bool storeVerification(const StemCacheBinding& binding, const StemCacheEntry& entry);
+    /// Only if the entry still has this file.
+    bool setEntryCorrupted(const QString& cacheKey, const QString& relativePath);
     /// cache key -> last_accessed_utc, in one transaction.
     bool updateLastAccessed(const QHash<QString, qint64>& lastAccessedUtc);
 
-    QList<StemCacheEntry> loadEntries() const;
-    QList<StemCacheBinding> loadBindings() const;
+    /// No value if not every row could be read.
+    std::optional<QList<StemCacheEntry>> loadEntries() const;
+    std::optional<QList<StemCacheBinding>> loadBindings() const;
 
     static QString stemInfosToJson(const QList<StemInfo>& stemInfos);
     static QList<StemInfo> stemInfosFromJson(const QString& json);
 
   private:
+    State open();
     bool createSchema(const QSqlDatabase& db);
     bool addMissingColumns(const QSqlDatabase& db);
 
     const QString m_filePath;
     const DbConnectionPoolPtr m_pConnectionPool;
+    State m_state = State::Unreadable;
 
     mutable QMutex m_mutex;
     /// Names of thread-local connections whose PRAGMAs have been applied.

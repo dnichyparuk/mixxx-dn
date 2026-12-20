@@ -6,7 +6,7 @@ Stems are made by an external program in the background. The generator itself, i
 
 ## Behaviour
 
-- **Stems > Generate Stems** in the track menu queues the selected tracks (batch jobs). **Regenerate Stems** deletes the stored ones first. A deck can ask for its track as well: [deck generation](deck-generation.md).
+- **Stems > Generate Stems** in the track menu queues the selected tracks (batch jobs). **Regenerate Stems** replaces the stored ones when the new ones are ready; if it fails, they stay. A deck can ask for its track as well: [deck generation](deck-generation.md).
 - Two quality presets (P2-D95): **track menu** (`generator_preset`) and **decks** (`deck_generator_preset`). The model override applies to the track menu only.
 - Stems that exist are used, whatever preset made them. A deck job for such a track is not started.
 - The preset is stored with the stems and shown in the library. `fast` and `default` use the same model and the same cache entry: the first file stays until it is made again.
@@ -14,7 +14,7 @@ Stems are made by an external program in the background. The generator itself, i
 ## Settings in `[Stems]`
 
 | Key | Default | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | `generator_provider` | `cli.mixxx-demucs` | Or `cli.stemgen` |
 | `generator_preset`, `deck_generator_preset` | `default` | `fast`, `default`, `quality` |
 | `generator_model` | empty | Model override, track menu only |
@@ -50,7 +50,7 @@ Overview: [architecture/overview.md](../architecture/overview.md#deck-jobs-and-b
 **Settings of a deck job:** preset `[Stems],deck_generator_preset` (default `default`, P2-D95); `[Stems],generator_model` is ignored. Provider, device, codec and segment come from the preferences.
 
 | Event | What happens |
-|---|---|
+| --- | --- |
 | Deck job, a batch job is running | The batch job is cancelled and queued again at the head of the batch jobs, with its own settings |
 | The batch job was cancelled by the user as well, or finished anyway | It is not queued again |
 | Its track is no longer in memory | Loaded again from the library. If that fails, the job is dropped with a log line |
@@ -67,7 +67,7 @@ Overview: [architecture/overview.md](../architecture/overview.md#deck-jobs-and-b
 - "Default" and "fast" use the same model, and therefore the same cache entry. A "fast" batch job after a "default" deck job does the work for nothing.
 
 | Preference in `[Stems]` | Default | Meaning |
-|---|---|---|
+| --- | --- | --- |
 | `auto_generate_on_play` | off | Deck job for a track without stems when it starts on a deck |
 | `deck_cpu_jobs_during_playback` | off | With the device `cpu`, deck jobs also run while a deck plays |
 | `pause_during_playback` | off | Holds back batch jobs only |

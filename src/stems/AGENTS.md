@@ -16,6 +16,7 @@ Background and the document index: [docs/stems/README.md](../../docs/stems/READM
 6. **Stems have the sample rate and frame count of the original.** Cues, loops and beatgrids depend on it.
 7. **Stem generation never falls back to the CPU by itself,** and stays in a separate process.
 8. **Only gapless swaps on a playing deck.** A reload with a seek is not an acceptable substitute.
+9. **No stem file is deleted because the index does not know it.** A missing row or a failed read is not a reason, see [cache-safety.md](../../docs/stems/features/cache-safety.md).
 
 The approach behind these rules, with a checklist for a new feature: [architecture/extension-approach.md](../../docs/stems/architecture/extension-approach.md).
 

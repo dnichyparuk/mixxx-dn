@@ -22,6 +22,14 @@ The steady light is shown only if quantize is on, both decks have the same tempo
 
 **Which cue is which.** The *arrival* is the nearest hotcue of the waiting deck that is at least 8 beats ahead of where it stands: its drop. The *target* is the nearest hotcue of the playing deck that is not yet more than half a beat behind the moment of the arrival. If there is no such hotcue, the outro start marker of the playing deck, if it was set by hand.
 
+**Suggested cues (decision C80).** A hotcue is a *suggestion* if `hotcue_X_color` is `0xFFB000` (`StemsLaunch.suggestedColor`). If the setting is on, [Mixxx writes](../stems/features/auto-cues-engine.md) "~bass" as hotcue 2 and "~drop" as hotcue 3 in this colour. Without them nothing changes. The rules:
+
+- On the **playing** deck a suggestion is never the target. Own hotcues and the outro start stay as before.
+- On the **waiting** deck a suggestion is never the arrival, except hotcue 3 (`StemsLaunch.suggestedDropHotcue`), which counts like an own cue. The nearest one at least 8 beats ahead still wins.
+- A suggestion that the user has given another colour is an ordinary cue.
+
+Mixxx gives a script the colour as the number `0xRRGGBB`; a cue without a colour reads as a negative number or 0, never as `0xFFB000` (`doubleToRgbColor()` and `slotHotcueColorChangeRequest()` in `src/engine/controls/cuecontrol.cpp`, about 25 and 2847).
+
 **There is no countdown** (the light stays as usual) if:
 
 - the setting is off, or Auto DJ is on;
@@ -50,7 +58,7 @@ The timer is not started if it is off.
 | `Numark-Mixtrack-2-with-Stems-scripts.js` | `initLaunch()`, `shutdownLaunch()` and `launchTick()`, every 50 ms (`launchTickMs`): writes the Stutter light of a waiting deck |
 | The XML | Loads the new file after `Numark-with-Stems-track-end.js`, has the setting |
 
-`StemsLaunch` functions: `position()`, `seconds()`, `nextHotcue()`, `isSameTempo()`, `temposMatch()`, `isUsable()`, `heardDeck()`, `countdown(deck)` (beats, or undefined), `hasWindow(deck)` and `light(deck)` (true, false, or undefined for "as usual").
+`StemsLaunch` functions: `position()`, `seconds()`, `nextHotcue(group, minSeconds, withDrop)` (skips suggested hotcues, except number 3 if `withDrop`), `isSameTempo()`, `temposMatch()`, `isUsable()`, `heardDeck()`, `countdown(deck)` (beats, or undefined), `hasWindow(deck)` and `light(deck)` (true, false, or undefined for "as usual").
 
 `launchTick()` and `trackEndTick()` write the same button. They never meet: one needs a stopped deck, the other a playing one.
 
@@ -69,13 +77,15 @@ No C++ was changed.
 ## Differences from the design
 
 - (a) **Tempos must really match within 0.1 %** (half and double count too). The script does not assume the tempo after sync, because a deck that alone has sync on need not follow.
-- (b) **The name of a hotcue cannot be read by a script**, so cues whose label starts with `~` are not excluded. No such cues exist yet. Before a program writes them, this needs a solution.
+- (b) **The name of a hotcue cannot be read by a script**, so cues whose label starts with `~` are not excluded. **Solved (C80):** the colour `0xFFB000` marks a suggestion instead of the name, see "Suggested cues" above. No program writes such cues yet.
 - (c) **An active loop before the target is not foreseen.** The light goes off when the loop catches the deck.
 - (d) **Found in review, 2026-12-18:** the steady light needs quantize on, the SAME tempo on both decks and exactly one deck playing. With half or double tempo Mixxx can pull an early press to the neighbouring beat of the heard deck, and it may pull to another deck that plays unheard. Then only the short flash is shown.
 
 ## Limits
 
 - Saved loops set by the user count as cues (as in the design).
+- The colour is the only sign. A cue that the user colours `0xFFB000` by hand counts as a suggestion. A suggestion that the user keeps in this colour but moves is still a suggestion.
+- Only hotcue 3 is known as "~drop". If a program writes it to another number, `suggestedDropHotcue` must change.
 - After the moment has passed, it counts to the next cue. With many cues it flashes often.
 - The outro start is used only if no suitable hotcue is ahead, however far that one is.
 - A stopped deck 3 or 4 that is an explicit sync leader can prevent the pull. It is not checked.
@@ -83,13 +93,14 @@ No C++ was changed.
 
 ## Tests
 
-`node tools/djtools/mixtrack2_sim.js`, part "launch countdown": the light at every limit, tempos, sample rates, rate, cue choice, every case where there is no countdown, the flashes from 20 beats before to 1 after, the end of the countdown, shutdown, and the two lights together. It is a fake engine. Not run: the real engine with the half beat of Play.
+`node tools/djtools/mixtrack2_sim.js`, part "launch countdown": the light at every limit, tempos, sample rates, rate, cue choice, every case where there is no countdown, the flashes from 20 beats before to 1 after, the end of the countdown, shutdown, and the two lights together. Also 15 cases of suggested cues: suggestions ahead on the playing deck, only suggestions, the outro start as fallback, hotcue 3 in our colour on the playing deck, "~bass" nearer than "~drop" on the waiting deck, "~bass" only, "~drop" within 8 beats, an own cue nearer than "~drop", recoloured suggestions, no colour. Run against the script from before the change, 7 of them fail; the others guard behaviour that must not change. It is a fake engine. Not run: the real engine with the half beat of Play.
 
 **On the controller:** [manual, part 6](../stems/manuals/mixtrack-pro-ii-manual-ru.md#6-проверка-на-контроллере), steps from 34.
 
 ## After a merge with a newer Mixxx
 
 - Play with quantize on still asks for a phase match (`enginebuffer.cpp` `slotControlPlayRequest()`, `BpmControl::getBeatMatchPosition()`), also without sync.
+- `hotcue_X_color` still reads as the number `0xRRGGBB`, and a cue without a colour still reads as below 0 or 0.
 - The controls `hotcue_X_position`, `outro_start_position`, `track_samples`, `playposition`, `rate_ratio` and `bpm` still exist and mean the same.
 - The analysis still leaves `outro_start_position` unset.
 - `StemsTrackEnd.isHeard()` and `minTrackSeconds` still exist.

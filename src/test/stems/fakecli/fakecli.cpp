@@ -19,6 +19,8 @@
 //   -c <script>                  acts as `python -c`: exit 0, or print
 //                                "missing:<$MIXXX_FAKECLI_PROBE_MISSING>" and
 //                                exit 3 if that variable is set
+//   -B <script> ...              acts as `python -B script`: runs the lines of
+//                                <script>, see runScript()
 //   --grandchild <file>          (internal) grandchild mode
 #include <chrono>
 #include <cstdio>
@@ -113,6 +115,56 @@ bool copyFile(const std::string& from, const std::string& to) {
     return static_cast<bool>(out);
 }
 
+/// Stands for mixxx_cue_cli.py. Adds the arguments as one line to "<script>.runs",
+/// then runs the lines of the script. "sleep <ms>", "pid <file>", "grandchild <file>",
+/// "exit <code>", "crash" and "flood" are commands, every other line is printed.
+int runScript(const char* self, const std::string& script, int argc, char** argv) {
+    {
+        std::ofstream runs(script + ".runs", std::ios::app | std::ios::binary);
+        for (int i = 1; i < argc; ++i) {
+            runs << argv[i] << (i + 1 < argc ? "\t" : "\n");
+        }
+    }
+    std::ifstream in(script, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        const auto startsWith = [&line](const std::string& word) {
+            return line.compare(0, word.size(), word) == 0;
+        };
+        if (startsWith("sleep ")) {
+            sleepMs(std::atol(line.c_str() + 6));
+        } else if (startsWith("pid ")) {
+            std::ofstream out(line.substr(4), std::ios::trunc);
+#ifdef _WIN32
+            out << GetCurrentProcessId() << "\n";
+#else
+            out << getpid() << "\n";
+#endif
+        } else if (startsWith("grandchild ")) {
+            if (!spawnGrandchild(self, line.substr(11))) {
+                return 1;
+            }
+        } else if (startsWith("exit ")) {
+            std::fflush(stdout);
+            return std::atoi(line.c_str() + 5);
+        } else if (line == "crash") {
+#ifdef _WIN32
+            TerminateProcess(GetCurrentProcess(), 0xC0000005);
+#else
+            abort();
+#endif
+        } else if (line == "flood") {
+            for (int i = 0; i < 100000; ++i) {
+                std::printf("too much\n");
+            }
+        } else {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        }
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -125,6 +177,9 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool hasValue = i + 1 < argc;
+        if (i == 1 && arg == "-B" && hasValue) {
+            return runScript(argv[0], argv[2], argc, argv);
+        }
         if (arg == "-c") {
             const char* missing = std::getenv("MIXXX_FAKECLI_PROBE_MISSING");
             if (missing && *missing) {

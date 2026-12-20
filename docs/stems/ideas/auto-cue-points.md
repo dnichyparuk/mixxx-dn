@@ -8,7 +8,7 @@ Study of 2026-12-16 by an Opus agent, plus the user's decisions. Nothing was bui
 
 **Update of 2026-12-18: the user has judged the suggestions, and the three limits below are passed**, two of them barely: 77% kept, 90% on the first beat, 20 points better than #17404 (not proven, -3 to +45). See [the rating](../reports/experiments.md#rating-by-the-user-12-18). The rules were then repaired and pass the limits without listening, but so do the old ones, see [E35](../reports/experiments.md#e35-does-a-repair-of-the-cue-point-rules-hold-on-new-material-12-18).
 
-**Update of 2026-12-19: go.** On 17 new tracks the user kept 32 of 33 marks (97%), all on the first beat, 33 points better than #17404 (18 to 50). The condition for building is met. Building starts only on the user's word, after a technical design: the rules need the bar lines of Beat This!, which Mixxx does not have.
+**Update of 2026-12-19: go.** On 17 new tracks the user kept 32 of 33 marks (97%), all on the first beat, 33 points better than #17404 (18 to 50). The condition for building is met. The rules need the bar lines of Beat This!, which Mixxx does not have. **The [technical design](auto-cues-design.md) is written, reviewed by an independent architect, and the user has approved building it** after the repair of the stem cache. Finding and writing are one first stage.
 
 ## What the user wants
 
@@ -33,13 +33,13 @@ Upstream has an open draft, [#17404](https://github.com/mixxxdj/mixxx/pull/17404
 |---|---|
 | User's cues | Create cues only if the track has no hotcue and no saved loop in Mixxx **and** none in the Serato tags of the file. Read the tags of the file itself just before writing: cues that were set in Serato after the first import are not in Mixxx's database. If the tags cannot be read, create nothing. The main cue and the intro and outro markers do not count, because Mixxx sets them itself |
 | Setting | Off by default. Switching it off creates no new cues and leaves existing ones alone |
-| Deleted suggestions | They do not come back. The cache database remembers that the track was handled |
+| Deleted suggestions | They do not come back. A small decision file of the stem module remembers that the track was handled (C110) |
 | Uncertain result | Leave the pad empty. A wrong cue is worse than none |
 | Marking | Normal hotcues with a label that starts with `~` and one fixed colour. No new cue type and no change to Mixxx's database |
-| Playing deck | Do not write while a deck plays the track, because the cues would appear at once |
+| Playing deck | Do not write while any deck plays, nor to a track in a player, because the cues would appear at once |
 | Load position | "First hotcue" uses hotcue 1 only, so free pad 1 leaves it unchanged |
 | Auto DJ | Do not fill the intro end and outro start. That would change its transitions |
-| Serato | Suggestions block a later import of Serato cues (`Track::importPendingCueInfosWhileLocked()` skips it), so one action removes them from a track. While "Synchronize Serato track metadata" is on, create none, because they would be written into the audio files. It is off by default |
+| Serato | Suggestions block a later import of Serato cues (`Track::importPendingCueInfosWhileLocked()` skips it), so one action removes them from a track. While "Synchronize Serato track metadata" is on, create none, because they would be written into the audio files. It is off by default. "Synchronize library track metadata" is no obstacle: the writer saves so that no file is written because of us, see the [design](auto-cues-design.md#writing-the-hotcues) (C81) |
 
 ## Ways to find the points
 

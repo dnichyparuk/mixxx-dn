@@ -95,20 +95,41 @@ void StemCacheIndex::reset(
 void StemCacheIndex::insertEntry(const StemCacheEntry& entry) {
     const QMutexLocker locker(&m_mutex);
     m_entries.insert(entry.cacheKey, entry);
-    QSet<TrackId> affected;
-    for (auto it = m_bindingsByPath.cbegin(); it != m_bindingsByPath.cend(); ++it) {
-        for (const auto& binding : it.value()) {
-            if (binding.cacheKey == entry.cacheKey && binding.trackId.isValid()) {
-                affected.insert(binding.trackId);
-            }
-        }
-    }
-    for (const auto& trackId : std::as_const(affected)) {
-        recomputeStatusLocked(trackId);
-    }
+    recomputeStatusOfEntryLocked(entry.cacheKey);
 }
 
-void StemCacheIndex::insertBinding(const StemCacheBinding& binding) {
+bool StemCacheIndex::retireFile(const QString& cacheKey, const QString& absoluteFilePath) {
+    const QMutexLocker locker(&m_mutex);
+    if (m_leaseCounts.value(cacheKey) == 0) {
+        return true;
+    }
+    m_deferredDeletes[cacheKey].append(absoluteFilePath);
+    return false;
+}
+
+void StemCacheIndex::setEntryFileMissing(const QString& cacheKey, bool missing) {
+    const QMutexLocker locker(&m_mutex);
+    auto it = m_entries.find(cacheKey);
+    if (it == m_entries.end() || it.value().fileMissing == missing) {
+        return;
+    }
+    it.value().fileMissing = missing;
+    recomputeStatusOfEntryLocked(cacheKey);
+}
+
+std::optional<StemCacheEntry> StemCacheIndex::entryForFingerprint(
+        const QString& fingerprint2, const QString& profileId) const {
+    const QMutexLocker locker(&m_mutex);
+    for (const auto& entry : m_entries) {
+        if (entry.hasFingerprint2() && entry.fingerprint2 == fingerprint2 &&
+                entry.profileId() == profileId) {
+            return entry;
+        }
+    }
+    return std::nullopt;
+}
+
+void StemCacheIndex::insertBinding(const StemCacheBinding& binding, bool confirmed) {
     DEBUG_ASSERT(!binding.canonicalPath.isEmpty());
     DEBUG_ASSERT(!binding.profileId.isEmpty());
     const QMutexLocker locker(&m_mutex);
@@ -121,7 +142,7 @@ void StemCacheIndex::insertBinding(const StemCacheBinding& binding) {
         }
     }
     StemCacheBinding inserted = binding;
-    inserted.confirmed = true;
+    inserted.confirmed = confirmed;
     bindings.append(inserted);
     if (inserted.trackId.isValid()) {
         m_pathsByTrack[inserted.trackId].insert(inserted.canonicalPath);
@@ -148,29 +169,6 @@ void StemCacheIndex::removeBinding(const QString& canonicalPath, const QString& 
     }
 }
 
-bool StemCacheIndex::updateBindingStat(const QString& canonicalPath,
-        const QString& profileId,
-        qint64 sourceSizeBytes,
-        qint64 sourceMtimeUtc) {
-    const QMutexLocker locker(&m_mutex);
-    auto it = m_bindingsByPath.find(canonicalPath);
-    if (it == m_bindingsByPath.end()) {
-        return false;
-    }
-    for (auto& binding : it.value()) {
-        if (binding.profileId == profileId) {
-            binding.sourceSizeBytes = sourceSizeBytes;
-            binding.sourceMtimeUtc = sourceMtimeUtc;
-            binding.confirmed = true;
-            if (binding.trackId.isValid()) {
-                recomputeStatusLocked(binding.trackId);
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
 bool StemCacheIndex::confirmBinding(const QString& canonicalPath, const QString& profileId) {
     const QMutexLocker locker(&m_mutex);
     auto it = m_bindingsByPath.find(canonicalPath);
@@ -179,6 +177,9 @@ bool StemCacheIndex::confirmBinding(const QString& canonicalPath, const QString&
     }
     for (auto& binding : it.value()) {
         if (binding.profileId == profileId) {
+            if (!isBindingVerifiedLocked(binding)) {
+                return false;
+            }
             binding.confirmed = true;
             if (binding.trackId.isValid()) {
                 recomputeStatusLocked(binding.trackId);
@@ -212,7 +213,7 @@ bool StemCacheIndex::removeEntry(const QString& cacheKey, const QString& absolut
     m_dirtyAccessTimes.remove(cacheKey);
     if (m_leaseCounts.value(cacheKey) > 0) {
         if (!absoluteFilePath.isEmpty()) {
-            m_deferredDeletes.insert(cacheKey, absoluteFilePath);
+            m_deferredDeletes[cacheKey].append(absoluteFilePath);
         }
         return false;
     }
@@ -252,24 +253,17 @@ bool StemCacheIndex::removeEntryIfEvictable(
     return true;
 }
 
-void StemCacheIndex::markEntryCorrupted(const QString& cacheKey) {
+bool StemCacheIndex::markEntryCorrupted(const QString& cacheKey, const QString& relativePath) {
     const QMutexLocker locker(&m_mutex);
     auto it = m_entries.find(cacheKey);
-    if (it == m_entries.end() || it.value().corrupted) {
-        return;
+    if (it == m_entries.end() || it.value().relativePath != relativePath) {
+        return false;
     }
-    it.value().corrupted = true;
-    QSet<TrackId> affected;
-    for (auto pathIt = m_bindingsByPath.cbegin(); pathIt != m_bindingsByPath.cend(); ++pathIt) {
-        for (const auto& binding : pathIt.value()) {
-            if (binding.cacheKey == cacheKey && binding.trackId.isValid()) {
-                affected.insert(binding.trackId);
-            }
-        }
+    if (!it.value().corrupted) {
+        it.value().corrupted = true;
+        recomputeStatusOfEntryLocked(cacheKey);
     }
-    for (const auto& trackId : std::as_const(affected)) {
-        recomputeStatusLocked(trackId);
-    }
+    return true;
 }
 
 std::optional<StemCacheEntry> StemCacheIndex::entry(const QString& cacheKey) const {
@@ -302,7 +296,7 @@ QList<StemCacheBindingInfo> StemCacheIndex::bindingInfosForTrack(TrackId trackId
                 info.fingerprintDecoder = entryIt.value().fingerprintDecoder;
                 info.codecProfile = entryIt.value().codecProfile;
                 info.modelId = entryIt.value().modelId;
-                info.entryUsable = !entryIt.value().corrupted;
+                info.entryUsable = entryIt.value().isUsable();
             }
             result.append(info);
         }
@@ -400,7 +394,7 @@ StemCacheIndex::LookupResult StemCacheIndex::lookup(TrackId trackId,
             continue;
         }
         if (binding.sourceSizeBytes != sourceSizeBytes ||
-                binding.sourceMtimeUtc != sourceMtimeUtc) {
+                binding.sourceMtimeUtc != sourceMtimeUtc || !isBindingVerifiedLocked(binding)) {
             if (!pFirstStale) {
                 pFirstStale = &binding;
             }
@@ -446,7 +440,7 @@ StemCacheIndex::LookupResult StemCacheIndex::lookupForExport(const QString& cano
             continue;
         }
         if (binding.sourceSizeBytes != sourceSizeBytes ||
-                binding.sourceMtimeUtc != sourceMtimeUtc) {
+                binding.sourceMtimeUtc != sourceMtimeUtc || !isBindingVerifiedLocked(binding)) {
             stale = true;
             continue;
         }
@@ -475,6 +469,16 @@ void StemCacheIndex::setStatus(TrackId trackId, const StemCacheStatus& status) {
         m_status.remove(trackId);
         recomputeStatusLocked(trackId);
         return;
+    }
+    if (status.state == StemCacheStatus::State::Error) {
+        // Stems that could not be made again are still there and are used.
+        m_status.remove(trackId);
+        recomputeStatusLocked(trackId);
+        const auto it = m_status.find(trackId);
+        if (it != m_status.end()) {
+            it.value().errorMessage = status.errorMessage;
+            return;
+        }
     }
     m_status.insert(trackId, status);
 }
@@ -510,7 +514,7 @@ int StemCacheIndex::leaseCount(const QString& cacheKey) const {
 }
 
 void StemCacheIndex::releaseLease(const QString& cacheKey) {
-    QString fileToDelete;
+    QStringList filesToDelete;
     {
         const QMutexLocker locker(&m_mutex);
         auto it = m_leaseCounts.find(cacheKey);
@@ -521,16 +525,15 @@ void StemCacheIndex::releaseLease(const QString& cacheKey) {
             return;
         }
         m_leaseCounts.erase(it);
-        fileToDelete = m_deferredDeletes.take(cacheKey);
-    }
-    if (fileToDelete.isEmpty()) {
-        return;
+        filesToDelete = m_deferredDeletes.take(cacheKey);
     }
     // The opened source has been closed before the lease is released
     // (StemLeaseAudioSource holds the lease in a base declared first).
-    if (!deleteFile(fileToDelete)) {
-        const QMutexLocker locker(&m_mutex);
-        m_failedDeletes.insert(fileToDelete);
+    for (const auto& path : std::as_const(filesToDelete)) {
+        if (!deleteFile(path)) {
+            const QMutexLocker locker(&m_mutex);
+            m_failedDeletes.insert(path);
+        }
     }
 }
 
@@ -541,7 +544,10 @@ void StemCacheIndex::addPendingDelete(const QString& absoluteFilePath) {
 
 QStringList StemCacheIndex::pendingDeletes() const {
     const QMutexLocker locker(&m_mutex);
-    QStringList result = m_deferredDeletes.values();
+    QStringList result;
+    for (const auto& paths : m_deferredDeletes) {
+        result.append(paths);
+    }
     for (const auto& path : m_failedDeletes) {
         result.append(path);
     }
@@ -575,7 +581,11 @@ int StemCacheIndex::processDeferredDeletes() {
     for (const auto& path : std::as_const(failed)) {
         m_failedDeletes.insert(path);
     }
-    return static_cast<int>(m_failedDeletes.size() + m_deferredDeletes.size());
+    auto pending = m_failedDeletes.size();
+    for (const auto& paths : std::as_const(m_deferredDeletes)) {
+        pending += paths.size();
+    }
+    return static_cast<int>(pending);
 }
 
 QHash<QString, qint64> StemCacheIndex::takeDirtyAccessTimes() {
@@ -611,7 +621,26 @@ QList<StemCacheBinding> StemCacheIndex::orderedBindingsLocked(
 
 bool StemCacheIndex::isEntryUsableLocked(const QString& cacheKey) const {
     const auto it = m_entries.constFind(cacheKey);
-    return it != m_entries.constEnd() && !it.value().corrupted;
+    return it != m_entries.constEnd() && it.value().isUsable();
+}
+
+bool StemCacheIndex::isBindingVerifiedLocked(const StemCacheBinding& binding) const {
+    const auto it = m_entries.constFind(binding.cacheKey);
+    return it != m_entries.constEnd() && it.value().hasFingerprint2() && binding.isVerified();
+}
+
+void StemCacheIndex::recomputeStatusOfEntryLocked(const QString& cacheKey) {
+    QSet<TrackId> affected;
+    for (auto it = m_bindingsByPath.cbegin(); it != m_bindingsByPath.cend(); ++it) {
+        for (const auto& binding : it.value()) {
+            if (binding.cacheKey == cacheKey && binding.trackId.isValid()) {
+                affected.insert(binding.trackId);
+            }
+        }
+    }
+    for (const auto& trackId : std::as_const(affected)) {
+        recomputeStatusLocked(trackId);
+    }
 }
 
 void StemCacheIndex::recomputeStatusLocked(TrackId trackId) {
@@ -634,6 +663,10 @@ void StemCacheIndex::recomputeStatusLocked(TrackId trackId) {
             status.preset = entry.preset;
             status.stemInfos = entry.stemInfos;
             status.confirmed = binding.confirmed;
+            const auto previous = m_status.value(trackId);
+            if (previous.state == StemCacheStatus::State::Cached) {
+                status.errorMessage = previous.errorMessage;
+            }
             m_status.insert(trackId, status);
             return;
         }

@@ -12,6 +12,7 @@
 - It works for a bypassed track and with the cache switched off (P2-D82). Files in the cache stay locked until the export ends.
 - After a cancel, finished files stay and the one in progress goes (P2-D80). The stem cache itself is refused as a folder.
 - The choices are not remembered (P2-D84, the user may decide).
+- It writes no tags and no cue points. Design for that, not built: [cue points in exported stems](../ideas/cue-export.md).
 
 ## Code
 

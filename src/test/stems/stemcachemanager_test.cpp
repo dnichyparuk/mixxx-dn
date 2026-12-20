@@ -11,9 +11,9 @@
 #include <QTemporaryDir>
 
 #include "sources/soundsourceproxy.h"
-#include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachelease.h"
 #include "test/mixxxtest.h"
+#include "util/audiofingerprint.h"
 #include "util/db/dbconnectionpooler.h"
 
 using namespace mixxx;
@@ -113,7 +113,10 @@ TEST_F(StemCacheManagerTest, ImportExistingStemAndLookupHit) {
     ASSERT_TRUE(entry);
     EXPECT_EQ(4, entry->stemInfos.size());
     EXPECT_EQ(64, entry->cacheKey.size());
-    EXPECT_EQ(StemCacheManager::relativeObjectPath(entry->cacheKey), entry->relativePath);
+    EXPECT_TRUE(StemCacheManager::isObjectPath(entry->relativePath));
+    EXPECT_EQ(entry->cacheKey,
+            StemCacheManager::cacheKeyFromStemFileUrl(
+                    QUrl::fromLocalFile(manager.absolutePath(entry->relativePath))));
     EXPECT_TRUE(entry->relativePath.startsWith(
             QStringLiteral("objects/") + entry->cacheKey.left(2) + QChar('/')));
     EXPECT_FALSE(entry->audioFingerprint.isEmpty());
@@ -299,7 +302,7 @@ TEST_F(StemCacheManagerTest, CommitIsAtomicAndVisibleOnlyAfterRename) {
     EXPECT_EQ(1, manager.index()->bindingCount());
 }
 
-TEST_F(StemCacheManagerTest, KeepsThePresetOfAReusedFile) {
+TEST_F(StemCacheManagerTest, NewResultReplacesTheEarlierFile) {
     StemCacheManager manager(m_cacheDir);
     const DbConnectionPooler pooler(manager.dbConnectionPool());
     ASSERT_TRUE(manager.open());
@@ -314,16 +317,21 @@ TEST_F(StemCacheManagerTest, KeepsThePresetOfAReusedFile) {
     EXPECT_EQ(QStringLiteral("fast"), entry->preset);
     EXPECT_EQ(QStringLiteral("fast"), manager.index()->status(kTrackId).preset);
 
-    // The same model, so the same key: the first file stays.
+    const QString firstPath = manager.absolutePath(entry->relativePath);
+    const QString firstKey = entry->cacheKey;
+    // The same model, so the same key: the new file wins.
     options.preset = QStringLiteral("default");
     entry = manager.commitGenerated(original,
             stagePartFile(manager, QStringLiteral("job2.stem.mp4.part")),
             fourStems(),
             options);
     ASSERT_TRUE(entry);
-    EXPECT_EQ(QStringLiteral("fast"), entry->preset);
+    EXPECT_EQ(firstKey, entry->cacheKey);
+    EXPECT_NE(firstPath, manager.absolutePath(entry->relativePath));
+    EXPECT_FALSE(QFileInfo::exists(firstPath));
+    EXPECT_EQ(1, countFiles(manager.objectsDir()));
     ASSERT_TRUE(manager.reloadIndex());
-    EXPECT_EQ(QStringLiteral("fast"), manager.index()->status(kTrackId).preset);
+    EXPECT_EQ(QStringLiteral("default"), manager.index()->status(kTrackId).preset);
 }
 
 TEST_F(StemCacheManagerTest, FailedCommitLeavesNeitherFileNorRow) {
@@ -363,7 +371,9 @@ TEST_F(StemCacheManagerTest, FailedCommitLeavesNeitherFileNorRow) {
     EXPECT_EQ(0, manager.index()->entryCount());
 }
 
-TEST_F(StemCacheManagerTest, StartupPurgesTmpAndOrphans) {
+// Only our own temporary files go. A row without a file and a file without a row
+// may mean that the disk or the index has a problem, so both stay.
+TEST_F(StemCacheManagerTest, StartupPurgesTmpAndKeepsTheRest) {
     QString orphanPath;
     QString missingFileKey;
     QString keptKey;
@@ -400,18 +410,27 @@ TEST_F(StemCacheManagerTest, StartupPurgesTmpAndOrphans) {
     EXPECT_EQ(2, manager.index()->entryCount());
 
     const auto sweep = manager.sweepOnStartup();
-    EXPECT_EQ(1, sweep.rowsWithoutFile);
-    EXPECT_EQ(1, sweep.orphanFilesDeleted);
+    EXPECT_EQ(1, sweep.entriesWithoutFile);
+    EXPECT_EQ(1, sweep.unknownFiles);
+    EXPECT_EQ(QFileInfo(alacFixture()).size(), sweep.unknownBytes);
+    EXPECT_EQ(1, manager.unknownFiles());
     EXPECT_EQ(0, sweep.pendingDeletes);
-    EXPECT_FALSE(QFileInfo::exists(orphanPath));
-    EXPECT_FALSE(QFileInfo::exists(QFileInfo(orphanPath).absolutePath()));
-    EXPECT_EQ(1, manager.index()->entryCount());
-    EXPECT_TRUE(manager.index()->entry(keptKey).has_value());
-    EXPECT_FALSE(manager.index()->entry(missingFileKey).has_value());
-    EXPECT_EQ(1, countFiles(manager.objectsDir()));
+    EXPECT_TRUE(QFileInfo::exists(orphanPath));
+    EXPECT_EQ(2, countFiles(manager.objectsDir()));
+    EXPECT_TRUE(manager.index()->entry(keptKey)->isUsable());
+    EXPECT_FALSE(manager.index()->entry(missingFileKey)->isUsable());
+    // It takes no space, so it does not push out the others.
+    const qint64 size = QFileInfo(alacFixture()).size();
+    EXPECT_EQ(size, manager.evictToQuota(size).totalBytesBefore);
     ASSERT_TRUE(manager.reloadIndex());
-    EXPECT_EQ(1, manager.index()->entryCount());
-    EXPECT_EQ(1, manager.index()->bindingCount());
+    EXPECT_EQ(2, manager.index()->entryCount());
+    EXPECT_EQ(2, manager.index()->bindingCount());
+
+    // The disk is back.
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(objectOfMissingRow).absolutePath()));
+    ASSERT_TRUE(QFile::copy(alacFixture(), objectOfMissingRow));
+    EXPECT_EQ(0, manager.sweepOnStartup().entriesWithoutFile);
+    EXPECT_TRUE(manager.index()->entry(missingFileKey)->isUsable());
 }
 
 TEST_F(StemCacheManagerTest, SweepConfirmsMatchingBindings) {
@@ -535,7 +554,7 @@ TEST_F(StemCacheManagerTest, EvictsLruButSkipsLeasedAndPinned) {
     EXPECT_TRUE(manager.index()->entry(d->cacheKey).has_value());
 }
 
-TEST_F(StemCacheManagerTest, UpdateBindingStatConfirmsAndPersists) {
+TEST_F(StemCacheManagerTest, VerifyBindingConfirmsAndPersists) {
     StemCacheManager manager(m_cacheDir);
     const DbConnectionPooler pooler(manager.dbConnectionPool());
     ASSERT_TRUE(manager.open());
@@ -551,13 +570,20 @@ TEST_F(StemCacheManagerTest, UpdateBindingStatConfirmsAndPersists) {
     ASSERT_EQ(StemCacheIndex::LookupReason::Stale,
             manager.lookup(kTrackId, m_originalPath).reason);
     const QFileInfo info(m_originalPath);
-    EXPECT_TRUE(manager.updateBindingStat(canonical,
-            entry->profileId(),
+    const auto fingerprint = AudioFingerprinter::computeForFile(m_originalPath);
+    ASSERT_TRUE(fingerprint);
+    auto binding = manager.index()->bindingsForPath(canonical).value(0);
+    // The stems that were compared have been replaced meanwhile.
+    EXPECT_FALSE(manager.verifyBinding(
+            binding, QStringLiteral("objects/aa/other.stem.mp4"), 1, 1, *fingerprint));
+    EXPECT_TRUE(manager.verifyBinding(binding,
+            entry->relativePath,
             info.size(),
-            info.lastModified().toMSecsSinceEpoch()));
+            info.lastModified().toMSecsSinceEpoch(),
+            *fingerprint));
     EXPECT_EQ(StemCacheIndex::LookupReason::Hit, manager.lookup(kTrackId, m_originalPath).reason);
-    EXPECT_FALSE(manager.updateBindingStat(
-            canonical + QStringLiteral("x"), entry->profileId(), 1, 1));
+    binding.canonicalPath += QStringLiteral("x");
+    EXPECT_FALSE(manager.verifyBinding(binding, entry->relativePath, 1, 1, *fingerprint));
     // Persisted.
     ASSERT_TRUE(manager.reloadIndex());
     EXPECT_EQ(StemCacheIndex::LookupReason::Hit, manager.lookup(kTrackId, m_originalPath).reason);
@@ -604,11 +630,14 @@ TEST_F(StemCacheManagerTest, RebindKeepsOldBindingWhileOldPathExists) {
     const QFileInfo copyInfo(copyPath);
     const QString newPath = copyInfo.canonicalFilePath();
 
-    const auto result = manager.rebindBinding(oldPath,
+    const auto fingerprint = AudioFingerprinter::computeForFile(copyPath);
+    ASSERT_TRUE(fingerprint);
+    const auto result = manager.rebindBinding(manager.index()->bindingsForPath(oldPath).value(0),
+            entry->relativePath,
             newPath,
-            entry->profileId(),
             copyInfo.size(),
-            copyInfo.lastModified().toMSecsSinceEpoch());
+            copyInfo.lastModified().toMSecsSinceEpoch(),
+            *fingerprint);
     EXPECT_TRUE(result.rebound);
     EXPECT_FALSE(result.oldBindingDropped);
     EXPECT_EQ(2, manager.bindingsForTrack(kTrackId).size());
@@ -631,11 +660,15 @@ TEST_F(StemCacheManagerTest, RebindDropsOldBindingWhenOldPathIsGone) {
     EXPECT_TRUE(miss.trackBoundUnderOtherPath);
 
     const QFileInfo movedInfo(movedPath);
-    const auto result = manager.rebindBinding(oldPath,
+    const auto fingerprint = AudioFingerprinter::computeForFile(movedPath);
+    ASSERT_TRUE(fingerprint);
+    const auto oldBinding = manager.index()->bindingsForPath(oldPath).value(0);
+    const auto result = manager.rebindBinding(oldBinding,
+            entry->relativePath,
             movedInfo.canonicalFilePath(),
-            entry->profileId(),
             movedInfo.size(),
-            movedInfo.lastModified().toMSecsSinceEpoch());
+            movedInfo.lastModified().toMSecsSinceEpoch(),
+            *fingerprint);
     EXPECT_TRUE(result.rebound);
     EXPECT_TRUE(result.oldBindingDropped);
     const auto infos = manager.bindingsForTrack(kTrackId);
@@ -646,11 +679,12 @@ TEST_F(StemCacheManagerTest, RebindDropsOldBindingWhenOldPathIsGone) {
     EXPECT_EQ(1, manager.index()->bindingCount());
 
     // Unknown binding: nothing happens.
-    EXPECT_FALSE(manager.rebindBinding(oldPath,
+    EXPECT_FALSE(manager.rebindBinding(oldBinding,
+                                entry->relativePath,
                                 movedInfo.canonicalFilePath() + QStringLiteral("2"),
-                                entry->profileId(),
                                 1,
-                                1)
+                                1,
+                                *fingerprint)
                     .rebound);
 }
 
@@ -717,7 +751,7 @@ TEST_F(StemCacheManagerTest, FallsBackToOtherProfileWhenActiveMissing) {
     // An entry that went corrupted is skipped in favour of the other profile.
     const auto b = manager.importExistingStem(kTrackId, m_originalPath, alacFixture(), aac);
     ASSERT_TRUE(b);
-    ASSERT_TRUE(manager.markCorrupted(b->cacheKey));
+    ASSERT_TRUE(manager.markCorrupted(b->cacheKey, b->relativePath));
     result = manager.lookup(kTrackId, m_originalPath);
     ASSERT_TRUE(result.source);
     EXPECT_EQ(a->cacheKey, StemCacheManager::cacheKeyFromStemFileUrl(result.source->stemFileUrl));
@@ -751,7 +785,7 @@ TEST_F(StemCacheManagerTest, AlacAndAacEntriesCoexistAndSwitchWithPreference) {
     EXPECT_EQ(QStringLiteral("aac"), manager.index()->status(kTrackId).codecProfile);
 
     // OQ-10: dropping the active (AAC) entry falls back to the ALAC one.
-    ASSERT_TRUE(manager.markCorrupted(b->cacheKey));
+    ASSERT_TRUE(manager.markCorrupted(b->cacheKey, b->relativePath));
     result = manager.lookup(kTrackId, m_originalPath);
     ASSERT_TRUE(result.source);
     EXPECT_EQ(a->cacheKey, StemCacheManager::cacheKeyFromStemFileUrl(result.source->stemFileUrl));

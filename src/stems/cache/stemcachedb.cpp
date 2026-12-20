@@ -2,7 +2,9 @@
 #include "stems/cache/stemcachedb.h"
 
 #include <QAtomicInt>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -49,6 +51,18 @@ bool execSql(const QSqlDatabase& db, const QString& sql) {
         return false;
     }
     return true;
+}
+
+/// Only these two codes say something about the content of the file. Extended
+/// codes keep the primary code in the low byte.
+StemCacheDb::State stateFromError(const QSqlError& error) {
+    constexpr int kSqliteCorrupt = 11;
+    constexpr int kSqliteNotADb = 26;
+    bool ok = false;
+    const int code = error.nativeErrorCode().toInt(&ok) & 0xff;
+    return ok && (code == kSqliteCorrupt || code == kSqliteNotADb)
+            ? StemCacheDb::State::Damaged
+            : StemCacheDb::State::Unreadable;
 }
 
 bool execPrepared(QSqlQuery& query) {
@@ -99,16 +113,48 @@ const QString kCreateBindings = QStringLiteral(
 const QString kAddPresetColumn = QStringLiteral(
         "ALTER TABLE stem_entries ADD COLUMN preset TEXT NOT NULL DEFAULT ''");
 
+struct AddedColumn {
+    QString table;
+    QString column;
+};
+
+/// Text columns of fingerprint version 2, '' by default. An older build leaves
+/// them alone or, for rows it writes anew, empty.
+const QList<AddedColumn>& fingerprintColumns() {
+    static const QList<AddedColumn> s_columns = {
+            {QStringLiteral("stem_entries"), QStringLiteral("fingerprint2")},
+            {QStringLiteral("stem_entries"), QStringLiteral("fingerprint2_decoder")},
+            {QStringLiteral("stem_entries"), QStringLiteral("fingerprint2_path")},
+            {QStringLiteral("track_stem_bindings"), QStringLiteral("fingerprint2")},
+            {QStringLiteral("track_stem_bindings"), QStringLiteral("verified_stat")},
+    };
+    return s_columns;
+}
+
+QString addTextColumn(const AddedColumn& added) {
+    return QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 TEXT NOT NULL DEFAULT ''")
+            .arg(added.table, added.column);
+}
+
+const QString kCreatePendingDeletes = QStringLiteral(
+        "CREATE TABLE IF NOT EXISTS pending_deletes (relative_path TEXT PRIMARY KEY)");
+
+/// A null string would violate NOT NULL.
+QString notNull(const QString& text) {
+    return text.isNull() ? QStringLiteral("") : text;
+}
+
 const QString kEntryColumns = QStringLiteral(
         "cache_key,audio_fingerprint,fingerprint_decoder,relative_path,"
         "file_size_bytes,provider_id,model_id,provider_version,codec_profile,"
         "stem_format_version,sample_rate,frame_length,source_channels,"
         "source_bitrate,source_frame_length,frame_offset,stem_info_json,"
-        "created_at_utc,last_accessed_utc,pinned,corrupted,preset");
+        "created_at_utc,last_accessed_utc,pinned,corrupted,preset,"
+        "fingerprint2,fingerprint2_decoder,fingerprint2_path");
 
 const QString kBindingColumns = QStringLiteral(
         "track_id,canonical_path,profile_id,source_size_bytes,"
-        "source_mtime_utc,audio_fingerprint,cache_key");
+        "source_mtime_utc,audio_fingerprint,cache_key,fingerprint2,verified_stat");
 
 QString placeholders(int count) {
     QStringList list;
@@ -130,10 +176,12 @@ bool insertOrReplaceEntryImpl(const QSqlDatabase& db, const StemCacheEntry& entr
             updates.append(QStringLiteral("%1=excluded.%1").arg(column));
         }
     }
-    query.prepare(QStringLiteral(
-            "INSERT INTO stem_entries (%1) VALUES (%2) "
-            "ON CONFLICT(cache_key) DO UPDATE SET %3")
-                    .arg(kEntryColumns, placeholders(22), updates.join(QChar(','))));
+    query.prepare(
+            QStringLiteral("INSERT INTO stem_entries (%1) VALUES (%2) "
+                           "ON CONFLICT(cache_key) DO UPDATE SET %3")
+                    .arg(kEntryColumns,
+                            placeholders(static_cast<int>(columns.size())),
+                            updates.join(QChar(','))));
     query.addBindValue(entry.cacheKey);
     query.addBindValue(entry.audioFingerprint);
     query.addBindValue(entry.fingerprintDecoder);
@@ -155,15 +203,17 @@ bool insertOrReplaceEntryImpl(const QSqlDatabase& db, const StemCacheEntry& entr
     query.addBindValue(entry.lastAccessedUtc);
     query.addBindValue(entry.pinned ? 1 : 0);
     query.addBindValue(entry.corrupted ? 1 : 0);
-    // A null string would violate NOT NULL.
-    query.addBindValue(entry.preset.isNull() ? QStringLiteral("") : entry.preset);
+    query.addBindValue(notNull(entry.preset));
+    query.addBindValue(notNull(entry.fingerprint2));
+    query.addBindValue(notNull(entry.fingerprint2Decoder));
+    query.addBindValue(notNull(entry.fingerprint2Path));
     return execPrepared(query);
 }
 
 bool insertOrReplaceBindingImpl(const QSqlDatabase& db, const StemCacheBinding& binding) {
     QSqlQuery query(db);
     query.prepare(QStringLiteral("INSERT OR REPLACE INTO track_stem_bindings (%1) VALUES (%2)")
-                    .arg(kBindingColumns, placeholders(7)));
+                    .arg(kBindingColumns, placeholders(9)));
     query.addBindValue(binding.trackId.isValid() ? binding.trackId.toVariant() : QVariant());
     query.addBindValue(binding.canonicalPath);
     query.addBindValue(binding.profileId);
@@ -171,7 +221,28 @@ bool insertOrReplaceBindingImpl(const QSqlDatabase& db, const StemCacheBinding& 
     query.addBindValue(binding.sourceMtimeUtc);
     query.addBindValue(binding.audioFingerprint);
     query.addBindValue(binding.cacheKey);
+    query.addBindValue(notNull(binding.fingerprint2));
+    query.addBindValue(notNull(binding.verifiedStat));
     return execPrepared(query);
+}
+
+bool execWithValue(const QSqlDatabase& db, const QString& sql, const QString& value) {
+    QSqlQuery query(db);
+    query.prepare(sql);
+    query.addBindValue(value);
+    return execPrepared(query);
+}
+
+bool addPendingDeleteImpl(const QSqlDatabase& db, const QString& relativePath) {
+    return execWithValue(db,
+            QStringLiteral("INSERT OR IGNORE INTO pending_deletes (relative_path) VALUES (?)"),
+            relativePath);
+}
+
+bool removePendingDeleteImpl(const QSqlDatabase& db, const QString& relativePath) {
+    return execWithValue(db,
+            QStringLiteral("DELETE FROM pending_deletes WHERE relative_path = ?"),
+            relativePath);
 }
 
 } // anonymous namespace
@@ -220,24 +291,81 @@ int StemCacheDb::schemaVersion() const {
 }
 
 bool StemCacheDb::initialize() {
+    m_state = open();
+    return m_state == State::Ok || m_state == State::Created;
+}
+
+StemCacheDb::State StemCacheDb::open() {
     const QSqlDatabase db = connection();
     if (!db.isOpen()) {
-        return false;
+        return State::Unreadable;
     }
-    const int version = schemaVersion();
-    if (version < 0) {
-        return false;
-    }
-    if (version == kSchemaVersion) {
-        return addMissingColumns(db);
+    int version = -1;
+    {
+        // The first statement that reads the file.
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral("PRAGMA user_version")) || !query.next()) {
+            kLogger.warning() << "Failed to read" << m_filePath << query.lastError();
+            return stateFromError(query.lastError());
+        }
+        version = query.value(0).toInt();
     }
     if (version > kSchemaVersion) {
         kLogger.warning() << "Stem cache database" << m_filePath << "has schema version"
                           << version << "newer than supported" << kSchemaVersion;
-        return false;
+        return State::Newer;
     }
-    // version == 0: empty database. Future migrations go here.
-    return createSchema(db);
+    {
+        // Damage in a page that is only read later would look like missing rows.
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral("PRAGMA quick_check(1)")) || !query.next()) {
+            kLogger.warning() << "Failed to check" << m_filePath << query.lastError();
+            return stateFromError(query.lastError());
+        }
+        if (query.value(0).toString() != QStringLiteral("ok")) {
+            kLogger.warning() << "Damaged stem cache database" << m_filePath
+                              << query.value(0).toString();
+            return State::Damaged;
+        }
+    }
+    if (version == kSchemaVersion) {
+        return addMissingColumns(db) ? State::Ok : State::Unreadable;
+    }
+    // version 0: an empty database. createSchema() fails if it is not.
+    // Future migrations go here.
+    return createSchema(db) ? State::Created : State::Unreadable;
+}
+
+QString StemCacheDb::moveAside() {
+    const QString movedPath = m_filePath + QStringLiteral(".damaged-") +
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString walSuffix = QStringLiteral("-wal");
+    QSqlDatabase db = connection();
+    db.close();
+    // The log first: alone it would be applied to the new database.
+    const bool hasWal = QFile::exists(m_filePath + walSuffix);
+    bool moved = !QFile::exists(movedPath) &&
+            (!hasWal || QFile::rename(m_filePath + walSuffix, movedPath + walSuffix));
+    if (moved && !QFile::rename(m_filePath, movedPath)) {
+        moved = false;
+        if (hasWal) {
+            QFile::rename(movedPath + walSuffix, m_filePath + walSuffix);
+        }
+    }
+    {
+        // The PRAGMAs of connection() are per connection.
+        const QMutexLocker locker(&m_mutex);
+        m_initializedConnections.remove(db.connectionName());
+    }
+    if (!moved) {
+        kLogger.warning() << "Failed to rename the damaged database" << m_filePath;
+        return QString();
+    }
+    kLogger.warning() << "Renamed the damaged database to" << movedPath;
+    if (!db.open()) {
+        kLogger.warning() << "Failed to open a new database" << db.lastError();
+    }
+    return QFileInfo(movedPath).fileName();
 }
 
 bool StemCacheDb::createSchema(const QSqlDatabase& db) {
@@ -254,10 +382,11 @@ bool StemCacheDb::createSchema(const QSqlDatabase& db) {
     if (!transaction) {
         return false;
     }
-    const QStringList statements = {
+    QStringList statements = {
             kCreateEntries,
             kAddPresetColumn,
             kCreateBindings,
+            kCreatePendingDeletes,
             QStringLiteral("CREATE INDEX idx_bindings_track_id "
                            "ON track_stem_bindings(track_id, profile_id)"),
             QStringLiteral("CREATE INDEX idx_bindings_cache_key "
@@ -268,7 +397,10 @@ bool StemCacheDb::createSchema(const QSqlDatabase& db) {
                            "ON stem_entries(audio_fingerprint)"),
             QStringLiteral("PRAGMA user_version = %1").arg(kSchemaVersion),
     };
-    for (const auto& sql : statements) {
+    for (const auto& added : fingerprintColumns()) {
+        statements.append(addTextColumn(added));
+    }
+    for (const auto& sql : std::as_const(statements)) {
         if (!execSql(db, sql)) {
             return false;
         }
@@ -282,17 +414,36 @@ bool StemCacheDb::createSchema(const QSqlDatabase& db) {
 }
 
 bool StemCacheDb::addMissingColumns(const QSqlDatabase& db) {
-    if (db.record(QStringLiteral("stem_entries")).contains(QStringLiteral("preset"))) {
+    QStringList statements;
+    if (!db.record(QStringLiteral("stem_entries")).contains(QStringLiteral("preset"))) {
+        statements.append(kAddPresetColumn);
+        // Only one preset uses this model. The others share theirs, so the preset
+        // of older entries stays unknown.
+        statements.append(
+                QStringLiteral("UPDATE stem_entries SET preset = 'quality' "
+                               "WHERE model_id = 'htdemucs_ft_specialists'"));
+    }
+    for (const auto& added : fingerprintColumns()) {
+        if (!db.record(added.table).contains(added.column)) {
+            statements.append(addTextColumn(added));
+        }
+    }
+    if (!db.tables().contains(QStringLiteral("pending_deletes"))) {
+        statements.append(kCreatePendingDeletes);
+    }
+    if (statements.isEmpty()) {
         return true;
     }
     SqlTransaction transaction(db);
-    // Only one preset uses this model. The others share theirs, so the preset of
-    // older entries stays unknown.
-    return transaction && execSql(db, kAddPresetColumn) &&
-            execSql(db,
-                    QStringLiteral("UPDATE stem_entries SET preset = 'quality' "
-                                   "WHERE model_id = 'htdemucs_ft_specialists'")) &&
-            transaction.commit();
+    if (!transaction) {
+        return false;
+    }
+    for (const auto& sql : std::as_const(statements)) {
+        if (!execSql(db, sql)) {
+            return false;
+        }
+    }
+    return transaction.commit();
 }
 
 bool StemCacheDb::insertOrReplaceEntry(const StemCacheEntry& entry) {
@@ -303,24 +454,64 @@ bool StemCacheDb::insertOrReplaceBinding(const StemCacheBinding& binding) {
     return insertOrReplaceBindingImpl(connection(), binding);
 }
 
-bool StemCacheDb::insertEntryAndBinding(
-        const StemCacheEntry& entry, const StemCacheBinding& binding) {
+bool StemCacheDb::insertEntryAndBinding(const StemCacheEntry& entry,
+        const StemCacheBinding& binding,
+        const QString& retiredPath) {
     const QSqlDatabase db = connection();
     SqlTransaction transaction(db);
     if (!transaction) {
         return false;
     }
-    if (!insertOrReplaceEntryImpl(db, entry) || !insertOrReplaceBindingImpl(db, binding)) {
+    if (!insertOrReplaceEntryImpl(db, entry) || !insertOrReplaceBindingImpl(db, binding) ||
+            !removePendingDeleteImpl(db, entry.relativePath)) {
+        return false;
+    }
+    if (!retiredPath.isEmpty() && retiredPath != entry.relativePath &&
+            !addPendingDeleteImpl(db, retiredPath)) {
         return false;
     }
     return transaction.commit();
 }
 
 bool StemCacheDb::deleteEntry(const QString& cacheKey) {
+    const QSqlDatabase db = connection();
+    SqlTransaction transaction(db);
+    return transaction &&
+            execWithValue(db,
+                    QStringLiteral("INSERT OR IGNORE INTO pending_deletes (relative_path) "
+                                   "SELECT relative_path FROM stem_entries WHERE cache_key = ?"),
+                    cacheKey) &&
+            execWithValue(db,
+                    QStringLiteral("DELETE FROM stem_entries WHERE cache_key = ?"),
+                    cacheKey) &&
+            transaction.commit();
+}
+
+bool StemCacheDb::addPendingDelete(const QString& relativePath) {
+    return addPendingDeleteImpl(connection(), relativePath);
+}
+
+bool StemCacheDb::removePendingDelete(const QString& relativePath) {
+    return removePendingDeleteImpl(connection(), relativePath);
+}
+
+std::optional<QStringList> StemCacheDb::loadPendingDeletes() const {
+    QStringList result;
     QSqlQuery query(connection());
-    query.prepare(QStringLiteral("DELETE FROM stem_entries WHERE cache_key = ?"));
-    query.addBindValue(cacheKey);
-    return execPrepared(query);
+    if (!query.exec(QStringLiteral("SELECT relative_path FROM pending_deletes "
+                                   "WHERE relative_path NOT IN "
+                                   "(SELECT relative_path FROM stem_entries)"))) {
+        kLogger.warning() << "Failed to load pending deletes" << query.lastError();
+        return std::nullopt;
+    }
+    while (query.next()) {
+        result.append(query.value(0).toString());
+    }
+    if (query.lastError().isValid()) {
+        kLogger.warning() << "Failed to load all pending deletes" << query.lastError();
+        return std::nullopt;
+    }
+    return result;
 }
 
 bool StemCacheDb::deleteBinding(const QString& canonicalPath, const QString& profileId) {
@@ -332,49 +523,36 @@ bool StemCacheDb::deleteBinding(const QString& canonicalPath, const QString& pro
     return execPrepared(query);
 }
 
-bool StemCacheDb::updateBindingStat(const QString& canonicalPath,
-        const QString& profileId,
-        qint64 sourceSizeBytes,
-        qint64 sourceMtimeUtc) {
-    QSqlQuery query(connection());
-    query.prepare(QStringLiteral(
-            "UPDATE track_stem_bindings SET source_size_bytes = ?, source_mtime_utc = ? "
-            "WHERE canonical_path = ? AND profile_id = ?"));
-    query.addBindValue(sourceSizeBytes);
-    query.addBindValue(sourceMtimeUtc);
-    query.addBindValue(canonicalPath);
-    query.addBindValue(profileId);
-    return execPrepared(query) && query.numRowsAffected() > 0;
-}
-
-bool StemCacheDb::replaceBinding(
-        const StemCacheBinding& newBinding, const QString& deleteOldPath) {
+bool StemCacheDb::storeVerification(
+        const StemCacheBinding& binding, const StemCacheEntry& entry) {
     const QSqlDatabase db = connection();
     SqlTransaction transaction(db);
     if (!transaction) {
         return false;
     }
-    if (!insertOrReplaceBindingImpl(db, newBinding)) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+            "UPDATE stem_entries SET audio_fingerprint = ?, fingerprint_decoder = ?, "
+            "fingerprint2 = ?, fingerprint2_decoder = ?, fingerprint2_path = ? "
+            "WHERE cache_key = ?"));
+    query.addBindValue(entry.audioFingerprint);
+    query.addBindValue(entry.fingerprintDecoder);
+    query.addBindValue(notNull(entry.fingerprint2));
+    query.addBindValue(notNull(entry.fingerprint2Decoder));
+    query.addBindValue(notNull(entry.fingerprint2Path));
+    query.addBindValue(entry.cacheKey);
+    if (!execPrepared(query) || !insertOrReplaceBindingImpl(db, binding)) {
         return false;
-    }
-    if (!deleteOldPath.isEmpty() && deleteOldPath != newBinding.canonicalPath) {
-        QSqlQuery query(db);
-        query.prepare(QStringLiteral(
-                "DELETE FROM track_stem_bindings WHERE canonical_path = ? AND profile_id = ?"));
-        query.addBindValue(deleteOldPath);
-        query.addBindValue(newBinding.profileId);
-        if (!execPrepared(query)) {
-            return false;
-        }
     }
     return transaction.commit();
 }
 
-bool StemCacheDb::setEntryCorrupted(const QString& cacheKey, bool corrupted) {
+bool StemCacheDb::setEntryCorrupted(const QString& cacheKey, const QString& relativePath) {
     QSqlQuery query(connection());
-    query.prepare(QStringLiteral("UPDATE stem_entries SET corrupted = ? WHERE cache_key = ?"));
-    query.addBindValue(corrupted ? 1 : 0);
+    query.prepare(QStringLiteral(
+            "UPDATE stem_entries SET corrupted = 1 WHERE cache_key = ? AND relative_path = ?"));
     query.addBindValue(cacheKey);
+    query.addBindValue(relativePath);
     return execPrepared(query);
 }
 
@@ -402,12 +580,12 @@ bool StemCacheDb::updateLastAccessed(const QHash<QString, qint64>& lastAccessedU
     return transaction.commit();
 }
 
-QList<StemCacheEntry> StemCacheDb::loadEntries() const {
+std::optional<QList<StemCacheEntry>> StemCacheDb::loadEntries() const {
     QList<StemCacheEntry> result;
     QSqlQuery query(connection());
     if (!query.exec(QStringLiteral("SELECT %1 FROM stem_entries").arg(kEntryColumns))) {
         kLogger.warning() << "Failed to load entries" << query.lastError();
-        return result;
+        return std::nullopt;
     }
     while (query.next()) {
         StemCacheEntry entry;
@@ -434,17 +612,25 @@ QList<StemCacheEntry> StemCacheDb::loadEntries() const {
         entry.pinned = query.value(i++).toInt() != 0;
         entry.corrupted = query.value(i++).toInt() != 0;
         entry.preset = query.value(i++).toString();
+        entry.fingerprint2 = query.value(i++).toString();
+        entry.fingerprint2Decoder = query.value(i++).toString();
+        entry.fingerprint2Path = query.value(i++).toString();
         result.append(entry);
+    }
+    // next() also returns false on an error in the middle.
+    if (query.lastError().isValid()) {
+        kLogger.warning() << "Failed to load all entries" << query.lastError();
+        return std::nullopt;
     }
     return result;
 }
 
-QList<StemCacheBinding> StemCacheDb::loadBindings() const {
+std::optional<QList<StemCacheBinding>> StemCacheDb::loadBindings() const {
     QList<StemCacheBinding> result;
     QSqlQuery query(connection());
     if (!query.exec(QStringLiteral("SELECT %1 FROM track_stem_bindings").arg(kBindingColumns))) {
         kLogger.warning() << "Failed to load bindings" << query.lastError();
-        return result;
+        return std::nullopt;
     }
     while (query.next()) {
         StemCacheBinding binding;
@@ -459,7 +645,14 @@ QList<StemCacheBinding> StemCacheDb::loadBindings() const {
         binding.sourceMtimeUtc = query.value(i++).toLongLong();
         binding.audioFingerprint = query.value(i++).toString();
         binding.cacheKey = query.value(i++).toString();
+        binding.fingerprint2 = query.value(i++).toString();
+        binding.verifiedStat = query.value(i++).toString();
         result.append(binding);
+    }
+    // next() also returns false on an error in the middle.
+    if (query.lastError().isValid()) {
+        kLogger.warning() << "Failed to load all bindings" << query.lastError();
+        return std::nullopt;
     }
     return result;
 }

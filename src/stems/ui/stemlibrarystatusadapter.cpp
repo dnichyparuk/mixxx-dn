@@ -102,7 +102,8 @@ QString presetLine(const QString& preset) {
 bool StemLibraryStatusAdapter::Snapshot::isSameState(const Snapshot& other) const {
     return state == other.state && codecProfile == other.codecProfile &&
             modelId == other.modelId && preset == other.preset && errorMessage == other.errorMessage &&
-            waveformState == other.waveformState && cacheEnabled == other.cacheEnabled;
+            confirmed == other.confirmed && waveformState == other.waveformState &&
+            cacheEnabled == other.cacheEnabled && suggestedCues == other.suggestedCues;
 }
 
 StemLibraryStatusAdapter::StemLibraryStatusAdapter(StemService* pService)
@@ -163,7 +164,10 @@ StemLibraryStatusAdapter::Snapshot StemLibraryStatusAdapter::snapshot(TrackId tr
         snapshot.codecProfile = status.codecProfile;
         snapshot.modelId = status.modelId;
         snapshot.preset = status.preset;
+        snapshot.errorMessage = status.errorMessage;
+        snapshot.confirmed = status.confirmed;
         snapshot.waveformState = m_pService->stemWaveformState(trackId);
+        snapshot.suggestedCues = m_pService->suggestedCuesText(trackId);
         break;
     case State::Generating:
         snapshot.progressPercent = status.progressPercent;
@@ -261,6 +265,16 @@ QString StemLibraryStatusAdapter::toolTipForSnapshot(const Snapshot& snapshot) {
         break;
     }
     if ((snapshot.state == State::Cached || snapshot.state == State::Bypassed) &&
+            !snapshot.errorMessage.isEmpty()) {
+        lines.append(tr("Making them again failed, the earlier stems are kept. Reason: %1")
+                        .arg(snapshot.errorMessage));
+    }
+    if (snapshot.state == State::Cached && !snapshot.confirmed) {
+        lines.append(
+                tr("Not in use yet: Mixxx first checks that they belong to this file. "
+                   "If this stays, choose \"Regenerate Stems\"."));
+    }
+    if ((snapshot.state == State::Cached || snapshot.state == State::Bypassed) &&
             !snapshot.cacheEnabled) {
         lines.append(tr("Cached stems are disabled in the preferences."));
     }
@@ -278,6 +292,9 @@ QString StemLibraryStatusAdapter::toolTipForSnapshot(const Snapshot& snapshot) {
         break;
     case StemService::StemWaveformState::None:
         break;
+    }
+    if (!snapshot.suggestedCues.isEmpty()) {
+        lines.append(snapshot.suggestedCues);
     }
     return lines.join(QChar('\n'));
 }

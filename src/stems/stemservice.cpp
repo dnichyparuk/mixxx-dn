@@ -3,15 +3,21 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
 #include <QMutexLocker>
 #include <QThread>
+#include <QTimer>
 
 #include "control/controlproxy.h"
+#include "errordialoghandler.h"
 #include "library/dao/analysisdao.h"
+#include "library/library_prefs.h"
 #include "mixer/playerinfo.h"
 #include "moc_stemservice.cpp"
 #include "preferences/waveformsettings.h"
+#include "stems/cache/stemorigincheck.h"
+#include "stems/cues/cuesuggestions.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
@@ -44,6 +50,8 @@ const QString kDefaultGeneratorCodec = QStringLiteral("alac");
 
 constexpr int kStemCount = 4;
 constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
+constexpr int kProblemRetryMillis = 500;
+constexpr int kProblemAttempts = 60;
 
 const QString kReverifyTaskPrefix = QStringLiteral("reverify|");
 const QString kWaveformCleanupTaskPrefix = QStringLiteral("waveforms|");
@@ -271,6 +279,54 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
             this,
             &StemService::statusChanged,
             Qt::QueuedConnection);
+    m_pCueSuggestions =
+            std::make_unique<CueSuggestions>(m_pConfig, &m_cacheManager, [this]() {
+                return m_pScheduler->isRunning();
+            });
+    m_pScheduler->setBatchGate([this]() {
+        return m_pCueSuggestions->mayStartBatchJob();
+    });
+    connect(m_pCueSuggestions.get(),
+            &CueSuggestions::batchGateChanged,
+            m_pScheduler.get(),
+            &StemGenerationScheduler::batchGateChanged);
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::runningChanged,
+            m_pCueSuggestions.get(),
+            &CueSuggestions::onStemJobsChanged);
+    connect(m_pScheduler.get(),
+            &StemGenerationScheduler::stemsCommitted,
+            m_pCueSuggestions.get(),
+            &CueSuggestions::onStemsCommitted);
+    connect(m_pCueSuggestions.get(),
+            &CueSuggestions::statusChanged,
+            this,
+            [this](const QString& canonicalPath) {
+                const auto bindings = m_cacheManager.index()->bindingsForPath(canonicalPath);
+                for (const auto& binding : bindings) {
+                    emit statusChanged(binding.trackId);
+                }
+            });
+    connect(m_pCueSuggestions.get(),
+            &CueSuggestions::removalFinished,
+            this,
+            [](int removed, int left) {
+                if (left == 0) {
+                    return;
+                }
+                auto* const pDialogHandler = ErrorDialogHandler::instance();
+                ErrorDialogProperties* const pProperties =
+                        pDialogHandler->newDialogProperties();
+                pProperties->setType(DLG_INFO);
+                pProperties->setTitle(tr("Suggested cue points"));
+                pProperties->setText(
+                        tr("Removed the suggested cue points of %1 track(s). Left out: %2, "
+                           "because they are on a playing deck or could not be changed now.")
+                                .arg(removed)
+                                .arg(left));
+                pProperties->setModal(false);
+                pDialogHandler->requestErrorDialog(pProperties);
+            });
     m_pStatusAdapter = std::make_unique<StemLibraryStatusAdapter>(this);
     m_pToolLocator = std::make_unique<StemToolLocator>([pSettings = m_pConfig]() {
         return StemToolSearchInput::fromConfig(pSettings);
@@ -288,6 +344,7 @@ StemService::StemService(UserSettingsPointer pConfig, QObject* pParent)
 
 StemService::~StemService() {
     DEBUG_ASSERT(instance() != this);
+    m_pCueSuggestions->shutdown();
     m_pExporter->shutdown();
     // Joins the worker before the state used by persistPendingState() goes.
     m_pScheduler->stop();
@@ -297,9 +354,11 @@ bool StemService::initialize(WorkerMode workerMode) {
     StemCacheSweepResult sweep;
     {
         const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
-        if (!pooler.isPooling() || !m_cacheManager.open()) {
+        // Without a connection open() fails and says why.
+        if (!m_cacheManager.open()) {
             kLogger.warning() << "Failed to open the stem cache in" << m_cacheManager.cacheDir()
                               << "- cached stems are disabled for this session";
+            m_cacheUnavailable = true;
             m_cacheManager.index()->setEnabled(false);
             // No generation without a cache: the scheduler reports jobs as failed.
             m_pWorker->stop();
@@ -308,15 +367,15 @@ bool StemService::initialize(WorkerMode workerMode) {
         // OQ-10: preferred by lookups.
         m_cacheManager.setActiveProfileId(
                 profileIdFromSettings(generationSettingsFromConfig(m_pConfig)));
-        // Before the worker starts: purges .tmp, orphans and rows without a
-        // file, and confirms the bindings whose original is unchanged.
+        // Before the worker starts: confirms the bindings whose original is
+        // unchanged.
         sweep = m_cacheManager.sweepOnStartup();
     }
     kLogger.info() << "Opened the stem cache in" << m_cacheManager.cacheDir() << "with"
                    << m_cacheManager.index()->entryCount() << "entries and"
                    << m_cacheManager.index()->bindingCount() << "bindings";
     for (const auto& binding : std::as_const(sweep.staleBindings)) {
-        requestReverification(binding.trackId, binding.canonicalPath);
+        queueReverification(binding.trackId, binding.canonicalPath, false);
     }
     if (!sweep.missingOriginalBindings.isEmpty()) {
         // R18a: kept; a relocated file is re-bound when the track is
@@ -342,6 +401,8 @@ void StemService::shutdown() {
     m_deckPlayProxies.clear();
     m_pNumDecksProxy.reset();
     m_pScheduler->bindToPlayerInfo(nullptr);
+    // Ends a running analysis. No cue is written afterwards.
+    m_pCueSuggestions->shutdown();
     // Cancels a running export and joins its thread.
     m_pExporter->shutdown();
     m_pScheduler->stop();
@@ -367,6 +428,106 @@ void StemService::bindToPlayers() {
         });
     }
     rebuildDeckPlayProxies();
+    if (!m_playersBound) {
+        m_playersBound = true;
+        connect(&PlayerInfo::instance(),
+                &PlayerInfo::trackChanged,
+                m_pCueSuggestions.get(),
+                [this](const QString&, TrackPointer pNewTrack, TrackPointer pOldTrack) {
+                    for (const auto& pTrack : {pNewTrack, pOldTrack}) {
+                        if (pTrack) {
+                            m_pCueSuggestions->onPlayerTrackChanged(pTrack->getId());
+                        }
+                    }
+                });
+        updateCueLibrary();
+    }
+    if (!m_cacheProblemShown && !cacheProblemText().isEmpty()) {
+        m_cacheProblemShown = true;
+        showCacheProblem(kProblemAttempts);
+    }
+}
+
+void StemService::showCacheProblem(int attemptsLeft) {
+    if (m_shutDown) {
+        return;
+    }
+    if (attemptsLeft > 0 && !QGuiApplication::focusWindow()) {
+        // Mixxx is still starting: the main window would hide the message.
+        QTimer::singleShot(kProblemRetryMillis, this, [this, attemptsLeft]() {
+            showCacheProblem(attemptsLeft - 1);
+        });
+        return;
+    }
+    auto* const pDialogHandler = ErrorDialogHandler::instance();
+    ErrorDialogProperties* const pProperties = pDialogHandler->newDialogProperties();
+    pProperties->setType(DLG_WARNING);
+    pProperties->setTitle(tr("Stem cache"));
+    pProperties->setText(cacheProblemText());
+    pProperties->setInfoText(unknownFilesText());
+    pProperties->setKey(QStringLiteral("stem_cache_problem"));
+    pProperties->setModal(false);
+    pDialogHandler->requestErrorDialog(pProperties);
+}
+
+QString StemService::cacheProblemText() const {
+    const QString cacheDir = QDir::toNativeSeparators(m_cacheManager.cacheDir());
+    switch (m_cacheManager.problem()) {
+    case StemCacheProblem::None:
+        break;
+    case StemCacheProblem::DirectoryUnavailable:
+        return tr(
+                "The folder for cached stems cannot be used: %1. "
+                "Cached stems are off until the next start of Mixxx.")
+                .arg(cacheDir);
+    case StemCacheProblem::InUse:
+        return tr(
+                "Another Mixxx is using the cached stems in %1. "
+                "Cached stems are off in this one. Nothing was changed. "
+                "To use them here, close the other Mixxx and start this one again.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexNewer:
+        return tr(
+                "The list of cached stems in %1 was written by a newer Mixxx. "
+                "Cached stems are off in this one. Nothing was changed.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexUnreadable:
+        return tr(
+                "The list of cached stems in %1 cannot be read at the moment. "
+                "Cached stems are off until the next start of Mixxx. "
+                "Nothing was changed, and no stems were deleted.")
+                .arg(cacheDir);
+    case StemCacheProblem::IndexDamaged:
+        return tr(
+                "The list of cached stems in %1 was damaged. Mixxx has renamed it "
+                "to %2 and started a new one. No stems were deleted, but Mixxx "
+                "cannot use the earlier files without the list. If you have a copy of "
+                "the list, close Mixxx and put the copy back.")
+                .arg(cacheDir, m_cacheManager.renamedIndex());
+    case StemCacheProblem::IndexMissing:
+        return tr(
+                "There are stem files in %1, but their list (%2) is missing. Mixxx "
+                "has started a new one. No stems were deleted, but Mixxx cannot use "
+                "the files without the list. If you have a copy of the list, close "
+                "Mixxx and put the copy back.")
+                .arg(cacheDir, StemCacheDb::kFileName);
+    }
+    return QString();
+}
+
+QString StemService::unknownFilesText() const {
+    const int count = m_cacheManager.unknownFiles();
+    if (count == 0) {
+        return QString();
+    }
+    return tr(
+            "%n file(s) in the folder %1 are not in the list of cached stems (%2 GB). "
+            "Mixxx does not use them, does not delete them and does not count them "
+            "for the limit.",
+            nullptr,
+            count)
+            .arg(QDir::toNativeSeparators(m_cacheManager.objectsDir()),
+                    QString::number(m_cacheManager.unknownBytes() / kBytesPerGb, 'f', 2));
 }
 
 void StemService::rebuildDeckPlayProxies() {
@@ -413,6 +574,7 @@ void StemService::updateAutoPause() {
     m_pScheduler->setDeckJobHold(holdCpuJobs
                     ? StemGenerationScheduler::DeckJobHold::CpuJobs
                     : StemGenerationScheduler::DeckJobHold::None);
+    m_pCueSuggestions->setDeckPlaying(anyDeckPlaying);
     const bool pauseBatchJobs = anyDeckPlaying && isPauseDuringPlayback();
     if (pauseBatchJobs == m_autoPaused) {
         return;
@@ -561,6 +723,8 @@ void StemService::reloadGenerationSettings() {
     m_pScheduler->setDeckSettings(deckGenerationSettingsFromConfig(m_pConfig));
     m_cacheManager.setActiveProfileId(profileIdFromSettings(settings));
     updateAutoPause();
+    updateCueTools();
+    m_pCueSuggestions->applySettings();
 }
 
 std::shared_ptr<const StemToolSnapshot> StemService::toolSnapshot() const {
@@ -590,6 +754,7 @@ void StemService::recheckGeneratorTools() {
     m_pToolLocator->refresh();
     // The user looked again: go on with a queue that was held.
     m_pScheduler->setGeneratorHold(false);
+    updateCueTools();
 }
 
 void StemService::onToolsChanged() {
@@ -598,6 +763,7 @@ void StemService::onToolsChanged() {
         kLogger.info() << line;
     }
     registerBuiltInProviders();
+    updateCueTools();
     // Something else is there now: try the queue again.
     m_pScheduler->setGeneratorHold(false);
     if (m_pDeckControls) {
@@ -631,10 +797,76 @@ void StemService::registerBuiltInProviders() {
 void StemService::setTrackLookup(TrackLookup trackLookup) {
     m_trackLookup = trackLookup;
     m_pScheduler->setTrackLookup(std::move(trackLookup));
+    updateCueLibrary();
 }
 
 void StemService::setTrackLoader(TrackLookup trackLoader) {
+    m_trackLoader = trackLoader;
     m_pScheduler->setTrackLoader(std::move(trackLoader));
+    updateCueLibrary();
+}
+
+void StemService::setTrackSaver(TrackSaver trackSaver) {
+    m_trackSaver = std::move(trackSaver);
+    updateCueLibrary();
+}
+
+void StemService::updateCueLibrary() {
+    if (!m_playersBound || !m_trackLookup || !m_trackLoader || !m_trackSaver) {
+        return;
+    }
+    CueLibrary library;
+    library.lookup = m_trackLookup;
+    library.load = m_trackLoader;
+    library.save = m_trackSaver;
+    library.isInPlayer = [](const TrackPointer& pTrack) {
+        return PlayerInfo::instance().isTrackLoaded(pTrack);
+    };
+    library.isExportingTags = [pConfig = m_pConfig]() {
+        return pConfig->getValue(
+                mixxx::library::prefs::kSyncTrackMetadataConfigKey, false);
+    };
+    m_pCueSuggestions->setLibrary(std::move(library));
+    m_pCueSuggestions->start();
+}
+
+void StemService::updateCueTools() {
+    const auto pSnapshot = m_pToolLocator->snapshot();
+    CueTools tools;
+    tools.python = pSnapshot->python.path;
+    tools.ffmpeg = pSnapshot->ffmpeg.path;
+    if (!pSnapshot->wrapper.path.isEmpty()) {
+        tools.script = QFileInfo(pSnapshot->wrapper.path)
+                               .absoluteDir()
+                               .filePath(CueRunner::kScriptName);
+    }
+    m_pCueSuggestions->setTools(tools);
+}
+
+void StemService::removeSuggestedCues(const TrackPointerList& tracks) {
+    DEBUG_ASSERT(QThread::currentThread() == thread());
+    m_pCueSuggestions->removeFromTracks(tracks, [this](const TrackPointer& pTrack) {
+        for (int i = 0; i < static_cast<int>(m_deckPlayProxies.size()); ++i) {
+            const auto& pProxy = m_deckPlayProxies[i];
+            if (pProxy->valid() && pProxy->get() > 0.0 &&
+                    PlayerInfo::instance().getTrackInfo(deckPlayConfigKey(i).group) == pTrack) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
+QString StemService::suggestedCuesText(TrackId trackId) const {
+    const auto bindings = m_cacheManager.index()->bindingsForTrack(trackId);
+    for (const auto& binding : bindings) {
+        const QString text = CueSuggestions::statusText(
+                m_pCueSuggestions->status(binding.canonicalPath));
+        if (!text.isEmpty()) {
+            return text;
+        }
+    }
+    return QString();
 }
 
 void StemService::setWaveformCleanup(WaveformCleanup waveformCleanup) {
@@ -648,7 +880,7 @@ bool StemService::isEnabled() const {
 
 void StemService::setEnabled(bool enabled) {
     m_pConfig->setValue(kUseCachedStemsConfigKey, enabled);
-    m_cacheManager.index()->setEnabled(enabled);
+    m_cacheManager.index()->setEnabled(enabled && !m_cacheUnavailable);
     if (m_pSwapOwner) {
         m_pSwapOwner->cancelForbiddenSwaps();
     }
@@ -686,21 +918,33 @@ void StemService::reportCorrupted(const QUrl& stemFileUrl) {
         return;
     }
     kLogger.warning() << "Cached stem file reported corrupted" << stemFileUrl;
-    m_cacheManager.index()->markEntryCorrupted(cacheKey);
+    const QString relativePath =
+            QDir(m_cacheManager.cacheDir()).relativeFilePath(stemFileUrl.toLocalFile());
+    if (!m_cacheManager.index()->markEntryCorrupted(cacheKey, relativePath)) {
+        // Deleted, or replaced by new stems.
+        return;
+    }
     const QMutexLocker locker(&m_mutex);
-    m_pendingCorruptedKeys.insert(cacheKey);
+    m_pendingCorrupted.insert(cacheKey, relativePath);
 }
 
 void StemService::requestReverification(TrackId trackId, const QString& canonicalPath) {
+    queueReverification(trackId, canonicalPath, true);
+}
+
+void StemService::queueReverification(
+        TrackId trackId, const QString& canonicalPath, bool urgent) {
     if (canonicalPath.isEmpty()) {
         return;
     }
     const StemReverifyRequest request{trackId, canonicalPath};
     // Only the TrackId and the path cross threads (R18b).
-    if (m_pWorker->queueMaintenanceTask(kReverifyTaskPrefix + request.key(),
+    if (m_pWorker->queueMaintenanceTask(
+                kReverifyTaskPrefix + request.key(),
                 [this, trackId, canonicalPath]() {
                     runReverification(trackId, canonicalPath);
-                })) {
+                },
+                urgent)) {
         kLogger.debug() << "Queued re-verification of" << canonicalPath << "for track"
                         << trackId;
     }
@@ -730,11 +974,19 @@ void StemService::runReverification(TrackId trackId, const QString& canonicalPat
 }
 
 void StemService::onReverified(const StemReverifyResult& result) {
+    m_pCueSuggestions->onStemsVerified();
     const TrackId trackId = result.trackId;
     if (!trackId.isValid()) {
         return;
     }
-    if (result.hasNewOrConfirmedBinding()) {
+    const bool onlyProven = result.reboundBindings == 0 && result.droppedBindings == 0 &&
+            result.onlyProvenBindings == result.confirmedBindings;
+    if (onlyProven && (!m_trackLookup || !m_trackLookup(trackId))) {
+        // Nothing that the library or a deck shows has changed. Without this,
+        // the first start with the cache of an older build would request the
+        // stem waveforms of all its tracks.
+        emit statusChanged(trackId);
+    } else if (result.hasNewOrConfirmedBinding()) {
         m_pScheduler->notifyStemsReverified(trackId);
     } else if (result.droppedBindings > 0) {
         if (hasCachedStems(trackId)) {
@@ -742,6 +994,9 @@ void StemService::onReverified(const StemReverifyResult& result) {
         } else {
             resetLiveTracks({trackId});
         }
+    } else {
+        // The stems turned out to be damaged.
+        emit statusChanged(trackId);
     }
 }
 
@@ -760,7 +1015,7 @@ bool StemService::hasCachedStems(TrackId trackId) const {
     const auto bindings = pIndex->bindingsForTrack(trackId);
     for (const auto& binding : bindings) {
         const auto entry = pIndex->entry(binding.cacheKey);
-        if (entry && !entry->corrupted) {
+        if (entry && entry->isUsable()) {
             return true;
         }
     }
@@ -904,13 +1159,12 @@ bool StemService::regenerateStems(const TrackPointer& pTrack) {
             m_pScheduler->isScheduled(trackId)) {
         return false;
     }
-    if (!m_cacheManager.index()->bindingsForTrack(trackId).isEmpty() &&
-            !deleteCachedStems(trackId)) {
+    if (!m_pScheduler->scheduleTrack(pTrack, true)) {
         return false;
     }
-    // Normally set by deleteCachedStems() already.
+    // R13: the stored stem waveform belongs to the old stems.
     m_stemWaveformResetPending.insert(trackId);
-    return m_pScheduler->scheduleTrack(pTrack);
+    return true;
 }
 
 bool StemService::deleteCachedStems(TrackId trackId) {
@@ -950,10 +1204,7 @@ bool StemService::deleteCachedStems(TrackId trackId) {
             checkedCacheKeys.insert(binding.cacheKey);
         }
         for (const auto& cacheKey : std::as_const(checkedCacheKeys)) {
-            if (!pIndex->bindingsForCacheKey(cacheKey).isEmpty()) {
-                continue;
-            }
-            if (!m_cacheManager.deleteEntry(cacheKey)) {
+            if (!m_cacheManager.deleteUnboundEntry(cacheKey)) {
                 kLogger.warning() << "Failed to delete stem cache entry" << cacheKey;
             }
         }
@@ -1070,6 +1321,9 @@ std::optional<StemCacheEntry> StemService::importExistingStem(TrackId trackId,
 }
 
 void StemService::flush() {
+    if (!m_cacheManager.isOpen()) {
+        return;
+    }
     const DbConnectionPooler pooler(m_cacheManager.dbConnectionPool());
     if (!pooler.isPooling()) {
         kLogger.warning() << "Cannot flush the stem cache: no database connection";
@@ -1079,14 +1333,23 @@ void StemService::flush() {
 }
 
 void StemService::persistPendingState() {
-    QSet<QString> corruptedKeys;
+    if (!m_cacheManager.isOpen()) {
+        return;
+    }
+    QHash<QString, QString> corrupted;
     {
         const QMutexLocker locker(&m_mutex);
-        corruptedKeys.swap(m_pendingCorruptedKeys);
+        corrupted.swap(m_pendingCorrupted);
     }
-    for (const auto& cacheKey : std::as_const(corruptedKeys)) {
-        if (!m_cacheManager.markCorrupted(cacheKey)) {
-            kLogger.warning() << "Failed to persist corrupted entry" << cacheKey;
+    for (auto it = corrupted.cbegin(); it != corrupted.cend(); ++it) {
+        // A disk that was away for a moment, or a virus scanner, must not mark
+        // good stems for ever. For this session the mark in the index stays.
+        if (!StemOriginCheck::isDamaged(m_cacheManager.absolutePath(it.value()))) {
+            kLogger.info() << "Not storing that a stem file is damaged" << it.value();
+            continue;
+        }
+        if (!m_cacheManager.markCorrupted(it.key(), it.value())) {
+            kLogger.warning() << "Failed to persist corrupted entry" << it.key();
         }
     }
     m_cacheManager.flushAccessTimes();

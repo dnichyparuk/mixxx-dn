@@ -165,6 +165,10 @@ TEST_F(StemServiceTest, ReportedCorruptionIsMissAndPersistedByFlush) {
         resolved.reset();
         pService->reportCorrupted(stemFileUrl);
         EXPECT_FALSE(pService->resolveForTrack(*pTrack));
+        QFile file(stemFileUrl.toLocalFile());
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_TRUE(file.write(QByteArray(4096, 'x')) > 0);
+        file.close();
         pService->flush();
     }
     // Restart: the corruption was written to the database.
@@ -172,6 +176,24 @@ TEST_F(StemServiceTest, ReportedCorruptionIsMissAndPersistedByFlush) {
     ASSERT_TRUE(service.initialize());
     EXPECT_EQ(1, service.cacheManager().index()->entryCount());
     EXPECT_FALSE(service.resolveForTrack(*pTrack));
+}
+
+TEST_F(StemServiceTest, FailedOpenOfAGoodFileIsForgottenAtTheNextStart) {
+    const auto pTrack = Track::newDummy(m_originalPath, kTrackId);
+    {
+        const auto pService = createSeededService();
+        auto resolved = pService->resolveForTrack(*pTrack);
+        ASSERT_TRUE(resolved);
+        const QUrl stemFileUrl = resolved->stemFileUrl;
+        resolved.reset();
+        // A virus scanner had it, or the disk was away for a moment.
+        pService->reportCorrupted(stemFileUrl);
+        EXPECT_FALSE(pService->resolveForTrack(*pTrack));
+        pService->flush();
+    }
+    StemService service(config());
+    ASSERT_TRUE(service.initialize());
+    EXPECT_TRUE(service.resolveForTrack(*pTrack));
 }
 
 TEST_F(StemServiceTest, OpensSeededStemThroughSoundSourceProxy) {

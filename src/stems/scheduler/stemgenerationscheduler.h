@@ -121,7 +121,7 @@ class StemGenerationScheduler : public QObject {
     /// Queues a batch job for the track. Returns false and ignores the call if the
     /// track has no TrackId (OQ-4), is already queued or generating, or
     /// after stop().
-    bool scheduleTrack(const TrackPointer& pTrack);
+    bool scheduleTrack(const TrackPointer& pTrack, bool replacesOldStems = false);
     /// Same, for a track that is alive in the track cache (it is not
     /// loaded from the library). Returns false if it is not.
     bool scheduleTrack(TrackId trackId);
@@ -145,6 +145,11 @@ class StemGenerationScheduler : public QObject {
         return m_deckJobHold;
     }
     TrackJob trackJob(TrackId trackId) const;
+
+    /// Asked before a batch job starts, never for a deck job. While it says no, the
+    /// batch waits for batchGateChanged(). Independent of suspend(). Used by the
+    /// automatic cue points: one analysis between two batch jobs.
+    void setBatchGate(std::function<bool()> mayStartBatchJob);
 
     /// P2-2d: a job found the generator unavailable (a tool is missing). The
     /// queue is held, so that a batch of 50 gives one message, until
@@ -202,6 +207,8 @@ class StemGenerationScheduler : public QObject {
     }
 
   public slots:
+    /// The gate may have opened.
+    void batchGateChanged();
     /// Holds back the next batch job (OQ-8); the running job continues, and
     /// deck jobs are not affected.
     void suspend();
@@ -229,6 +236,11 @@ class StemGenerationScheduler : public QObject {
     void jobCancelledByUser(TrackId trackId);
     /// The queue ran empty.
     void finished();
+    /// A job has put the entry into the cache. Right before trackStemsReady().
+    void stemsCommitted(TrackId trackId, const QString& cacheKey);
+    /// A job was given to the worker, or the last one has ended and none follows now.
+    /// See isRunning().
+    void runningChanged();
     /// A job found a tool missing; the queue is held (setGeneratorHold()).
     /// Emitted once per hold.
     void generatorUnavailable(const QString& message);
@@ -248,6 +260,8 @@ class StemGenerationScheduler : public QObject {
         JobOrigin origin = JobOrigin::Batch;
         /// Only for deck jobs.
         DeckRequester requester = DeckRequester::User;
+        /// See StemCacheGeneratedOriginal::replacesOldStems.
+        bool replacesOldStems = false;
     };
     struct RunningJob {
         quint64 jobId = 0;
@@ -261,6 +275,7 @@ class StemGenerationScheduler : public QObject {
         bool preempted = false;
         /// Cancelled on request: never queued again.
         bool cancelled = false;
+        bool replacesOldStems = false;
     };
 
     /// Submits the next job if the worker is free, or preempts a running
@@ -297,6 +312,7 @@ class StemGenerationScheduler : public QObject {
     std::optional<RunningJob> m_runningJob;
     quint64 m_nextJobId = 1;
     bool m_suspended = false;
+    std::function<bool()> m_mayStartBatchJob;
     DeckJobHold m_deckJobHold = DeckJobHold::None;
     bool m_stopped = false;
     bool m_generatorHeld = false;

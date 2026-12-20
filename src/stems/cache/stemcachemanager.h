@@ -2,17 +2,21 @@
 #pragma once
 
 #include <QList>
+#include <QMutex>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <atomic>
 #include <memory>
 #include <optional>
 
-#include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachedb.h"
 #include "stems/cache/stemcacheindex.h"
 #include "stems/istemresolver.h"
 #include "track/trackid.h"
+#include "util/audiofingerprint.h"
+
+class QLockFile;
 
 namespace mixxx {
 
@@ -50,14 +54,38 @@ struct StemCacheGeneratedOriginal {
     qint64 mtimeUtc = 0;
     /// Fingerprint and stream info of the original as decoded by Mixxx.
     AudioFingerprint fingerprint;
+    /// "Regenerate": once the new stems are stored, the other stems of this file
+    /// (other profiles) go as well.
+    bool replacesOldStems = false;
+};
+
+/// Why open() did not use the index as it was. The stem files stay in all
+/// cases.
+enum class StemCacheProblem {
+    None,
+    /// The directory cannot be created or written. The cache is off.
+    DirectoryUnavailable,
+    /// Another Mixxx holds the lock. The cache is off.
+    InUse,
+    /// The index was made by a newer version. The cache is off.
+    IndexNewer,
+    /// The index cannot be read, but is not known to be damaged (locked, read
+    /// error), or could not be renamed. The cache is off.
+    IndexUnreadable,
+    /// The damaged index was renamed and a new one created.
+    IndexDamaged,
+    /// There are stem files, but there was no index. A new one was created.
+    IndexMissing,
 };
 
 /// Result of StemCacheManager::sweepOnStartup().
 struct StemCacheSweepResult {
-    /// Rows deleted because their file is missing.
-    int rowsWithoutFile = 0;
-    /// Files in objects/ deleted because no row references them.
-    int orphanFilesDeleted = 0;
+    /// Entries whose file is missing. Their rows stay (the disk may be away for
+    /// a moment), see StemCacheEntry::fileMissing.
+    int entriesWithoutFile = 0;
+    /// Files in objects/ that no row references. They stay.
+    int unknownFiles = 0;
+    qint64 unknownBytes = 0;
     /// Files purged from .tmp.
     int tmpFilesPurged = 0;
     /// Bindings whose original matches size and mtime; they are marked
@@ -66,8 +94,9 @@ struct StemCacheSweepResult {
     /// Files that could not be deleted yet (retried by later sweeps and by
     /// evictToQuota()).
     int pendingDeletes = 0;
-    /// Bindings whose original exists but differs in size or mtime. They
-    /// stay stale in the index; the caller queues re-verification.
+    /// Bindings whose original exists but differs in size or mtime, or that an
+    /// older build wrote. They stay stale in the index; the caller queues
+    /// re-verification.
     QList<StemCacheBinding> staleBindings;
     /// Bindings whose original file does not exist (moved, or offline
     /// volume). They are kept; the caller may queue a TrackId-keyed
@@ -106,17 +135,29 @@ struct StemCacheRebindResult {
 ///
 /// Layout of the cache directory:
 ///   <cacheDir>/stems_cache.sqlite         (StemCacheDb::kFileName)
+///   <cacheDir>/.lock                      (held while the cache is open)
 ///   <cacheDir>/.tmp/<uuid>.stem.mp4.part  (temporary, purged by open())
-///   <cacheDir>/objects/<xx>/<cache_key>.stem.mp4
-///     where <xx> are the first 2 hex chars of the cache key.
+///   <cacheDir>/objects/<xx>/<cache_key>-<generation>.stem.mp4
+///     where <xx> are the first 2 hex chars of the cache key and <generation>
+///     are 8 random hex chars: a new result never has the name of an old one.
+///     Older builds wrote <cache_key>.stem.mp4.
+///
+/// Deleting (docs/stems/features/cache-safety.md): a stem file is only deleted
+/// by deleteEntry(), by evictToQuota(), or because a new one has replaced it.
+/// The intent is stored first (StemCacheDb::addPendingDelete()), so that a crash
+/// or a locked file does not leave files that nobody knows. A file that the index
+/// does not know is never deleted.
 ///
 /// Threading:
 /// - "Reader thread" functions (lookup(), index()) run no SQL and are safe
 ///   to call from any thread, including CachingReaderWorker and
 ///   AnalyzerThread. They only stat files and take the index mutex.
-/// - "Worker" functions run SQL and file I/O. Call them only from the single
-///   cache worker thread (or from tests), and only while that thread holds a
-///   DbConnectionPooler for dbConnectionPool().
+/// - "Worker" functions run SQL and file I/O. Never on the engine or a reader
+///   thread, and only while the calling thread holds a DbConnectionPooler for
+///   dbConnectionPool(). Several threads may write: each change of database,
+///   index and files is one step under a mutex.
+/// - open(), sweepOnStartup() and the functions about problems and unknown files:
+///   one thread, before the worker starts.
 class StemCacheManager final {
   public:
     struct LookupResult {
@@ -134,6 +175,7 @@ class StemCacheManager final {
     static const QString kObjectsDirName;
     static const QString kTmpDirName;
     static const QString kStemFileSuffix;
+    static const QString kLockFileName;
 
     explicit StemCacheManager(const QString& cacheDir);
     StemCacheManager(const StemCacheManager&) = delete;
@@ -157,8 +199,21 @@ class StemCacheManager final {
         return m_db.connectionPool();
     }
 
-    /// "objects/<xx>/<cacheKey>.stem.mp4"
-    static QString relativeObjectPath(const QString& cacheKey);
+    /// Whether this Mixxx holds the lock of the cache and uses its index. While
+    /// it is false nothing in the cache directory may be changed.
+    bool isOpen() const {
+        return m_isOpen.load();
+    }
+
+    /// "objects/<xx>/<cacheKey>-<generation>.stem.mp4", or without the
+    /// generation as older builds named the files.
+    static QString relativeObjectPath(
+            const QString& cacheKey, const QString& generation = QString());
+    /// Whether a path of the index is one of our files below objects/. Nothing
+    /// else is ever deleted.
+    static bool isObjectPath(const QString& relativePath);
+    /// Whether this is the name of a job directory or temporary file of ours.
+    static bool isTemporaryName(const QString& fileName);
     /// SHA-256(fingerprint|provider|model|codec|stem_format_version), hex.
     static QString computeCacheKey(const QString& audioFingerprint,
             const QString& providerId,
@@ -202,9 +257,25 @@ class StemCacheManager final {
 
     // ---- cache worker thread / tests (SQL + file I/O) ----
 
-    /// Creates the directories, purges .tmp, creates or verifies the
-    /// database schema and loads all entries and bindings into the index.
+    /// Creates the directories, takes the lock, creates or verifies the database
+    /// and loads all entries and bindings into the index, then purges our own
+    /// files in .tmp. If it returns false, nothing in the cache was changed.
+    /// problem() has the reason, also for an index that had to be made anew.
     bool open();
+    StemCacheProblem problem() const {
+        return m_problem;
+    }
+    /// For IndexDamaged: the file name of the renamed index.
+    const QString& renamedIndex() const {
+        return m_renamedIndex;
+    }
+    /// Files below objects/ that the index does not know, as of the last sweep.
+    int unknownFiles() const {
+        return m_unknownFiles;
+    }
+    qint64 unknownBytes() const {
+        return m_unknownBytes;
+    }
     /// Replaces the index content with the database content.
     bool reloadIndex();
 
@@ -212,7 +283,8 @@ class StemCacheManager final {
     /// manual seeding): stats the original, computes its fingerprint, reads
     /// the 4 StemInfo entries of the stem file, copies or moves the stem
     /// file into objects/ (through .tmp/), inserts the rows and updates the
-    /// index. `trackId` may be invalid.
+    /// index. `trackId` may be invalid. Usable stems of the same audio and
+    /// profile are kept instead.
     std::optional<StemCacheEntry> importExistingStem(TrackId trackId,
             const QString& originalLocation,
             const QString& stemFilePath,
@@ -222,7 +294,9 @@ class StemCacheManager final {
     /// `partFilePath` to disk, renames it within the cache volume into
     /// objects/<xx>/, then inserts entry and binding in one DB transaction
     /// and updates the index. The binding uses the stat of `original`.
-    /// If an object with the same cache key exists already, it is reused.
+    /// The new file always wins: an earlier one of the same audio and profile is
+    /// deleted afterwards, or when its last lease is released. If anything
+    /// fails, the earlier one stays as it was.
     ///
     /// `partFilePath` must be inside tmpDir(). It is consumed: it no longer
     /// exists when this returns, on success and on failure.
@@ -231,19 +305,19 @@ class StemCacheManager final {
             const QList<StemInfo>& stemInfos,
             const StemCacheImportOptions& options);
 
-    /// Startup sweep, call once after open() and before the worker starts
-    /// jobs (it purges .tmp again). Deletes rows without a file and files in
-    /// objects/ without a row, processes the deferred deletes (the deferred
-    /// list is not persistent: files left over from a previous session are
-    /// orphans and found here), then stats the original of every binding:
-    /// matching bindings are marked confirmed (this is what primeStemInfo
-    /// requires, R5), stale ones are returned for re-verification.
+    /// Startup sweep, call once after open() and before the worker starts jobs.
+    /// Finishes the deletions that an earlier session could not, marks entries
+    /// whose file is missing and counts files that no entry knows, then stats the
+    /// original of every binding: matching bindings are marked confirmed (this is
+    /// what primeStemInfo requires, R5), stale ones are returned for
+    /// re-verification. Deletes nothing else.
     StemCacheSweepResult sweepOnStartup();
 
     /// LRU eviction (doc 4.3): while the sum of all entry sizes exceeds
     /// `quotaBytes`, removes entries by last_accessed_utc ascending, skipping
     /// pinned entries, leased entries and `protectedCacheKey` (the entry just
-    /// committed). Retries earlier failed deletes first. An entry whose file
+    /// committed). Entries without a file and unknown files do not count.
+    /// Retries earlier failed deletes first. An entry whose file
     /// cannot be deleted (open on Windows) is removed from DB and index
     /// anyway and the file is queued for a later retry. The caller runs the
     /// follow-up for the returned bindings.
@@ -252,38 +326,73 @@ class StemCacheManager final {
 
     // ---- re-verification primitives (R18a), worker thread ----
 
-    /// Stores new size and mtime of the binding after its fingerprint
-    /// matched, in DB and index, and marks it confirmed.
-    bool updateBindingStat(const QString& canonicalPath,
-            const QString& profileId,
+    /// The file at the path of `checked` is the audio of the stems in
+    /// `stemRelativePath`: stores its size, mtime and fingerprint, in DB and
+    /// index, and marks the binding confirmed. Returns false if the binding or the
+    /// stem file were replaced meanwhile.
+    bool verifyBinding(const StemCacheBinding& checked,
+            const QString& stemRelativePath,
             qint64 sourceSizeBytes,
-            qint64 sourceMtimeUtc);
+            qint64 sourceMtimeUtc,
+            const AudioFingerprint& fingerprint);
     /// Deletes the binding in DB and index. The entry stays, even if it has
     /// no binding left: entries are content addressed and may serve the same
     /// audio again; unreferenced entries are reclaimed by evictToQuota().
     bool dropBinding(const QString& canonicalPath, const QString& profileId);
-    /// The fingerprint of the file at `newCanonicalPath` matched the binding
-    /// (oldCanonicalPath, profileId): creates the binding for the new path
-    /// with the given stat (same track, entry and fingerprint), and deletes
-    /// the old binding only if the old path no longer exists.
-    StemCacheRebindResult rebindBinding(const QString& oldCanonicalPath,
+    /// The same for a file that moved: creates the binding for the new path (same
+    /// track and entry), and deletes `oldBinding` only if its path no longer
+    /// exists.
+    StemCacheRebindResult rebindBinding(const StemCacheBinding& oldBinding,
+            const QString& stemRelativePath,
             const QString& newCanonicalPath,
-            const QString& profileId,
             qint64 sourceSizeBytes,
-            qint64 sourceMtimeUtc);
+            qint64 sourceMtimeUtc,
+            const AudioFingerprint& fingerprint);
 
     /// Delete Cached Stems (R16): removes the entry and its bindings from the
     /// database and the index immediately. The file is deleted now, or when
     /// its last lease is released if it is leased.
     bool deleteEntry(const QString& cacheKey);
-    bool markCorrupted(const QString& cacheKey);
+    /// The same if no binding uses the entry, else does nothing.
+    bool deleteUnboundEntry(const QString& cacheKey);
+    /// Does nothing if the entry has another file than `relativePath` by now.
+    bool markCorrupted(const QString& cacheKey, const QString& relativePath);
     /// Writes the in-memory last_accessed_utc updates to the database.
     bool flushAccessTimes();
 
   private:
+    bool takeLock();
+    bool openIndex();
+    /// Deletes what loadPendingDeletes() lists, except files that are still in
+    /// use.
+    void finishPendingDeletes();
+    /// The entry of this audio and profile, also under the key of an older build.
+    std::optional<StemCacheEntry> existingEntry(
+            const StemCacheEntry& entry) const;
+    /// Publishes the flushed file in .tmp as the stems of `entry`, whose key and
+    /// path are set here. Consumes `partFilePath`.
+    std::optional<StemCacheEntry> storeStems(StemCacheEntry entry,
+            StemCacheBinding binding,
+            const QString& partFilePath,
+            bool replacesOldStems);
+    /// These need m_writeMutex.
+    bool dropBindingLocked(const QString& canonicalPath, const QString& profileId);
+    bool deleteEntryLocked(const QString& cacheKey);
+    bool deleteUnboundEntryLocked(const QString& cacheKey);
+    void deleteRetiredFile(const QString& relativePath);
+
     const QString m_cacheDir;
     StemCacheDb m_db;
     const std::shared_ptr<StemCacheIndex> m_pIndex;
+    std::unique_ptr<QLockFile> m_pLock;
+    std::atomic<bool> m_isOpen = false;
+    StemCacheProblem m_problem = StemCacheProblem::None;
+    QString m_renamedIndex;
+    int m_unknownFiles = 0;
+    qint64 m_unknownBytes = 0;
+    /// Held while database, index and files are changed together. Never taken by
+    /// reader threads or a lease release. Taken before the mutex of the index.
+    QMutex m_writeMutex;
 };
 
 } // namespace stems

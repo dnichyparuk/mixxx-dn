@@ -671,6 +671,92 @@ Both kits, 58 cards on 17 new tracks, on the page for the MixTrack Go. **All thr
 
 Raw data, protocol, change log and kits: `cue-points-repair-2026-12-18` in the folder of raw data. Titles and audio stay there.
 
+### E37. Do the cue point rules give the same marks with the presets fast and quality? (12-19 and 12-20)
+
+- **Question:** may stems of `fast` and `quality` be analysed for cue points? E35 used only `default`.
+- **Setup:** the 25 real tracks of E35 with their beats, frozen rules (`4b56cf5d...`), stems made on the graphics card, ALAC. Protocol and limit written first: the same place within half a beat, or both silent, in at least 90% of the 50 places, for each preset alone.
+
+| Preset | Same | 95% interval | Exactly equal, of 48 marks | Median time a track |
+|---|---|---|---|---|
+| `default`, made again (control) | 50 of 50 | 93 to 100% | 48 | 52 s |
+| `fast` | 49 of 50 | 90 to 100% | 47 | 46 s |
+| `quality` | 47 of 50 | 84 to 98% | 45 | 135 s |
+
+- **Result: both pass.** Two of the 50 places are silent in all. No preset is silent where another has a mark.
+- **The differences:** one bass entry is 16 beats later with both presets. On a second track `quality` puts the bass entry 4 beats later and the drop 4 beats earlier.
+- **The program that ships** (`mixxx_cue_cli.py`) was run on the 25 `default` stem files: 50 of 50 places as in E35, at most 0.011 ms off with ALAC and 3.5 ms with AAC 256 kbit/s, limit 5 ms. Same frame count with both codecs. Run again on 12-20, after ffmpeg was told to stop at damaged parts: the same numbers, with Python 3.12 and PyTorch 2.16.
+- **During the run:** the queue waited while other builds and tests ran, and the computer slept for one night. One time of `quality` contains that night and is left out of the median. Nothing failed.
+- **What it does not show:** which mark is right where two differ (nobody listened), other music, decoding and separation by Mixxx itself.
+
+Raw data, protocol and scripts: `auto-cues-presets-2026-12-19` in the folder of raw data. Titles and audio stay there.
+
+### E38. Does Mixxx itself come to the rated marks, and do they lie on the beat? (12-20)
+
+- **Question:** E37 checked the program alone. Does the whole way through Mixxx give the marks of E35, and is a written cue at the right moment?
+- **Setup, marks:** copies of the 25 original MP3 files of E35, Mixxx's decoder, the real generator on the graphics card (`default`, ALAC), cache, queue and program, with a temporary profile. Protocol and limit written first: 45 of 50 places within half a beat after taking out the median distance. No cue was written into a library.
+- **Result: 50 of 50 places,** 48 marks and 2 places silent in both. Median distance -25.9 ms. After taking it out: median 3.5 ms, 95% within 15.3 ms, largest 49.4 ms. The copies were unchanged.
+- **Run 1 is void:** the installation it used was deleted meanwhile. Its marks were never compared. Run 2 repeated everything.
+- **Where the distance comes from:** 24 tracks lie about 26 ms earlier and one lies 23.5 ms later than in E35. ffmpeg, used in E35, and Mixxx begin an MP3 file at different samples. It depends on the info frame of the file.
+- **Setup, position:** synthetic pulses through decoder, stem job, cache, queue, writer and library, as MP3, AAC and FLAC files, 44.1 and 48 kHz, ALAC and AAC stems. Separation and search were replaced by simple stand-ins.
+- **Result: 0 frames off in all 32 cues,** in the original and in the stems. So the marks of Mixxx are right on its own time axis.
+- **What it does not show:** other music, a real library with beatgrids, real AAC stems, a DJ setup.
+
+Raw data: `auto-cues-level3-2026-12-20` and `auto-cues-time-axis-2026-12-20` in the folder of raw data. Titles and audio stay there.
+
+## Cue points in exported files
+
+### E36. Can Mixxx's own writer put cue points into exported stems? (12-19)
+
+- **Question:** for the design of [cue points in exported stems](../ideas/cue-export.md): which of the three export formats keep Serato tags that Mixxx writes, and do the stems survive?
+- **Setup:** TagLib 2.3.1 of the build environment. A small program linked against the existing `mixxx-lib.lib`, so the writer and the reader are Mixxx's own. Synthetic files: five sine tones of 6 s, muxed like our wrapper does it, with its `stem` atom. No music of the user.
+- **Checked:** MD5 of each decoded stream, default flags, stem manifest, tags read back.
+
+| File | Writer | Tags read back | Streams, flags, manifest |
+|---|---|---|---|
+| ALAC, AAC, ALAC with `moov` first | Mixxx | **No**, not even the title | Unchanged |
+| ALAC, AAC with 16 KiB or 1.5 KB of free space behind the tags | Mixxx | Yes | Unchanged |
+| FLAC | Mixxx | Yes | Audio unchanged |
+| WAV | Mixxx | Title and artist only | Audio unchanged |
+| WAV | Own ID3v2 tag | Yes | Audio unchanged |
+
+- **The writer reported success in the failing cases too.** So every exported file has to be read back.
+- **Cause in stem files:** TagLib, see the text below. Cause in WAV: Mixxx writes ID3v2 only if the file has such a tag already.
+- **Also seen:** fractions of a millisecond are cut off, a position before the start becomes 4294967285 ms, the hotcue on pad 9 and the loop on pad 3 are dropped without a message.
+- **It may concern Mixxx today:** "Synchronize library track metadata" on a stem file with this layout uses the same writer. Read in the code, not tried in the program.
+- **Decision (user, 12-19):** build the export of cue points after the automatic cues. The box in the dialog is on at first. Only Mixxx has to read the files. The fault is to be reported to TagLib.
+- **What it does not show:** Serato, Traktor, loading on a deck, real cached files, files made by `stemgen`, TagLib without Mixxx.
+
+Scripts and logs: `cue-export-2026-12-19` in the folder of raw data.
+
+#### Text for the TagLib report
+
+Draft for <https://github.com/taglib/taglib/issues>. **Only the user sends it,** after reading it and looking for an existing report. Not done yet: a run with TagLib alone and a run with 2.3.2 or `master`. One of them would make the report stronger.
+
+> This text was autonomously generated by an AI agent.
+>
+> **MP4: saving a longer tag overwrites part of `ilst` if a `stem` atom follows `meta`**
+>
+> **Version:** reproduced with TagLib 2.3.1 on Windows 11 x64 (MSVC), through an application that uses TagLib. From reading the source, `MP4::Tag::save()` has the same order of steps in 2.3.2 and in `master` (seen on 2026-12-19). I have not run those versions.
+>
+> **File:** an NI stem file (`.stem.mp4`) with `moov/udta` containing `meta` (with `ilst`) first and then `stem`, and little or no `free` space beside `ilst`.
+>
+> **Steps**
+> 1. Open the file with `MP4::File`.
+> 2. Set items that make `ilst` larger than the old `ilst` and the free space beside it, for example a long title.
+> 3. `save()`, then open the file again.
+>
+> **Expected:** the new items are read back, and the `stem` atom is unchanged.
+>
+> **Actual:** `save()` returns true, but the new items cannot be read back. The audio streams and the stem manifest are intact.
+>
+> **Probable cause:** `save()` writes `ilst` first. If it grows, everything behind it moves, also the `stem` atom. Then `d->atoms->path("moov", "udta", "stem")` is asked, but `d->atoms` still holds the offsets from before the first write. So `saveExisting(stemData, path)` writes the manifest to the old offset, which now lies inside the new `ilst`.
+>
+> **Workaround:** with enough free space behind `ilst` (16 KiB in our test) nothing moves, and all items are read back.
+>
+> **Possible fixes:** write `stem` before `ilst` if it lies behind it, or update the offsets of the atoms after the first write, or skip the second write if the stem item did not change.
+>
+> This text was autonomously generated by an AI agent.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)

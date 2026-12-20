@@ -7,7 +7,7 @@
 ## Where is what?
 
 | I need | Read |
-|---|---|
+| --- | --- |
 | **Rules** for any work on the fork | [fork-rules.md](fork-rules.md) |
 | **Guide to the functions**, in Russian, with the buttons as footnotes | [djtools/guide-ru.md](djtools/guide-ru.md) |
 | **Guide to the Mixtrack Pro II**, in Russian | [controllers/mixtrack-pro-ii-guide-ru.md](controllers/mixtrack-pro-ii-guide-ru.md) |
@@ -16,8 +16,12 @@
 | DJ tools, one page each | [djtools/README.md](djtools/README.md) |
 | Repaired effects, one page each | [effects/README.md](effects/README.md) |
 | Stems | [stems/README.md](stems/README.md) |
+| Suggested cue points inside Mixxx, file for decisions of the DJ | [stems/features/auto-cues-engine.md](stems/features/auto-cues-engine.md) |
+| Recognise a track by its sound, safety of cached files | [stems/features/cache-safety.md](stems/features/cache-safety.md) |
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
+| Where our features keep their data, what is precious | [ideas/foundation/data-storage.md](ideas/foundation/data-storage.md) |
+| All settings of the fork, and rules for new ones (accepted, not built yet) | [ideas/foundation/settings-organisation.md](ideas/foundation/settings-organisation.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
 
 ## Function map
@@ -25,7 +29,7 @@
 The code is the truth, the pages describe it. Files in `res/controllers/`: **P** = `Numark-Mixtrack-2-with-Stems-scripts.js`, **G** = `Numark-MixTrack-Go-with-Stems-scripts.js`, each with its XML file. The settings stand in the block `<settings>` of the XML.
 
 | Function | Page | Pro II | Go | Settings of the mapping |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Mute, solo and generate stems | [controllers.md](stems/features/controllers.md), [stem-generation.md](stems/features/stem-generation.md) | P: `stemPad()` | G: `stemButton()`, pad mode STEMS | None |
 | Beatmasher | [beatmasher.md](djtools/beatmasher.md) | P: `fxKnobs()`, FX buttons | G: `turnMeta()`, pad mode for effects | None |
 | Jog wheel for scratching | [scratch-jog.md](djtools/scratch-jog.md) | P: `wheelTouch()`, `jogWheel()` | G: Ordinary jog: `jogTurn()` | `jogTicksPerTurn`, `jogSmoothing`, `slipWhileScratching` |
@@ -41,11 +45,14 @@ Without any controller: [list of related tracks](djtools/related-list.md), [set 
 ## Which pages does a change concern?
 
 | Changed | Update |
-|---|---|
+| --- | --- |
 | A button, gesture or light of the Pro II | [Its guide](controllers/mixtrack-pro-ii-guide-ru.md): cheat sheet and section. The footnote in the [guide to the functions](djtools/guide-ru.md). [Its manual](stems/manuals/mixtrack-pro-ii-manual-ru.md) with the test list. The page of the function. The map above |
 | The same for the Go | [Its guide](controllers/mixtrack-go-guide-ru.md), the same footnote, [its manual](stems/manuals/mixtrack-go-manual-ru.md), the page of the function, the map above |
 | A setting or its default | The page of the function. If it is in the mapping: section «Настройки маппинга» of that guide. If it is switched on or off at first: the table «Коротко» |
 | Behaviour without a button | The page of the function and the guide to the functions |
+| What is checked before Mixxx writes a cue, its colour, text or place | [auto-cues-engine.md](stems/features/auto-cues-engine.md), the section in the [guide to the functions](djtools/guide-ru.md). The colour also in the countdown |
+| The program for cue points, its rules or packages (`tools/stems/cue*`, `mixxx_cue_cli.py`) | [auto-cues.md](stems/features/auto-cues.md), for packages also [generation.md](stems/technical/generation.md) and the [installation manual](stems/manuals/install-new-notebook-ru.md). Changed rules: a new `RULES_ID` and new golden data |
+| The colour or numbers of suggested cues | [auto-cues-design.md](stems/ideas/auto-cues-design.md), [launch-countdown.md](djtools/launch-countdown.md) |
 | **A new function** | A page of its own, a row in the index of its area, the map above, the guide to the functions with a footnote for both controllers, and in both controller guides either a section or a row in «Чего на этом контроллере нет» |
 | A function was removed | All of the above, search for its name: `grep -rn "<name>" docs` |
 

@@ -16,12 +16,12 @@
 
 #include "moc_stemgenerationworker.cpp"
 #include "sources/soundsourceproxy.h"
-#include "stems/cache/audiofingerprint.h"
 #include "stems/cache/stemcachemanager.h"
 #include "stems/cache/stemfilevalidator.h"
 #include "stems/providers/cliprofile.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "track/track.h"
+#include "util/audiofingerprint.h"
 #include "util/db/dbconnectionpooler.h"
 #include "util/logger.h"
 #include "util/samplebuffer.h"
@@ -297,16 +297,27 @@ void StemGenerationWorker::setAfterCommit(std::function<void(const QString&)> af
     m_afterCommit = std::move(afterCommit);
 }
 
-bool StemGenerationWorker::queueMaintenanceTask(const QString& key, MaintenanceTask task) {
+bool StemGenerationWorker::queueMaintenanceTask(
+        const QString& key, MaintenanceTask task, bool urgent) {
     VERIFY_OR_DEBUG_ASSERT(task) {
         return false;
     }
     const QMutexLocker locker(&m_mutex);
-    if (m_stopRequested || m_maintenanceKeys.contains(key)) {
+    if (m_stopRequested) {
+        return false;
+    }
+    if (m_maintenanceKeys.contains(key)) {
+        for (int i = 1; urgent && i < m_maintenanceQueue.size(); ++i) {
+            if (m_maintenanceQueue[i].key == key) {
+                m_maintenanceQueue.move(i, 0);
+                break;
+            }
+        }
         return false;
     }
     m_maintenanceKeys.insert(key);
-    m_maintenanceQueue.append(MaintenanceItem{key, std::move(task)});
+    m_maintenanceQueue.insert(
+            urgent ? 0 : m_maintenanceQueue.size(), MaintenanceItem{key, std::move(task)});
     m_condition.wakeAll();
     return true;
 }
@@ -442,10 +453,17 @@ void StemGenerationWorker::run() {
 
 void StemGenerationWorker::sweepJobDirectories() const {
     // Job directories of a previous session (only this thread creates them;
-    // loose .part files are purged by StemCacheManager::open()).
+    // loose .part files are purged by StemCacheManager::open()). Only with the
+    // lock of the cache, and only directories with a name of ours.
+    if (!m_pCacheManager->isOpen()) {
+        return;
+    }
     QDir tmp(m_pCacheManager->tmpDir());
     const auto dirNames = tmp.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
     for (const auto& dirName : dirNames) {
+        if (!StemCacheManager::isTemporaryName(dirName)) {
+            continue;
+        }
         QDir jobDir(tmp.filePath(dirName));
         if (!jobDir.removeRecursively()) {
             kLogger.info() << "Failed to remove stale job directory" << jobDir.path();
@@ -506,6 +524,7 @@ StemGenerationJobResult StemGenerationWorker::runJob(StemGenerationJob job) {
                 QStringLiteral("Failed to decode the original file"));
     }
     original.fingerprint = *fingerprint;
+    original.replacesOldStems = job.replacesOldStems;
     if (cancelled()) {
         return finish(StemGeneratorStatus::Cancelled, QString());
     }

@@ -7,11 +7,11 @@ Short version of [the design document](plugin-cache-architecture.md), with the d
 ## Modules
 
 | Directory in `src/stems/` | Responsibility |
-|---|---|
+| --- | --- |
 | `istemresolver.h`, `stemsubstitution.*` | The only interface `SoundSourceProxy` knows, and the hook that opens a cached stem file |
 | `stemservice.*` | Owns the module's lifecycle; single entry point for `CoreServices` |
 | `stemdeckcontrols.*` | Generation controls of each deck, and auto-generate on play |
-| `cache/` | Database, in-memory index, leases, validation, alignment check, audio fingerprint |
+| `cache/` | Database, in-memory index, leases, validation, alignment check. The audio fingerprint is in `src/util/` |
 | `providers/` | Runs the external generator and reads its progress; process tree control |
 | `scheduler/` | Job queue with priority for decks, worker thread, re-verification |
 | `export/` | Writes cached stems to a folder |
@@ -45,6 +45,7 @@ The rules in detail: [features/stem-generation.md](../features/stem-generation.m
 - An **entry** is one stem file, found by audio fingerprint and profile. A **binding** connects a file path and profile to an entry. Several tracks with identical audio share one entry.
 - Deleting stems removes the binding of the selected track. The file goes when no binding is left (D31).
 - A **lease** keeps a file alive while a deck plays it. Deletion of a leased file is deferred (R16).
+- Nothing else is deleted, whatever the state of the database: [safety of the cache](../features/cache-safety.md).
 - Bypass and revert act at the next load, not on a playing deck (D33).
 
 ## Main decisions
@@ -52,7 +53,7 @@ The rules in detail: [features/stem-generation.md](../features/stem-generation.m
 The approach behind them: [how we extend Mixxx](extension-approach.md).
 
 | Decision | Reason |
-|---|---|
+| --- | --- |
 | Generation in a separate process | A crash or out-of-memory error cannot take Mixxx down; licences stay separate |
 | Separate database | No conflict with upstream schema migrations |
 | Reuse `SoundSourceSTEM`, `processStem`, `ChannelMixer` | Upstream already plays stems; a second path would drift |
