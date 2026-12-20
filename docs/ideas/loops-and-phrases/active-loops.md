@@ -519,7 +519,7 @@ All by the user, 2026-12-17.
 | Automatic safety loop near the end | A setting, **off by default**. The warning comes first |
 | Import from rekordbox | No, there is no such library |
 | Audio buffer | A smaller one is wanted. No influence here |
-| Quantize | Not sure it is on. Nothing may rely on it |
+| Quantize | Not sure it is on. Nothing may rely on it. **Since 2026-12-20: quantize is needed and on in the test profile** (user). The rules here stay |
 | Controllers | Mixtrack Pro II and MixTrack Go only. Their gestures are postponed |
 | Documentation | Detailed for every feature, code changes isolated as far as possible |
 | Now | Documents only |

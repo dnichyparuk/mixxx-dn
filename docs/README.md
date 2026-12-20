@@ -20,6 +20,7 @@
 | Recognise a track by its sound, safety of cached files | [stems/features/cache-safety.md](stems/features/cache-safety.md) |
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
+| **Questions that wait for the DJ,** with evidence and status, in Russian | [ideas/open-questions-review-ru.md](ideas/open-questions-review-ru.md) |
 | Where our features keep their data, what is precious | [ideas/foundation/data-storage.md](ideas/foundation/data-storage.md) |
 | All settings of the fork, and rules for new ones (accepted, not built yet) | [ideas/foundation/settings-organisation.md](ideas/foundation/settings-organisation.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
@@ -54,6 +55,7 @@ Without any controller: [list of related tracks](djtools/related-list.md), [set 
 | The program for cue points, its rules or packages (`tools/stems/cue*`, `mixxx_cue_cli.py`) | [auto-cues.md](stems/features/auto-cues.md), for packages also [generation.md](stems/technical/generation.md) and the [installation manual](stems/manuals/install-new-notebook-ru.md). Changed rules: a new `RULES_ID` and new golden data |
 | The colour or numbers of suggested cues | [auto-cues-design.md](stems/ideas/auto-cues-design.md), [launch-countdown.md](djtools/launch-countdown.md) |
 | **A new function** | A page of its own, a row in the index of its area, the map above, the guide to the functions with a footnote for both controllers, and in both controller guides either a section or a row in «Чего на этом контроллере нет» |
+| A question to the DJ was answered, or a new one came up | The [register](ideas/open-questions.md) first, with the decision. Then the section and the row in the [explained list](ideas/open-questions-review-ru.md): remove or add |
 | A function was removed | All of the above, search for its name: `grep -rn "<name>" docs` |
 
 Afterwards: `node tools/djtools/mixtrack2_sim.js` for the Pro II, and check that every relative link still leads to a file.
