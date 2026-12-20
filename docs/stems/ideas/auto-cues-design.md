@@ -2,7 +2,7 @@
 
 # Suggested cue points: technical design
 
-Design of 2026-12-19 by an Opus agent, read at `fc9a45b956`. Question C78. **Built on 2026-12-19: steps 1, 2, 3 and 5**, see [auto-cues.md](../features/auto-cues.md). The user has approved the implementation in a new branch. An independent architect has reviewed and changed this page on the same day: **ready to build** after the cache repair. Matched with the accepted reviews of the storage (`docs/ideas/foundation/data-storage.md`) and of the settings (`docs/ideas/foundation/settings-organisation.md`); both are still on branches of their own, so they are not linked here. What the user wants and the rules for writing are in [auto-cue-points.md](auto-cue-points.md), the evidence in [E33 and E35](../reports/experiments.md).
+Design of 2026-12-19 by an Opus agent, read at `fc9a45b956`. Question C78. **Built: stage 1 on 2026-12-20, stage 2 on 2026-12-20**, see [auto-cues.md](../features/auto-cues.md) and [auto-cues-engine.md](../features/auto-cues-engine.md). The user has approved the implementation in a new branch. An independent architect has reviewed and changed this page on the same day: **ready to build** after the cache repair. Matched with the accepted reviews of the storage (`docs/ideas/foundation/data-storage.md`) and of the settings (`docs/ideas/foundation/settings-organisation.md`); both are still on branches of their own, so they are not linked here. What the user wants and the rules for writing are in [auto-cue-points.md](auto-cue-points.md), the evidence in [E33 and E35](../reports/experiments.md).
 
 Marks: **[source]** read in the code, with file and line, **[measured]** on 2026-12-19 for this page unless another experiment is named, **[calculated]**, **[judgement]**, **[unmeasured]**.
 
@@ -324,8 +324,24 @@ The page Stems is sorted anew after this feature. The group then stays as it is,
 
 | Stage | Size | Content | Accepted when |
 |---|---|---|---|
-| **2. Stems that exist** | S, **next** | Menu "Suggest Cue Points" for selected tracks or a whole playlist with stems: it enters them as `waiting`. At the end one line: "48 tracks: 41 written, 4 nothing found, 3 with own cues". For exactly one selected track also after `removed`, because then it is asked for | 50 tracks with one call. Tracks with own cues unchanged |
+| **2. Stems that exist.** Built 2026-12-20, see [how](#stage-2-as-built) | S | Menu "Suggest Cue Points" for selected tracks or a whole playlist with stems: it enters them as `waiting`. At the end one line: "48 tracks: 41 written, 4 nothing found, 3 with own cues". For exactly one selected track also after `removed`, because then it is asked for | 50 tracks with one call. Tracks with own cues unchanged |
 | **3. Wider range** | M | Other tempos or styles | New evidence as in E35 |
+
+### Stage 2 as built
+
+Asked for by the user on 2026-12-20. Behaviour: [auto-cues-engine.md](../features/auto-cues-engine.md#stems-that-exist). Decisions of the agent who built it, 2026-12-20:
+
+| Question | Decision | Reason |
+|---|---|---|
+| Does the command need the setting? | **No.** With the setting off only the tracks of the request are searched and written | The setting says "for new stems". Test 9 below stays true for everything that nobody has asked for |
+| Where is the result? | One line in Preferences and in the tooltip of the menu entry, kept in the cache and in `mixxx.cfg` | It is true at any time, also after hours or a restart. A window would come during a set |
+| How to end it? | A button below the line | Switching the setting off does not do it, so there must be another way |
+| `removed`, one track | The old decision stays, the request overrules it once by its number | Nothing deletes a decision. After a crash the track is not searched a second time |
+| Suggestions deleted with the pads, one track | Like `removed` | For the DJ it is the same |
+| Suggestions still there, one track | Left out | They would count as own cues of the DJ, and could not be taken back any more |
+| `nothing` with the same rules, many tracks | Counted at once | The same program finds the same |
+| Order | New stems, then the request. A batch of stems does not wait for a request | New stems may be evicted by the next job. What was asked for can wait |
+| A second table, `cue_requests` | Not a column in `cue_jobs` | It also holds tracks without a job: without stems, left out, or with stems that are not proven yet |
 
 ## Tests
 
@@ -339,7 +355,7 @@ The page Stems is sorted anew after this feature. The group then stays as it is,
 6. **Originals untouched:** with the ordinary export off and on, tags equal to the library and different, cues offered, written, removed, the track released: every original is byte for byte the same. With the Serato export on: no cue.
 7. Grid: 0, 1/8 and 1/2 beat beside, no grid, 48 kHz.
 8. Mixxx ends at each step between analysis and writing, also with a process running: no process is left, and no cue without its row.
-9. Setting off: no process is started, no row is written.
+9. Setting off and nothing asked for: no process is started, no row is written.
 10. `STEM_CACHE=OFF` builds and passes as before.
 
 ### By the user
@@ -375,7 +391,7 @@ The page Stems is sorted anew after this feature. The group then stays as it is,
 | No class for the decisions between queue and writer | `cuesuggestions.*` | Turns, quiet time and reasons need the main thread, the queue has its own |
 | Check 9: "remove ours" | Both of ours go, not only the one with the same number. The track has own cues | No suggestion is ever beside an own cue |
 | Check 10: not saved, then the track stays changed | Ours are removed, the row is taken back, the track is as clean as before. Later again | A changed track would let the ordinary export write into the original |
-| An empty preset counts as `default` | Not analysed | New stems have an empty preset only with a model that the DJ has chosen. The rules are not tested with it |
+| An empty preset counts as `default` | Only with our wrapper and the model `htdemucs`. Otherwise not analysed | New stems have an empty preset only with a model that the DJ has chosen. The rules are not tested with it. Stems from before 2026-12-16 with `htdemucs` are `fast` or `default` (review, 2026-12-20) |
 | The function that saves is handed over beside `setTrackLoader()` | Handed over after the library was made, and the feature starts with it | Mixxx processes events while it starts. Marks from the last session would have been written before there was a library: a crash (review, 2026-12-20) |
 | Menu entry always there | Hidden while the setting was never on | Setting off changes nothing |
 

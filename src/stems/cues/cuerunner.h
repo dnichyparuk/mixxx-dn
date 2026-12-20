@@ -7,8 +7,10 @@
 #include <QSet>
 #include <QSqlDatabase>
 #include <QString>
+#include <QStringList>
 #include <QThread>
 #include <QWaitCondition>
+#include <array>
 #include <atomic>
 #include <functional>
 #include <optional>
@@ -21,6 +23,8 @@
 namespace mixxx::stems {
 
 class StemCacheManager;
+struct StemCacheBinding;
+struct StemCacheEntry;
 
 /// What the library says about the cue points of a file.
 struct CueStatus {
@@ -41,6 +45,34 @@ struct CueStatus {
     QString reasonDrop;
     /// For Failed, and for Nothing without reasons: "serato", "preset <name>".
     QString message;
+    /// Waiting or Ready: the DJ has asked for it, so it goes on with the setting off.
+    bool isRequested = false;
+};
+
+/// How far the last "Suggest Cue Points" is.
+struct CueRequestSummary {
+    /// Counted by CueSuggestions, so that it knows an old one.
+    int id = 0;
+    std::array<int, CueRequest::kOutcomes> counts{};
+    /// Of the open ones: the marks are found, the writer has to wait.
+    int found = 0;
+    /// Of the open ones: the stem cache has not proven yet that the stems belong to the
+    /// track.
+    int unchecked = 0;
+
+    int count(CueRequest::Outcome outcome) const {
+        return counts[static_cast<std::size_t>(outcome)];
+    }
+    int open() const {
+        return count(CueRequest::Outcome::Open);
+    }
+    int total() const {
+        int sum = 0;
+        for (const int part : counts) {
+            sum += part;
+        }
+        return sum;
+    }
 };
 
 /// By canonical path of the original.
@@ -84,6 +116,14 @@ class CueRunner : public QThread {
     };
     Q_ENUM(TurnResult)
 
+    /// What a turn may analyse.
+    enum class TurnScope {
+        /// Only stems that were made just now. Between two stem jobs: the next one may
+        /// evict them, and what the DJ has asked for does not hold the stem jobs up.
+        NewStems,
+        All,
+    };
+
     CueRunner(StemCacheManager* pCacheManager,
             const QString& decisionsFilePath,
             QObject* pParent = nullptr);
@@ -105,8 +145,14 @@ class CueRunner : public QThread {
     void setTools(const CueTools& tools);
     /// Allows one analysis. `turnId` > 0, a new one for each turn. turnEnded() follows in
     /// any case, also if the turn is ended before it has begun.
-    void grantTurn(int turnId);
+    void grantTurn(int turnId, TurnScope scope = TurnScope::All);
     void endTurn();
+
+    /// The setting. Off: only tracks of an open request are analysed and offered to the
+    /// writer.
+    void setAutomatic(bool automatic) {
+        m_automatic.store(automatic);
+    }
 
     void setTimeoutMillis(int timeoutMillis) {
         m_timeoutMillis.store(timeoutMillis);
@@ -118,8 +164,18 @@ class CueRunner : public QThread {
     /// emits decisionsChanged().
     DecisionFile::State openDecisions(bool wasMade, bool mayMake);
     DecisionFile::State startDecisionsAgain();
-    /// The setting is on: reads the table of jobs, adds it if needed.
-    bool useJobs();
+    /// Reads the table of jobs, adds it if needed, and the request. `wasStopped`: the DJ
+    /// has stopped that request while the tables could not be used.
+    bool useJobs(bool wasStopped);
+
+    /// "Suggest Cue Points". The tracks join a request that is still open, otherwise
+    /// they replace it. Rows that are Open are entered as jobs in the tasks that follow.
+    /// `id`: see CueRequestSummary.
+    void request(int id, const QList<CueRequest>& tracks);
+    /// Takes what is still open out of the queue.
+    void stopRequest(int id);
+    /// The stem cache has checked the files of the track.
+    void retryUnchecked(TrackId trackId);
 
     /// Stems were committed: the track waits, unless it was handled.
     void enter(TrackId trackId, const QString& cacheKey);
@@ -134,13 +190,16 @@ class CueRunner : public QThread {
     bool hasDeferred() const {
         return !m_deferred.isEmpty();
     }
-    void dropJob(const QString& fingerprint);
+    /// `outcome`: for the request, if the track belongs to one. Without it the track is
+    /// looked at again.
+    void dropJob(const QString& fingerprint,
+            std::optional<CueRequest::Outcome> outcome = std::nullopt);
 
     /// Before the cues are written. Returns the id of the row, 0 if it could not be
     /// stored. Taken back at the end of the thread unless it is confirmed.
     qint64 storeWritten(const CueDecision& decision);
     /// The cues are written and saved.
-    void confirmWritten(qint64 id, const QString& fingerprint);
+    void confirmWritten(qint64 id, const CueJob& job);
     void takeBack(qint64 id);
     void storeOwnCues(const CueJob& job);
     /// For the removal: the row of a file, by path, else by its sound, which decodes a
@@ -159,6 +218,11 @@ class CueRunner : public QThread {
     void decisionsChanged(mixxx::DecisionFile::State state);
     /// Only what has changed.
     void statusChanged(const mixxx::stems::CueStatusMap& changes);
+    void requestChanged(const mixxx::stems::CueRequestSummary& summary);
+    /// Tracks of the request are waiting for their analysis.
+    void requestEntered();
+    /// The stems of a track of the request are not proven. The stem cache shall look.
+    void checkWanted(TrackId trackId, const QString& canonicalPath);
 
   protected:
     void run() override;
@@ -191,14 +255,40 @@ class CueRunner : public QThread {
     /// Runs the first task, if any. Not a long one if `onlyShort`.
     void runTask(bool onlyShort);
 
-    TurnResult takeTurn(int turnId);
+    TurnResult takeTurn(int turnId, TurnScope scope);
     /// Index in m_jobs, or -1. Drops jobs whose stems are gone.
-    int nextWaiting();
+    int nextWaiting(TurnScope scope);
     Run runProgram(const QString& stemFilePath, const CueExpectation& expected, int turnId);
 
     int jobIndex(const QString& fingerprint) const;
     void storeJob(const CueJob& job);
     void removeJobAt(int index);
+    /// A new job for these stems.
+    static CueJob makeJob(const StemCacheBinding& binding,
+            const StemCacheEntry& entry,
+            TrackId trackId);
+    /// With CueStatus::isRequested.
+    CueStatus statusOfJob(const CueJob& job) const;
+
+    bool isOpenRequest(const QString& path) const;
+    /// The setting is on, or the DJ has asked for it.
+    bool isWanted(const CueJob& job) const {
+        return m_automatic.load() || isOpenRequest(job.path);
+    }
+    /// The decision stops the track, unless the DJ has overruled it.
+    bool isHandled(const CueDecision& decision, const QString& path) const;
+    void storeRequest(const CueRequest& request);
+    /// Does nothing without a row for the path.
+    void closeRequest(const QString& path, CueRequest::Outcome outcome);
+    void emitRequest();
+    /// Open, and without a job: enterNext() looks at it.
+    void requeueRequest(const QString& path);
+    void requeueAllRequests();
+    void enterLater();
+    void enterNext();
+    /// Enters a job, closes the row, or leaves it to wait for a check. Returns whether
+    /// there is a job to analyse or to write now.
+    bool enterRequest(CueRequest request);
     /// The file was moved and the stem cache has found it: the job goes with it.
     void followMove(CueJob* pJob);
     /// Whether the file still is the one of the job. Renews size and date.
@@ -215,9 +305,11 @@ class CueRunner : public QThread {
     /// Granted and not yet begun, 0 if none. Guarded by m_mutex. Stays when the turn is
     /// ended before it began: each granted turn gets its turnEnded().
     int m_grantedTurnId = 0;
+    TurnScope m_grantedScope = TurnScope::All;
     /// The turn that may run now.
     std::atomic<int> m_turnId = 0;
     std::atomic<bool> m_stopping = false;
+    std::atomic<bool> m_automatic = false;
     std::atomic<int> m_timeoutMillis = kDefaultTimeoutMillis;
 
     // Only this thread.
@@ -227,6 +319,17 @@ class CueRunner : public QThread {
     /// The table, in order.
     QList<CueJob> m_jobs;
     QSet<QString> m_deferred;
+    /// The table of the request, by path.
+    QHash<QString, CueRequest> m_requests;
+    int m_requestId = 0;
+    QStringList m_toEnter;
+    bool m_isEntering = false;
+    /// closeRequest() does not emit, one emitRequest() follows.
+    bool m_isBulk = false;
+    /// Open rows that wait for a check of the stem cache.
+    QSet<QString> m_unchecked;
+    /// Asked for in this session, see checkWanted().
+    QSet<QString> m_checksAsked;
     /// Files whose fingerprint proved nothing: not decoded again in this session
     /// unless they change. Fingerprint of the job -> size and date.
     QHash<QString, std::pair<qint64, qint64>> m_undecided;

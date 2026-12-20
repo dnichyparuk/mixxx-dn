@@ -71,26 +71,43 @@ CueWriter::Verdict CueWriter::check(const TrackPointer& pTrack, const CueJob& jo
     return hasOwnCues(pTrack) ? Verdict::OwnCues : Verdict::Ok;
 }
 
+TrackPointer CueWriter::open(TrackId trackId) const {
+    bool isBusy = false;
+    const TrackPointer pTrack = open(trackId, &isBusy);
+    return isBusy ? TrackPointer() : pTrack;
+}
+
+TrackPointer CueWriter::open(TrackId trackId, bool* pIsBusy) const {
+    *pIsBusy = false;
+    TrackPointer pTrack = m_library.lookup(trackId);
+    if (pTrack) {
+        return pTrack;
+    }
+    pTrack = m_library.load(trackId);
+    if (pTrack && pTrack->isDirty() && m_library.isExportingTags() &&
+            !pTrack->isMarkedForMetadataExport()) {
+        // Loading has taken newer tags from the file into the track. When we let
+        // it go, Mixxx would write tags into a file that nobody has touched.
+        if (!m_library.save(pTrack)) {
+            // The tags are still in the file, and still newer than the library:
+            // Mixxx reads them again the next time.
+            pTrack->markClean();
+            *pIsBusy = true;
+        }
+    }
+    return pTrack;
+}
+
 CueWriter::Offer CueWriter::prepare(const CueJob& job) const {
     Offer offer;
     if (!job.trackId.isValid()) {
         offer.verdict = Verdict::WrongTrack;
         return offer;
     }
-    offer.pTrack = m_library.lookup(job.trackId);
-    if (!offer.pTrack) {
-        offer.pTrack = m_library.load(job.trackId);
-        if (offer.pTrack && offer.pTrack->isDirty() && m_library.isExportingTags() &&
-                !offer.pTrack->isMarkedForMetadataExport()) {
-            // Loading has taken newer tags from the file into the track. When we let
-            // it go, Mixxx would write tags into a file that nobody has touched.
-            if (!m_library.save(offer.pTrack)) {
-                // The tags are still in the file, and still newer than the library:
-                // Mixxx reads them again the next time.
-                offer.pTrack->markClean();
-                return offer;
-            }
-        }
+    bool isBusy = false;
+    offer.pTrack = open(job.trackId, &isBusy);
+    if (isBusy) {
+        return offer;
     }
     offer.verdict = check(offer.pTrack, job);
     if (offer.verdict != Verdict::Ok) {

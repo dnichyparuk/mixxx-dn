@@ -14,6 +14,7 @@ Mixxx shall suggest two hotcues for a track with stems: where the bass comes in 
 | Comparison of the presets | Done: the marks may be used for all three presets. `fast` gives the place of `default` in 49 of 50, `quality` in 47 of 50, limit 45 (E37) |
 | Queue, result in the cache, decision file | Built, tested, see [auto-cues-engine.md](auto-cues-engine.md). Same marks as rated in 50 of 50 places (E38) |
 | Writing the hotcues, setting, removal, tooltip | Built, tested with synthetic libraries |
+| Command for stems that exist, "Suggest Cue Points" | Built 2026-12-20, tested with synthetic libraries, see [auto-cues-engine.md](auto-cues-engine.md#stems-that-exist) |
 | Installed with Mixxx | `stems.cmake` installs `mixxx_cue_cli.py` and `cue_rules.py` beside `mixxx_stem_cli.py`, `make_portable_windows.ps1` packs them |
 
 ## The program

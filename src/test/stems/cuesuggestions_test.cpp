@@ -13,6 +13,7 @@
 #include <QMenu>
 #include <QProcess>
 #include <QPushButton>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -381,6 +382,159 @@ TEST_F(CueSuggestionsTest, SettingOffChangesNothing) {
     StemTrackMenuAdapter menu(nullptr, []() { return TrackPointerList(); });
     menu.updateForTracks({TrackRef::fromFilePath(a.path, a.trackId)});
     EXPECT_FALSE(menu.removeSuggestedCuesAction()->isVisible());
+    // This one is an offer. Looking at it starts nothing.
+    EXPECT_TRUE(menu.suggestCuesAction()->isEnabled());
+    EXPECT_FALSE(m_pService->cueSuggestions()->runner()->isRunning());
+}
+
+TEST_F(CueSuggestionsTest, MenuSuggestsThemForStemsThatExist) {
+    config()->setValue(settings::kSuggestCues, false);
+    m_pService->reloadGenerationSettings();
+    useOurTools();
+    const Song song = addVariant(1);
+    const Song without = addVariant(2);
+    writeScript(goodAnswer(song));
+    ASSERT_TRUE(schedule(song));
+    ASSERT_TRUE(waitFor([&]() {
+        return m_pService->hasCachedStems(song.trackId);
+    },
+            30000));
+    waitFor([]() { return false; }, 200);
+    EXPECT_EQ(0, runs());
+
+    // Loads no track: a whole library may be selected.
+    int loads = 0;
+    StemTrackMenuAdapter menu(nullptr, [&loads]() {
+        ++loads;
+        return TrackPointerList();
+    });
+    const auto ref = TrackRef::fromFilePath(song.path, song.trackId);
+    const auto refWithout = TrackRef::fromFilePath(without.path, without.trackId);
+    QAction* const pAction = menu.suggestCuesAction();
+    menu.updateForTracks({refWithout});
+    EXPECT_FALSE(pAction->isEnabled());
+    EXPECT_TRUE(pAction->toolTip().contains(QStringLiteral("cached stems")));
+
+    // Says what is missing.
+    m_pService->cueSuggestions()->setTools(CueTools());
+    menu.updateForTracks({ref, refWithout});
+    EXPECT_FALSE(pAction->isEnabled());
+    EXPECT_TRUE(pAction->text().contains(QStringLiteral("missing")));
+    EXPECT_FALSE(pAction->toolTip().isEmpty());
+    m_pService->cueSuggestions()->setTools(tools());
+
+    menu.updateForTracks({ref, refWithout});
+    EXPECT_TRUE(pAction->isEnabled());
+    EXPECT_EQ(QStringLiteral("Suggest Cue Points"), pAction->text());
+    DlgPrefStems page(nullptr, config());
+    page.slotUpdate();
+    auto* const pLine = page.findChild<QLabel*>(QStringLiteral("suggestCuesRequestLabel"));
+    auto* const pStop = page.findChild<QPushButton*>(QStringLiteral("suggestCuesStop"));
+    ASSERT_TRUE(pLine && pStop);
+    EXPECT_TRUE(pLine->isHidden());
+    EXPECT_TRUE(pStop->isHidden());
+    play(1, true);
+    pAction->trigger();
+    EXPECT_FALSE(pStop->isHidden());
+    waitFor([]() { return false; }, 200);
+    EXPECT_EQ(0, runs());
+    m_pService->cueSuggestions()->setTools(tools());
+    play(1, false);
+    ASSERT_TRUE(waitFor([&]() {
+        return !m_pService->cueSuggestions()->hasOpenRequest();
+    },
+            30000));
+    EXPECT_EQ(2, storedHotcues(song.trackId).size());
+    EXPECT_EQ(0, loads);
+    EXPECT_TRUE(pLine->text().contains(
+            QStringLiteral("2 track(s): 1 written, 1 without cached stems.")))
+            << pLine->text().toStdString();
+    EXPECT_TRUE(pStop->isHidden());
+    EXPECT_FALSE(config()->getValue(settings::kSuggestCues, true));
+    EXPECT_TRUE(waitFor([&]() {
+        return m_pService->statusAdapter()
+                ->statusToolTip(song.trackId)
+                .contains(QStringLiteral("Suggested cues: bass, drop"));
+    }));
+}
+
+TEST_F(CueSuggestionsTest, AWholeLibraryDoesNotBlockTheMainThread) {
+    // With everything that listens to the status of a track.
+    constexpr int kTracks = 3000;
+    const auto& pIndex = m_pService->cacheManager().index();
+    QList<TrackRef> tracks;
+    for (int i = 0; i < kTracks; ++i) {
+        const QString path = m_tempDir.filePath(QStringLiteral("music/%1.x").arg(i));
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        tracks.append(TrackRef::fromFilePath(path, TrackId(QVariant(100000 + i))));
+        StemCacheEntry entry;
+        entry.cacheKey = QString::number(i);
+        entry.preset = QStringLiteral("default");
+        StemCacheBinding binding;
+        binding.trackId = tracks.last().getId();
+        binding.canonicalPath = tracks.last().getCanonicalLocation();
+        binding.cacheKey = entry.cacheKey;
+        binding.setVerified(QStringLiteral("2:%1").arg(i));
+        pIndex->insertEntry(entry);
+        pIndex->insertBinding(binding);
+    }
+    play(1, true);
+    StemTrackMenuAdapter menu(nullptr, []() { return TrackPointerList(); });
+    menu.updateForTracks(tracks);
+    QElapsedTimer timer;
+    timer.start();
+    menu.suggestCuesAction()->trigger();
+    const qint64 clickMillis = timer.elapsed();
+    qint64 longestMillis = 0;
+    const auto* const pCues = m_pService->cueSuggestions();
+    const QString last = tracks.last().getCanonicalLocation();
+    while (pCues->status(last).state != CueStatus::State::Waiting && timer.elapsed() < 60000) {
+        QElapsedTimer step;
+        step.start();
+        QCoreApplication::processEvents(QEventLoop::AllEvents);
+        longestMillis = std::max(longestMillis, step.elapsed());
+        QThread::msleep(1);
+    }
+    std::cout << "click " << clickMillis << " ms, longest step " << longestMillis
+              << " ms, all entered after " << timer.elapsed() << " ms\n";
+    EXPECT_EQ(kTracks, pCues->requestSummary().open());
+    EXPECT_LT(clickMillis, 200);
+    EXPECT_LT(longestMillis, 200);
+    m_pService->cueSuggestions()->stopRequest();
+}
+
+TEST_F(CueSuggestionsTest, ABatchOfStemsDoesNotWaitForARequest) {
+    QList<Song> songs{addVariant(1), addVariant(2), addVariant(3), addVariant(4), addVariant(5)};
+    writeScript(answer(songs[0], std::nullopt, std::nullopt));
+    // Stems that exist.
+    config()->setValue(settings::kSuggestCues, false);
+    m_pService->reloadGenerationSettings();
+    useOurTools();
+    ASSERT_TRUE(schedule(songs[0]));
+    ASSERT_TRUE(schedule(songs[1]));
+    ASSERT_TRUE(waitFor([&]() {
+        return m_pProvider->jobs() == 2 && !m_pService->scheduler()->isRunning();
+    },
+            30000));
+    m_pProvider->setSleep(300);
+    QList<int> runsAtCommit;
+    QObject::connect(m_pService->scheduler(),
+            &StemGenerationScheduler::stemsCommitted,
+            m_pService.get(),
+            [&]() { runsAtCommit.append(runs()); });
+    for (int i = 2; i < 5; ++i) {
+        ASSERT_TRUE(schedule(songs[i]));
+    }
+    m_pService->cueSuggestions()->suggestForTracks(
+            {TrackRef::fromFilePath(songs[0].path, songs[0].trackId),
+                    TrackRef::fromFilePath(songs[1].path, songs[1].trackId)});
+    ASSERT_TRUE(waitFor([&]() {
+        return !m_pService->cueSuggestions()->hasOpenRequest();
+    },
+            30000));
+    EXPECT_EQ((QList<int>{0, 0, 0}), runsAtCommit);
+    EXPECT_EQ(2, runs());
 }
 
 TEST_F(CueSuggestionsTest, MenuRemovesThem) {
@@ -443,6 +597,8 @@ TEST_F(CueSuggestionsTest, PreferencesAfterALoss) {
     ASSERT_TRUE(config()->getValue(settings::kSuggestCuesStoreCreated, false));
     startService();
     DlgPrefStems page(nullptr, config());
+    // As before it is shown. Until then every button counts as visible.
+    page.slotUpdate();
     auto* const pButton = page.findChild<QPushButton*>(QStringLiteral("suggestCuesStartAgain"));
     ASSERT_TRUE(waitFor([&]() {
         return !pButton->isHidden();

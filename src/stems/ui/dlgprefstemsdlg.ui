@@ -332,7 +332,7 @@
       <item>
        <widget class="QCheckBox" name="suggestCues">
         <property name="toolTip">
-         <string>Hotcue 2 where the bass comes in, hotcue 3 at the main drop. Only for tracks without own cues, after their stems are made. Pauses while a deck plays.</string>
+         <string>Hotcue 2 where the bass comes in, hotcue 3 at the main drop. Only for tracks without own cues, after their stems are made. Pauses while a deck plays. For stems that you have already: select the tracks in the library, then Stems &gt; Suggest Cue Points in their menu. That works with this setting off, too.</string>
         </property>
         <property name="text">
          <string>Suggest cue points for new stems</string>
@@ -353,6 +353,26 @@
        <widget class="QPushButton" name="suggestCuesStartAgain">
         <property name="text">
          <string>Start again</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="suggestCuesRequestLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="suggestCuesStop">
+        <property name="toolTip">
+         <string>The tracks that are still waiting get no suggestions. What is written stays.</string>
+        </property>
+        <property name="text">
+         <string>Stop suggesting cue points</string>
         </property>
        </widget>
       </item>

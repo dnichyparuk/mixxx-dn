@@ -76,6 +76,7 @@ if(STEM_CACHE)
     src/test/stems/cueresult_test.cpp
     src/test/stems/cuestore_test.cpp
     src/test/stems/cuerunner_test.cpp
+    src/test/stems/cuerequest_test.cpp
     src/test/stems/cuewriter_test.cpp
     src/test/stems/cuesuggestions_test.cpp
   )

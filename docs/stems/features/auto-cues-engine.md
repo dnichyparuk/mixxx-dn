@@ -4,7 +4,10 @@
 
 After stems were made, Mixxx looks for two places and writes them as hotcues: **hotcue 2 `~bass`**, where the bass comes in, and **hotcue 3 `~drop`**, the main drop. This page holds the queue, the stores, the writer, the setting and the removal. Design and reasons: [auto-cues-design.md](../ideas/auto-cues-design.md). The program that finds the places has a page of its own, `auto-cues.md` in this folder. It comes with the branch `feat/auto-cues`.
 
-**Off by default.** Preferences > Stems > Automatic cues > "Suggest cue points for new stems".
+Two ways lead there:
+
+- **The setting, for new stems.** Off by default. Preferences > Stems > Automatic cues > "Suggest cue points for new stems".
+- **The menu entry, for stems that exist.** Stems > Suggest Cue Points in the menu of the tracks, see [below](#stems-that-exist). It works with the setting off.
 
 ## Behaviour
 
@@ -23,10 +26,49 @@ After stems were made, Mixxx looks for two places and writes them as hotcues: **
 | Parts are missing, or program and Mixxx have different rules | The queue stops until the tools are searched again. No track is marked |
 | The stems are deleted or replaced meanwhile | The result does not count |
 | Stems of the presets `fast`, `default`, `quality` | Analysed. The rules found the same marks in 49 and 47 of 50 places as with `default`, limit 45 |
-| Stems of a model that the DJ has chosen (empty preset) | Not analysed, because nobody has tested the rules with it. See `isPresetTested()` |
+| Stems with an empty preset, made by our wrapper (`cli.mixxx-demucs`) with the model `htdemucs` | Analysed. These are stems from before 2026-12-16, when the preset was not stored. Every build took the overlap from a preset, so they are `fast` or `default` |
+| Other stems with an empty preset: a model that the DJ has chosen | Not analysed, because nobody has tested the rules with it. See `isTestedPreset()` |
 | Samplers and the preview deck play | Analysis goes on, as for stem jobs |
 
 **A track is handled once.** It is handled if its fingerprint **or** its path is in the decision file. So deleted cues stay away: after new stems, with a new cache folder, and after a change of the decoder. A copy of the same sound gets no cues either.
+
+### Stems that exist
+
+**Stems > Suggest Cue Points** (stage 2, 2026-12-20). For one track, many, or a whole playlist: open it and select all. No stems are made again.
+
+- The tracks with cached stems wait for the search like those with new stems. All rules and checks of this page hold. The others are counted.
+- **It works with the setting off, and then for these tracks only.** Tracks that still wait from a time with the setting on stay where they are. New stems get nothing. So "setting off means no process" now reads: **no process unless the DJ has asked for it.**
+- Stem jobs go first. A batch of stems does not wait for a request, only for an analysis that runs at this moment. New stems are analysed before the tracks of a request, because the next stem job may evict them.
+- **The result is one line** in Preferences > Stems > Automatic cues, and the same in the tooltip of the entry: "Suggest Cue Points, 20.12.26 14:30. 48 track(s): 41 written, 4 nothing found, 3 with own cues." While tracks wait, it says how many and for what. There is no message window.
+- A request goes on after a restart of Mixxx. The line stays until the next request. A request that is made while one is open joins it. What that one has written stays "written" in the line.
+- **"Stop suggesting cue points"** below the line takes the waiting tracks out, also one that the writer has in its hands. It holds if the cache is not open at that moment. It is needed because switching the setting off does not end a request. New stems that wait because of the setting stay.
+
+| In the line | Tracks |
+| --- | --- |
+| written, nothing found, failed | Result of the search. Damaged Serato tags count as nothing found |
+| with own cues | Own cues in Mixxx or Serato cues in the file. Nothing was changed |
+| already handled | Had suggestions before, also if the DJ has deleted them with the pads. Or the same sound as another track of the request |
+| left out because you have removed their suggestions | "Remove Suggested Cue Points" was used |
+| without cached stems | None, damaged, or evicted meanwhile. Also files that are stems themselves |
+| with stems of a model that was not tested for this | As for new stems, see the table above. The way out stands in the line: clear "Model override" in Preferences > Stems, then Regenerate Stems |
+| not found | The file is not there, or the library has changed |
+| waiting for the check of their stems | Stems of an older cache that are [not proven yet](cache-safety.md#upgrade-of-an-older-cache), or a moved file. The check is asked for once |
+| found, waiting until no deck plays and they are not loaded | The marks are there, the writer has to wait |
+
+**One track or many:**
+
+| Track | Many selected | Selected alone |
+| --- | --- | --- |
+| Suggestions removed or deleted | Left out | **Done again** |
+| Suggestions still there | Left out | Left out |
+| Nothing found, same rules, same stem file | Counted, not searched again | Searched again |
+| Nothing found, other rules or other stems | Searched again | Searched again |
+| Failed | Searched again | Searched again |
+| Has cues now | Nothing is written | Nothing is written |
+
+"Done again" deletes no decision. The request remembers the number of the decision that it overrules, once. The new result is a new row.
+
+**If it cannot work, the entry is disabled and says why:** "Suggest Cue Points (parts are missing)" or "(not possible now)", with the reason in the tooltip. If the decision file is lost, "(see Preferences > Stems)": there is the button "Start again", also after the request was stopped. This concerns missing parts, a cache that is off, the Serato export, and a lost or newer decision file. If something stops a request later, the reason stands in Preferences above the line, also with the setting off.
 
 ### The checks of the writer
 
@@ -34,8 +76,8 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 
 | # | Check | If not | Tests |
 | --- | --- | --- | --- |
-| 1 | Setting on, no deck plays, Serato export off | Later | `Check1...`, `CueRunnerTest.SettingOffDoesNothing` |
-| 2 | Decision file usable, neither fingerprint nor path in it | File not usable: later. Otherwise the job goes | `Check2...` |
+| 1 | Setting on or the DJ has asked for this track, no deck plays, Serato export off | Later | `Check1...`, `CueRunnerTest.SettingOffDoesNothing` |
+| 2 | Decision file usable, neither fingerprint nor path in it, except the one decision that the DJ has overruled | File not usable: later. Otherwise the job goes | `Check2...` |
 | 3 | The track with the stored id has the stored path and the sample rate, and is no stem file. Size and date of the file are as stored, or its fingerprint is | Job goes. Undecided: later | `Check3...` |
 | 4 | No Serato cue or loop in the file, tag not damaged | `own_cues`, or `nothing` if damaged | `Check4...` |
 | 5 | In no deck, sampler or preview deck, and not for 10 s | Later | `Check5...`, `CueSuggestionsTest.NotWhileLoadedInAPlayer` |
@@ -68,7 +110,7 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 
 | Place | Content |
 | --- | --- |
-| Preferences > Stems > Automatic cues | The switch, and below it why nothing can happen: cache off, parts missing, Serato export on, decision file lost, newer or not usable. After a loss a button "Start again" |
+| Preferences > Stems > Automatic cues | The switch, the last request with the button "Stop suggesting cue points", and why nothing can happen: cache off, parts missing, Serato export on, decision file lost, newer or not usable. After a loss a button "Start again" |
 | Tooltip of the title in the library | One more line below the state of the stems, for instance "Suggested cues: drop only (bass and kick from the start)" |
 
 ## Data
@@ -76,11 +118,13 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 | Place | Table | Content | If it is lost |
 | --- | --- | --- | --- |
 | `stems_cache.sqlite` | `cue_jobs`, key: fingerprint version 2 | `waiting`, `ready`, `nothing`, `failed`, with the **stem file** (the cache key stays when stems are made again, the file does not), path, size, date, track id, rules, marks, reasons, attempts | Calculated again |
+| `stems_cache.sqlite` | `cue_requests`, key: path | The last "Suggest Cue Points": each selected track with its result, or `open`. It is the queue of the request and the source of the line | An open request is gone. The line stays if it was finished |
 | `stems_decisions.sqlite` in the settings folder | `cue_decisions` | `written`, `removed`, `own_cues`, with fingerprint, decoder, path, date, rules, positions, texts, colour | See below |
 | `mixxx.cfg`, `[Stems]` | `suggest_cues` | The switch, default off. Key and default only in `src/stems/stemsettings.h` | Off |
+| `mixxx.cfg`, `[Stems]` | `suggest_cues_request` | State, no setting: date and counts of the last request. Tells the start of Mixxx with the setting off whether the thread is needed. Written to the disk when a request begins and ends | An open request goes on when the setting is on, or with the next request |
 | `mixxx.cfg`, `[Stems]` | `suggest_cues_store_created` | State, no setting: the decision file was made once | A lost file would look like a new one |
 
-- Both tables appear only when the setting is on for the first time. `cue_jobs` is added without a new schema version, older builds ignore it. A job is deleted once its track is handled.
+- `cue_jobs` and `cue_decisions` appear when the setting is on for the first time, or with the first request. `cue_requests` appears only with a request. The tables of the cache are added without a new schema version, older builds ignore it. A job is deleted once its track is handled.
 - **Equal fingerprints prove the same sound. Different ones prove something only with the same decoder and if both are complete.** Therefore `decoder` is stored, empty if the fingerprint is not complete. An undecided file waits and is not decoded again in the session unless it changes.
 
 ### The decision file
@@ -105,7 +149,9 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 
 - Short tasks for the runner also run while a process runs. Tasks that may decode a file wait until it has ended, because the process could not be stopped meanwhile.
 - **No `TrackPointer` goes to the runner.** Whoever releases the last one saves the track, and that needs the main thread.
-- The thread starts with the setting, or for a removal. Setting off: no thread, no process, no table, no row.
+- The thread starts with the setting, for a removal or for a request. Setting off and none of them: no thread, no process, no table, no row. After a request the thread stays without work until Mixxx ends.
+- **A request costs the main thread no SQL and no loading of tracks**, so a whole library can be selected. It hands over ids and paths, which the menu has anyway. Only a track that is selected alone is loaded, to see whether it has cues. The runner enters 100 tracks in one task.
+- A turn has a scope: new stems only, or all. The gate of the batch looks only at new stems.
 - **Nothing starts before the library exists.** `setTrackSaver()` starts the feature. `CoreServices` processes events while it starts, and the `GlobalTrackCache` is made late.
 - Each granted turn ends with `turnEnded()`, also if a deck started before it began. Otherwise the batch of stems would wait for ever.
 - `StemService::shutdown()` ends the runner first. A row whose cues are not written yet is taken back.
@@ -115,10 +161,10 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 | File | Content |
 | --- | --- |
 | `src/stems/cues/cueresult.*` | Reads and checks the answer of the program, trusts nothing |
-| `src/stems/cues/cuestore.*` | The two tables |
-| `src/stems/cues/cuerunner.*` | Thread, process, checks 2 to 4 |
+| `src/stems/cues/cuestore.*` | The three tables |
+| `src/stems/cues/cuerunner.*` | Thread, process, checks 2 to 4, entering the tracks of a request |
 | `src/stems/cues/cuewriter.*` | Checks 3 and 5 to 10, place, removal |
-| `src/stems/cues/cuesuggestions.*` | Turns, check 1, quiet time, reasons and texts |
+| `src/stems/cues/cuesuggestions.*` | Turns, check 1, quiet time, requests, reasons and texts |
 | `src/stems/stemsettings.h` | Keys and defaults |
 | `src/util/decisionfile.*` | File for decisions |
 | `stemservice.*`, `stemgenerationscheduler.*` | Events, and the gate before a batch job (`setBatchGate()`). It is independent of `suspend()` |
@@ -145,7 +191,8 @@ The first "no" ends it. "Later" means that the marks stay `ready`. The numbers a
 | --- | --- |
 | `DecisionFileTest` | Copies, loss, damage, newer version, lock, full disk |
 | `CueResultTest` | Every field, positions, length, output, and that the rules of the program are those of this build |
-| `CueStoreTest` | Both tables |
+| `CueStoreTest` | The tables |
+| `CueRequestTest` | Stems that exist: setting off, the line, one or many, restart, stop, deck, unproven stems, order with stem jobs, 3000 tracks |
 | `CueRunnerTest` | Process: success, silence, crash, flood, time limit, missing parts, deck, stem job, end of Mixxx, stems gone or replaced, setting off |
 | `CueWriterTest` | Every check, deleted cues, end of Mixxx at each step, files byte for byte, removal, grid |
 | `CueSuggestionsTest` | In `StemService` with real stem jobs: order in a batch, quota, deck job, players, menu, preferences |
@@ -191,12 +238,14 @@ Offset between programs, for the pulse at 5.25 s, 44.1 kHz:
 ## Known limits
 
 - Saving takes the state of the track and then marks it clean. If an analysis of the same track stores its result between the two, the library gets the result only with the next change or analysis. Any saving in Mixxx has this gap, it lasts some milliseconds.
+- The stems of a request can be evicted before their turn, if many new ones are made meanwhile. They count as "without cached stems".
 - If the library cannot be read at that moment, the track looks as if it were not there. Its job goes, and it gets no cues until stems are made again.
 
 - The time from a deck start to the end of the process is measured with the fake program. How much a real one disturbs the first second is not measured.
 - A track that is loaded into an empty deck is seen by Mixxx only at the end of loading. Cues that are written in that moment simply appear with the track.
 - A path counts as handled even if another recording lies there later. In doubt the feature is silent.
 - A Serato tag that is cut off between two entries is read as a whole one, by Mixxx too. Its lost cues are not noticed.
+- Stems made before 2026-12-15 16:17 do not add up to the mix exactly, because the wrapper did not yet add the rest to "other". Drums and bass are the same. The rules also use the level of the sum; how much that changes was not measured.
 - The preset is checked, the generator is not. A generator of the DJ with a preset called `default` counts as tested.
 - On Linux two files whose names differ only in upper and lower case share a decision.
 
