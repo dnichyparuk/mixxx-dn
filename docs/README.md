@@ -21,6 +21,7 @@
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
 | Where our features keep their data, what is precious | [ideas/foundation/data-storage.md](ideas/foundation/data-storage.md) |
+| All settings of the fork, and rules for new ones (accepted, not built yet) | [ideas/foundation/settings-organisation.md](ideas/foundation/settings-organisation.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
 
 ## Function map
