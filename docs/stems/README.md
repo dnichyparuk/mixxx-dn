@@ -26,6 +26,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | [features/live-swap.md](features/live-swap.md) | Adding stems to a playing deck |
 | [features/export.md](features/export.md) | Export to a folder |
 | [features/library-and-preferences.md](features/library-and-preferences.md) | Icon, tooltip, track menu, preferences |
+| [features/auto-cues.md](features/auto-cues.md) | Suggested cue points: the program and its installation. Not yet connected to Mixxx |
 | [features/controllers.md](features/controllers.md) | Mixtrack Pro II and MixTrack Go |
 | [features/upstream-fixes.md](features/upstream-fixes.md) | Bugs of Mixxx fixed here |
 
@@ -55,7 +56,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | [reports/experiments.md](reports/experiments.md) | **All experiments** with setup, results and the decisions they led to, also the failed ones |
 | `docs/stems/ideas/*.docx` | Source ideas; review result in D32 and P2-D12 |
 | [ideas/auto-cue-points.md](ideas/auto-cue-points.md) | Suggested cue points from stems: rules, study, experiment before any code |
-| [ideas/auto-cues-design.md](ideas/auto-cues-design.md) | The same: technical design, stages, tests. Not built |
+| [ideas/auto-cues-design.md](ideas/auto-cues-design.md) | The same: technical design, stages, tests. Steps 1, 2, 3 and 5 are built |
 
 ## User documents (Russian)
 

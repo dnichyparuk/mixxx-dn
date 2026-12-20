@@ -671,6 +671,25 @@ Both kits, 58 cards on 17 new tracks, on the page for the MixTrack Go. **All thr
 
 Raw data, protocol, change log and kits: `cue-points-repair-2026-12-18` in the folder of raw data. Titles and audio stay there.
 
+### E37. Do the cue point rules give the same marks with the presets fast and quality? (12-19 and 12-20)
+
+- **Question:** may stems of `fast` and `quality` be analysed for cue points? E35 used only `default`.
+- **Setup:** the 25 real tracks of E35 with their beats, frozen rules (`4b56cf5d...`), stems made on the graphics card, ALAC. Protocol and limit written first: the same place within half a beat, or both silent, in at least 90% of the 50 places, for each preset alone.
+
+| Preset | Same | 95% interval | Exactly equal, of 48 marks | Median time a track |
+|---|---|---|---|---|
+| `default`, made again (control) | 50 of 50 | 93 to 100% | 48 | 52 s |
+| `fast` | 49 of 50 | 90 to 100% | 47 | 46 s |
+| `quality` | 47 of 50 | 84 to 98% | 45 | 135 s |
+
+- **Result: both pass.** Two of the 50 places are silent in all. No preset is silent where another has a mark.
+- **The differences:** one bass entry is 16 beats later with both presets. On a second track `quality` puts the bass entry 4 beats later and the drop 4 beats earlier.
+- **The program that ships** (`mixxx_cue_cli.py`) was run on the 25 `default` stem files: 50 of 50 places as in E35, at most 0.011 ms off with ALAC and 3.5 ms with AAC 256 kbit/s, limit 5 ms. Same frame count with both codecs. Run again on 12-20, after ffmpeg was told to stop at damaged parts: the same numbers, with Python 3.12 and PyTorch 2.16.
+- **During the run:** the queue waited while other builds and tests ran, and the computer slept for one night. One time of `quality` contains that night and is left out of the median. Nothing failed.
+- **What it does not show:** which mark is right where two differ (nobody listened), other music, decoding and separation by Mixxx itself.
+
+Raw data, protocol and scripts: `auto-cues-presets-2026-12-19` in the folder of raw data. Titles and audio stay there.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)

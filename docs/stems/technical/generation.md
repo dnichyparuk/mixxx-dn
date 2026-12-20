@@ -14,6 +14,24 @@ The external program, its models and the files it makes. Jobs, presets and the s
 - To update: change the versions in `setup_windows.ps1`, `requirements-windows.txt` or `MODEL_REVISIONS`, run the setup into an empty folder, compare the stems of a track, and record it in the [experiment log](../reports/experiments.md). Existing stems do not change.
 - Demucs works at 44.1 kHz. The wrapper resamples back and fits the result to the exact frame count of the input.
 
+## Parts for the cue points
+
+`mixxx_cue_cli.py` and `cue_rules.py` suggest cue points from a finished stem file. Behaviour and contract: [auto-cues.md](../features/auto-cues.md). They use the same Python environment and ffmpeg.
+
+| Part | Version | Licence |
+|---|---|---|
+| `beat-this` | 1.1.0 | MIT |
+| `rotary-embedding-torch` | 0.9.2 | MIT |
+| `torchaudio` | 2.11.1 | BSD-2-Clause |
+| `scipy` | 1.18.1 | BSD-3-Clause, with OpenBLAS (BSD) and libraries of GCC (GPL with the runtime exception) |
+| Weights `final0` of Beat This!, 81 MB | SHA-256 `8c328b45...` | MIT. The authors add that part of the training data is copyrighted |
+
+- **Packages** stand in `requirements-cues-windows.txt` with their SHA-256. uv refuses any other file.
+- **The weights** come from the server of the authors, are checked, and lie in `models/beat_this-final0.ckpt` beside `venv`. Address and sum stand in `setup_windows.ps1`, the sum again in `mixxx_cue_cli.py`. A test compares both.
+- **They are the last step of the setup.** None of them replaces a package of the stems (`--no-deps`). If the step fails, the setup warns and still ends well.
+- **Offline:** `make_portable_windows.ps1 -Offline` packs the four packages and the weights. A package made before 2026-12-19 does not have them, and the setup then says so.
+- To update: as for the generator, and run level 2 of the [tests](../features/auto-cues.md#what-was-checked) first. Another PyTorch can change the beats.
+
 ## Models and speed
 
 The times include only the work of the wrapper in earlier runs. Whole jobs on the GPU and the CPU were measured later and are in E28: 49, 57 and 155 s on the GPU for `fast`, `default` and `quality`. Measured on a GeForce MX450 (2 GB) with a track of 5:01:
