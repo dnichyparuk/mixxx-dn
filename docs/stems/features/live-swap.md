@@ -8,7 +8,7 @@ Stems that are ready can be added to a deck without loading the track again and 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `hot_swap` | off | "Prepare decks for adding stems while they play". Acts from the next load on |
+| `hot_swap` | off | "Allow adding stems to a playing deck". Acts from the next load on |
 | `hot_swap_auto` | off | Adds ready stems by itself. Only with `hot_swap` |
 
 ## Code

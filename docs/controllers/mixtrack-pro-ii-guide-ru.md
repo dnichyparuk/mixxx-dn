@@ -87,7 +87,7 @@
 
 Когда стемы готовы, загрузите трек на деку ещё раз. На экране в LateNight появится надпись **STEMS READY, RELOAD**.
 
-Чтобы стемы встали **на играющей деке без паузы**, включите в Preferences → Stems пункт **Prepare decks for adding stems while they play (experimental)** и загрузите трек уже после этого. Тогда Shift + пэд подставит стемы сам. Пункт **Add stems to a loaded track by itself as soon as they are ready** делает это без нажатия.
+Чтобы стемы встали **на играющей деке без паузы**, включите в Preferences → Stems пункт **Allow adding stems to a playing deck (experimental)** и загрузите трек уже после этого. Тогда Shift + пэд подставит стемы сам. Пункт **Add them as soon as they are ready** делает это без нажатия.
 
 Если трек ждёт в пакетной очереди (запущен из меню библиотеки), Shift + пэд ничего не делает; отмена в меню трека.
 
@@ -259,14 +259,14 @@ Preferences → Controllers → этот маппинг. Подписи те ж�
 | Track end | Warning light | Какая кнопка мигает: Stutter, Play, Off | Stutter |
 | Track end | Warn this many seconds before the last sound | За сколько секунд до последнего звука начать (10–120) | 30 |
 | Mixing | Shift + PFL gives the bass to the deck | Обмен басом. Выключите: PFL работает как раньше и с Shift, и без | включено |
-| Mixing | Low kill for tracks without stems | Обмен басом с треком без стемов через low kill. Выключите: с таким треком обмен откажет | включено |
+| Mixing | Bass swap: use the low kill without stems | Обмен басом с треком без стемов через low kill. Выключите: с таким треком обмен откажет | включено |
 | Library | Second library button shows related tracks | Вторая кнопка показывает подходящие треки. Выключите: обе кнопки переключают папки и треки | включено |
-| Library | Show related tracks | In the list Related Tracks (список) или As a search in Tracks (обычный поиск, его можно править) | список |
+| Library | Second library button opens | In the list Related Tracks (список) или As a search in Tracks (обычный поиск, его можно править) | список |
 | Library | Hold the second library button to pin | Удержание второй кнопки закрепляет. Выключите: она срабатывает сразу при нажатии | включено |
 | Library | Hold the first library button for later | Удержание первой кнопки откладывает. Выключите: она срабатывает сразу при нажатии | включено |
 | Launch countdown | Stutter counts down to the start of the next track | Подсказка запуска | выключено |
 
-В Preferences → Stems есть ещё два пункта, от которых зависят пэды: **Prepare decks for adding stems while they play (experimental)** и **Add stems to a loaded track by itself as soon as they are ready**. А пункт **Reset stem controls on track load** в Preferences → Mixer решает, останутся ли выключенные стемы выключенными после загрузки нового трека.
+В Preferences → Stems есть ещё два пункта, от которых зависят пэды: **Allow adding stems to a playing deck (experimental)** и **Add them as soon as they are ready**. А пункт **Reset stem controls on track load** в Preferences → Mixer решает, останутся ли выключенные стемы выключенными после загрузки нового трека.
 
 ## Проверить первым делом
 

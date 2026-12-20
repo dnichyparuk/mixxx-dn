@@ -44,7 +44,7 @@
 
 **Эффекты.** Включайте и выключайте Flanger, Tremolo, Bitcrusher и White Noise на играющем треке. Щелчка быть не должно.
 
-Выключить совсем: в `mixxx.cfg` в группе `[DjTools]` строка `active_loop_enabled 0`.
+Выключить совсем: Preferences, страница **DJ Tools**, снимите галочку **Hold the track in loops marked with "!"**. Действует сразу.
 
 Технические подробности: [active-loops.md](active-loops.md).
 

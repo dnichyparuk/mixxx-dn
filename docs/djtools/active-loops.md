@@ -48,11 +48,11 @@ A saved loop whose label starts with `!` catches the track by itself: playback r
 | `active_loop_beats` | Beats to the start, rounded up. 0 inside, -1 for none. Read only |
 | `active_loop_skip` | Button. Ahead: not this time. Pressed again: after all. In the loop: leave it |
 
-In `mixxx.cfg`, group `[DjTools]`. There is no preferences page.
+The first one is on the page [DJ Tools](preferences.md) of the preferences, "Hold the track in loops marked with "!"". Both are in `mixxx.cfg`, group `[DjTools]`.
 
 | Setting | Default | |
 |---|---|---|
-| `active_loop_enabled` | 1 | Read at every look |
+| `active_loop_enabled` | 1 | Read at every look, so a loop that is ahead follows at once |
 | `active_loop_reserve_seconds` | 2, from 0.5 to 8 | Read at the start |
 
 ## How it works

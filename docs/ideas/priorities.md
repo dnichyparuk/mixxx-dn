@@ -73,7 +73,7 @@
 | [Smart Fader](mixing/smart-fader.md) | 3 | 1 | M | Отложен вами (B3). Нужен обмен басом |
 | [ONNX](foundation/onnx-runtime.md) | 2 | 2 | M–L | Mixxx 2.7 |
 | [Вспомогательная база](foundation/auxiliary-database.md) | 1 | 2 | M | Первой функции, которой она понадобится |
-| ⏳ [Порядок в настройках](foundation/settings-organisation.md) | 3 | 3 | S–M | Автометок, решено 2026-12-19 (C100–C103) |
+| ✅ [Порядок в настройках](foundation/settings-organisation.md) | 3 | 3 | S–M | Сделано 2026-12-20 (C100–C103, C112), вами не проверено |
 | [Single / Group](effects-new/fx-single-group-mode.md) | 2 | 1 | M | Параметры вы крутите редко |
 | [Freeze](effects-new/freeze.md) | 2 | 1 | M | Пробы готовых Echo и Reverb (D4) |
 

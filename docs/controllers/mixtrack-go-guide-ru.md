@@ -80,7 +80,7 @@
 
 **Когда кнопки мигают медленно:** остановите деку и нажмите любую кнопку или пэд. Трек загрузится со стемами на том же месте и с тем же темпом. Активный луп и Slip при этом могут сброситься.
 
-**На играющей деке** это нажатие подставит стемы без паузы, только если в Preferences → Stems включено **Prepare decks for adding stems while they play (experimental)** и трек загружен уже после этого. Иначе оно ничего не делает, чтобы не оборвать звук. Чтобы создание начиналось само при старте трека, включите в Stems автоматическую генерацию.
+**На играющей деке** это нажатие подставит стемы без паузы, только если в Preferences → Stems включено **Allow adding stems to a playing deck (experimental)** и трек загружен уже после этого. Иначе оно ничего не делает, чтобы не оборвать звук. Чтобы создание начиналось само при старте трека, включите в Stems автоматическую генерацию.
 
 Подробнее: [большое руководство](../stems/manuals/mixtrack-go-manual-ru.md).
 
@@ -183,8 +183,8 @@ PLAY, CUE, SYNC и PFL горят ярко, когда включены, и ту
 
 | Где | Подпись | Что решает |
 |---|---|---|
-| Preferences → Stems | Prepare decks for adding stems while they play (experimental) | Можно ли подставить готовые стемы на играющей деке без паузы |
-| Preferences → Stems | Add stems to a loaded track by itself as soon as they are ready | Подставлять ли стемы самим, без нажатия |
+| Preferences → Stems | Allow adding stems to a playing deck (experimental) | Можно ли подставить готовые стемы на играющей деке без паузы |
+| Preferences → Stems | Add them as soon as they are ready | Подставлять ли стемы самим, без нажатия |
 | Preferences → Mixer | Reset stem controls on track load | Остаются ли выключенные стемы выключенными после загрузки нового трека |
 
 ## Проверить первым делом

@@ -50,7 +50,7 @@ Two ways lead there:
 | already handled | Had suggestions before, also if the DJ has deleted them with the pads. Or the same sound as another track of the request |
 | left out because you have removed their suggestions | "Remove Suggested Cue Points" was used |
 | without cached stems | None, damaged, or evicted meanwhile. Also files that are stems themselves |
-| with stems of a model that was not tested for this | As for new stems, see the table above. The way out stands in the line: clear "Model override" in Preferences > Stems, then Regenerate Stems |
+| with stems of a model that was not tested for this | As for new stems, see the table above. The way out stands in the line: clear "Model, from the library" in Preferences > Stems, then Regenerate Stems |
 | not found | The file is not there, or the library has changed |
 | waiting for the check of their stems | Stems of an older cache that are [not proven yet](cache-safety.md#upgrade-of-an-older-cache), or a moved file. The check is asked for once |
 | found, waiting until no deck plays and they are not loaded | The marks are there, the writer has to wait |

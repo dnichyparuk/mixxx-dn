@@ -9,7 +9,7 @@ A deck that loads a track with cached stems opens the stem file instead. The ori
 - Only decks and the stem waveform job get the stem file. Everything else opens the original.
 - **Load Original (Stereo)** bypasses the stems of a track for this session, **Use Cached Stems** ends that. Both act at the next load (D33).
 - **Delete Cached Stems** removes only the link of this track. The file goes when no other track uses it (D31), and later if a deck plays it.
-- When the cache is larger than its limit, the entries not used for the longest time go first. Files in use stay.
+- When the cache is larger than its limit, the entries not used for the longest time go first. Files in use stay, and so do the stems of a batch that is being made, see [the limit](cache-safety.md#the-limit).
 - If an original has changed, its stems are not used until a check has confirmed them. What is deleted and when, damaged lists, a second Mixxx: [safety of the cache](cache-safety.md).
 - If the stems of a track are ready, a job builds their waveform, once the track is on no deck.
 
@@ -19,7 +19,7 @@ A deck that loads a track with cached stems opens the stem file instead. The ori
 | --- | --- | --- |
 | `use_cached_stems` | on | Main switch |
 | `cache_dir` | `stems-cache` in the profile | Takes effect at the next start |
-| `cache_quota_gb` | 10 | Size limit |
+| `cache_quota_gb` | 50 | Size limit, 10 in older builds. See [the limit](cache-safety.md#the-limit) |
 | `auto_waveform` | on | Stem waveform job. Also needs Mixxx's setting to make waveforms with the analysis |
 
 ## Code

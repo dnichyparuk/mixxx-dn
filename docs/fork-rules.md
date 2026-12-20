@@ -53,6 +53,21 @@ Decided by the user on 2026-12-17.
 - Commit and push only when the user asks for it.
 - Put temporary files, logs and downloaded models outside the repository.
 
+## Settings
+
+For every setting that this fork adds. Reasons and examples: [review of the settings](ideas/foundation/settings-organisation.md).
+
+1. **One thing has one place.** What a button, light or wheel of one device does: its mapping. A lasting wish for the whole program: the page of the module, Stems or DJ Tools. What changes during a set: a control. One track or loop: at the track.
+2. **A widget only if the DJ changes sound, safety or taste with it.** Numbers for tuning stay in `mixxx.cfg`. Weights, threads and limits of algorithms never get one.
+3. **What changes the sound by itself is off at first.** A mark that the DJ has set is an order and may work.
+4. **The label says what happens**, in one short line without internal words. The unit stands in the field, percent instead of fractions.
+5. **The tooltip says when it acts**, if not at once, and which other setting it needs. What has no effect is grey.
+6. **Key:** group `[Stems]` or `[DjTools]`, lower case, words joined by `_`, the function first, the unit last. **Never rename one** without a migration.
+7. **Key, default and limits stand once**, in `src/stems/stemsettings.h` or `src/djtools/djtoolssettings.h`. The page and all readers use it.
+8. **OK without a change must not change a stored value.** A page that rounds or has bounds stores such a value only if the user has changed it. A new default does not reach a profile that has stored the old one: say on the page what the value means.
+9. **Nothing stops silently.** If a function is off because of a setting or a missing folder, the page says so.
+10. No setting is read on the engine thread. Mirror it in an atomic.
+
 ## Delegating to subagents
 
 The goal is to save effort and tokens without losing quality. Agents may start subagents under the same rules.
