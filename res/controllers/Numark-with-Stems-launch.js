@@ -11,6 +11,12 @@
 var StemsLaunch = {};
 
 StemsLaunch.hotcues = 36;
+// A hotcue of this colour was suggested by a program, not set by the user. Mixxx
+// gives a script the RGB value as a number (0xRRGGBB), see HotcueControl in
+// cuecontrol.cpp. A cue without a colour reads as a negative number or 0, never as this.
+StemsLaunch.suggestedColor = 0xFFB000;
+// The only suggestion that counts as an arrival on a waiting deck: "~drop".
+StemsLaunch.suggestedDropHotcue = 3;
 // A hotcue nearer than this is where the deck starts, not where its drop is.
 StemsLaunch.minArrivalBeats = 8;
 // The light begins here.
@@ -32,12 +38,14 @@ StemsLaunch.seconds = function(group, samples) {
 };
 
 // The nearest hotcue that is at least minSeconds ahead, in seconds, or undefined.
-StemsLaunch.nextHotcue = function(group, minSeconds) {
+// Suggested hotcues are skipped, except the drop one if withDrop is set.
+StemsLaunch.nextHotcue = function(group, minSeconds, withDrop) {
     const position = StemsLaunch.position(group);
     let next = undefined;
     for (let i = 1; i <= StemsLaunch.hotcues; i++) {
         const cue = engine.getValue(group, `hotcue_${i}_position`);
-        if (cue >= 0) {
+        const suggested = engine.getValue(group, `hotcue_${i}_color`) === StemsLaunch.suggestedColor;
+        if (cue >= 0 && !(suggested && !(withDrop && i === StemsLaunch.suggestedDropHotcue))) {
             const seconds = StemsLaunch.seconds(group, cue - position);
             if (seconds >= minSeconds && (next === undefined || seconds < next)) {
                 next = seconds;
@@ -101,7 +109,7 @@ StemsLaunch.countdown = function(deck) {
         return undefined;
     }
     const beatSeconds = 60 / heardBpm;
-    const arrival = StemsLaunch.nextHotcue(group, StemsLaunch.minArrivalBeats * beatSeconds);
+    const arrival = StemsLaunch.nextHotcue(group, StemsLaunch.minArrivalBeats * beatSeconds, true);
     if (arrival === undefined) {
         return undefined;
     }
