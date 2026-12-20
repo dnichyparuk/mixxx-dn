@@ -20,6 +20,7 @@
 | Recognise a track by its sound, safety of cached files | [stems/features/cache-safety.md](stems/features/cache-safety.md) |
 | The two controller mappings, technical | [stems/features/controllers.md](stems/features/controllers.md) |
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
+| Where our features keep their data, what is precious | [ideas/foundation/data-storage.md](ideas/foundation/data-storage.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
 
 ## Function map
