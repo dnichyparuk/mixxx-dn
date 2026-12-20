@@ -59,6 +59,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | `docs/stems/ideas/*.docx` | Source ideas; review result in D32 and P2-D12 |
 | [ideas/auto-cue-points.md](ideas/auto-cue-points.md) | Suggested cue points from stems: rules, study, experiment before any code |
 | [ideas/auto-cues-design.md](ideas/auto-cues-design.md) | The same: technical design, stages, tests. Steps 1, 2, 3 and 5 are built |
+| [ideas/cue-export.md](ideas/cue-export.md) | Cue points in exported stems: design, not built |
 
 ## User documents (Russian)
 
