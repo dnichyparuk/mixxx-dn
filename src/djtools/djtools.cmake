@@ -29,6 +29,7 @@ if(DJ_TOOLS)
       src/djtools/related/relatedworker.cpp
       src/djtools/related/setcrates.cpp
       src/djtools/related/setdetection.cpp
+      src/djtools/ui/dlgprefdjtools.cpp
   )
   if(TARGET mixxx-test)
     target_sources(
@@ -37,6 +38,7 @@ if(DJ_TOOLS)
         src/test/djtools/beatmashereffect_test.cpp
         src/test/djtools/beatmasherengine_test.cpp
         src/test/djtools/deckloophold_test.cpp
+        src/test/djtools/djtoolssettings_test.cpp
         src/test/djtools/loopholdstate_test.cpp
         src/test/djtools/referencedeck_test.cpp
         src/test/djtools/relatedlist_test.cpp

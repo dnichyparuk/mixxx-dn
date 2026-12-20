@@ -52,8 +52,6 @@ class RelatedDecks {
     track::io::key::ChromaticKey key(int deck) const;
     bool keylock(int deck) const;
 
-    static const ConfigKey kMinTrackSecondsConfigKey;
-
   private:
     struct DeckControls;
 

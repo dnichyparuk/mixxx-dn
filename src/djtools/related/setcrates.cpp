@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "djtools/djtoolssettings.h"
 #include "library/trackcollection.h"
 #include "util/logger.h"
 
@@ -15,8 +16,6 @@ namespace djtools {
 namespace {
 
 const Logger kLogger("SetCrates");
-
-const QString kGroup = QStringLiteral("[DjTools]");
 
 constexpr SetCrates::Kind kBoth[] = {SetCrates::Kind::Tonight, SetCrates::Kind::Later};
 
@@ -32,20 +31,23 @@ SetCrates::SetCrates(UserSettingsPointer pConfig, TrackCollection* pTrackCollect
 }
 
 RelatedCrateNames SetCrates::names() const {
-    return {m_pConfig->getValue(ConfigKey(kGroup, QStringLiteral("related_core_crate")),
-                    QStringLiteral("Set core")),
-            m_pConfig->getValue(ConfigKey(kGroup, QStringLiteral("related_tonight_crate")),
-                    QStringLiteral("Set tonight")),
-            m_pConfig->getValue(ConfigKey(kGroup, QStringLiteral("related_later_crate")),
-                    QStringLiteral("Set later"))};
+    return {settings::kRelatedCoreCrate.get(m_pConfig),
+            settings::kRelatedTonightCrate.get(m_pConfig),
+            settings::kRelatedLaterCrate.get(m_pConfig)};
+}
+
+bool SetCrates::areNamesUsable() const {
+    const RelatedCrateNames all = names();
+    return !all.core.isEmpty() && !all.tonight.isEmpty() && !all.later.isEmpty() &&
+            all.core != all.tonight && all.core != all.later && all.tonight != all.later;
 }
 
 /// Empty if the setting cannot be used.
 QString SetCrates::name(Kind kind) const {
     const RelatedCrateNames all = names();
     const QString& name = kind == Kind::Tonight ? all.tonight : all.later;
-    if (name == all.core || all.tonight == all.later) {
-        kLogger.warning() << "The settings give two crates the same name";
+    if (name.isEmpty() || name == all.core || all.tonight == all.later) {
+        kLogger.warning() << "The settings give a crate no name, or two the same";
         return {};
     }
     return name;
@@ -145,7 +147,7 @@ SetCrates::Result SetCrates::removeFromBoth(const QList<TrackId>& trackIds) {
 SetCrates::Result SetCrates::addToCore(const QList<TrackId>& trackIds) {
     const RelatedCrateNames all = names();
     if (all.core.isEmpty() || all.core == all.tonight || all.core == all.later) {
-        kLogger.warning() << "The settings give two crates the same name";
+        kLogger.warning() << "The settings give a crate no name, or two the same";
         return Result::Failed;
     }
     Crate crate;

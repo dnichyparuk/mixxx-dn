@@ -56,18 +56,24 @@ QString RelatedQuery::pinnedToString(
         // The search cannot find a quotation mark.
         return QStringLiteral("crate:\"%1\"").arg(name.remove(QChar('"')));
     };
-    const QString core = crateText(coreCrate);
-    RelatedQuery fits;
-    fits.bpm = bpm;
-    fits.key = key;
     QStringList parts;
-    const QStringList fitting = fits.toString().split(QStringLiteral(" | "), Qt::SkipEmptyParts);
-    for (const QString& part : fitting) {
-        parts << core + QChar(' ') + part;
+    // An empty name would ask for the tracks that are in no crate.
+    if (!coreCrate.isEmpty()) {
+        const QString core = crateText(coreCrate);
+        RelatedQuery fits;
+        fits.bpm = bpm;
+        fits.key = key;
+        const QStringList fitting =
+                fits.toString().split(QStringLiteral(" | "), Qt::SkipEmptyParts);
+        for (const QString& part : fitting) {
+            parts << core + QChar(' ') + part;
+        }
+        // Without a reference everything, else what is not analysed as well
+        parts << (parts.isEmpty() ? core : core + QStringLiteral(" bpm:\"\""));
     }
-    // Without a reference everything, else what is not analysed as well
-    parts << (parts.isEmpty() ? core : core + QStringLiteral(" bpm:\"\""))
-          << crateText(tonightCrate);
+    if (!tonightCrate.isEmpty()) {
+        parts << crateText(tonightCrate);
+    }
     return parts.join(QStringLiteral(" | "));
 }
 

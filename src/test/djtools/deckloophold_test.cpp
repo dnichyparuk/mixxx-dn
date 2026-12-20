@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "djtools/djtools.h"
+#include "djtools/djtoolssettings.h"
 #include "djtools/loops/loopholdstate.h"
 #include "test/signalpathtest.h"
 #include "track/cue.h"
@@ -171,13 +172,13 @@ TEST_F(DeckLoopHoldTest, OtherLabelsAndTheSettingDoNothing) {
     EXPECT_EQ(state(), State::None);
     EXPECT_EQ(get("loop_enabled"), 0);
     EXPECT_EQ(get("active_loop_beats"), -1);
-    m_pConfig->setValue(mixxx::djtools::DeckLoopHold::kEnabledConfigKey, false);
+    m_pConfig->setValue(mixxx::djtools::settings::kActiveLoopEnabled, false);
     pCue->setLabel(QStringLiteral("!outro"));
     jumpTo(19);
     play(2);
     EXPECT_EQ(state(), State::None);
     EXPECT_EQ(get("loop_enabled"), 0);
-    m_pConfig->setValue(mixxx::djtools::DeckLoopHold::kEnabledConfigKey, true);
+    m_pConfig->setValue(mixxx::djtools::settings::kActiveLoopEnabled, true);
     play(1);
     EXPECT_EQ(state(), State::Engaged);
 }

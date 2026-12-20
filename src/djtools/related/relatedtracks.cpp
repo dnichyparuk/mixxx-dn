@@ -8,6 +8,7 @@
 
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
+#include "djtools/djtoolssettings.h"
 #include "djtools/related/relatedquery.h"
 #include "library/searchqueryparser.h"
 #include "library/trackcollection.h"
@@ -24,17 +25,8 @@ namespace {
 const Logger kLogger("RelatedTracks");
 
 const QString kGroup = QStringLiteral("[DjTools]");
-const ConfigKey kCoreCrateConfigKey = ConfigKey(kGroup, QStringLiteral("related_core_crate"));
-const ConfigKey kTonightCrateConfigKey = ConfigKey(kGroup, QStringLiteral("related_tonight_crate"));
 
 } // anonymous namespace
-
-const ConfigKey RelatedTracks::kShowUnanalysedConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_show_unanalysed"));
-const ConfigKey RelatedTracks::kUnanalysedDaysConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_unanalysed_days"));
-const ConfigKey RelatedTracks::kUnanalysedRowsConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_unanalysed_rows"));
 
 RelatedTracks::RelatedTracks(UserSettingsPointer pConfig,
         TrackCollection* pTrackCollection,
@@ -103,17 +95,17 @@ RelatedTracks::Result RelatedTracks::show() {
     RelatedQuery query;
     query.bpm = m_decks.bpm(deck);
     query.key = m_decks.key(deck);
-    if (m_pConfig->getValue(kShowUnanalysedConfigKey, true)) {
+    if (settings::kRelatedShowUnanalysed.get(m_pConfig)) {
         const QString crates[] = {
-                m_pConfig->getValue(kCoreCrateConfigKey, QStringLiteral("Set core")),
-                m_pConfig->getValue(kTonightCrateConfigKey, QStringLiteral("Set tonight"))};
+                settings::kRelatedCoreCrate.get(m_pConfig),
+                settings::kRelatedTonightCrate.get(m_pConfig)};
         for (const QString& crate : crates) {
             if (!crate.isEmpty() && m_pTrackCollection->crates().readCrateByName(crate)) {
                 query.unanalysedCrates << crate;
             }
         }
-        const int days = std::max(0, m_pConfig->getValue(kUnanalysedDaysConfigKey, 7));
-        const int rows = std::max(0, m_pConfig->getValue(kUnanalysedRowsConfigKey, 20));
+        const int days = settings::kRelatedUnanalysedDays.get(m_pConfig);
+        const int rows = settings::kRelatedUnanalysedRows.get(m_pConfig);
         const QDate since = QDate::currentDate().addDays(-days);
         const int count = countTracks(RelatedQuery::unanalysedSinceQuery(since), rows);
         if (count > 0 && count <= rows) {
@@ -139,9 +131,13 @@ RelatedTracks::Result RelatedTracks::showPinned() {
     RelatedQuery query;
     query.bpm = m_decks.bpm(deck);
     query.key = m_decks.key(deck);
-    m_show(query.pinnedToString(
-            m_pConfig->getValue(kCoreCrateConfigKey, QStringLiteral("Set core")),
-            m_pConfig->getValue(kTonightCrateConfigKey, QStringLiteral("Set tonight"))));
+    const QString text = query.pinnedToString(settings::kRelatedCoreCrate.get(m_pConfig),
+            settings::kRelatedTonightCrate.get(m_pConfig));
+    if (text.isEmpty()) {
+        kLogger.warning() << "The settings name no crate for pinned tracks";
+        return Result::NoTrack;
+    }
+    m_show(text);
     return Result::Shown;
 }
 

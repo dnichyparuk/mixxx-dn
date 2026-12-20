@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "control/pollingcontrolproxy.h"
+#include "djtools/djtoolssettings.h"
 #include "engine/channels/enginechannel.h"
 #include "engine/enginexfader.h"
 #include "track/keyutils.h"
@@ -23,9 +24,6 @@ std::unique_ptr<PollingControlProxy> mixerProxy(const QString& item) {
 }
 
 } // anonymous namespace
-
-const ConfigKey RelatedDecks::kMinTrackSecondsConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_min_track_seconds"));
 
 struct RelatedDecks::DeckControls {
     explicit DeckControls(const QString& deckGroup)
@@ -107,7 +105,7 @@ void RelatedDecks::look() {
             &leftGain,
             &rightGain);
     // Shorter tracks are samples.
-    const double minSeconds = m_pConfig->getValue(kMinTrackSecondsConfigKey, 90.0);
+    const double minSeconds = settings::kRelatedMinTrackSeconds.get(m_pConfig);
     std::vector<ReferenceDeck::Deck> decks;
     decks.reserve(m_decks.size());
     m_loudest = -1;

@@ -12,6 +12,7 @@
 #include <QPushButton>
 
 #include "controllers/keyboard/keyboardeventfilter.h"
+#include "djtools/djtoolssettings.h"
 #include "djtools/related/relatedsession.h"
 #include "djtools/related/relatedtablemodel.h"
 #include "djtools/related/relatedtext.h"
@@ -55,6 +56,7 @@ RelatedView::RelatedView(WLibrary* pParent,
         RelatedTableModel* pModel,
         KeyboardEventFilter* pKeyboard)
         : QWidget(pParent),
+          m_pConfig(pConfig),
           m_pSession(pSession),
           m_pModel(pModel) {
     auto* pLayout = new QVBoxLayout(this);
@@ -69,15 +71,14 @@ RelatedView::RelatedView(WLibrary* pParent,
     pRow->setSpacing(2);
     addFilter(pControls,
             tr("Tempo"),
-            tr("Leaves out tracks that need a larger change of tempo"),
+            tr("Leaves out tracks that need a larger change of tempo. The limit stands in "
+               "Preferences > DJ Tools"),
             &RelatedFilters::tempo);
     addFilter(pControls,
             tr("Key fits"),
             tr("Only the same, neighbour and relative keys, and unknown ones"),
             &RelatedFilters::key);
-    if (pConfig->getValue(
-                ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_genre_button")),
-                false)) {
+    if (settings::kRelatedGenreButton.get(pConfig)) {
         addFilter(pControls,
                 tr("Same genre"),
                 tr("Only tracks with the genre of the reference"),
@@ -107,6 +108,8 @@ RelatedView::RelatedView(WLibrary* pParent,
             &RelatedFilters::notAnalysed);
     m_buttons.emplace_back(m_buttons.back().first, [this](QPushButton* pButton) {
         pButton->setText(tr("Not analysed: %1").arg(m_pSession->result().notAnalysed));
+        // Without them in the list the filter would do nothing.
+        pButton->setVisible(settings::kRelatedShowUnanalysed.get(m_pConfig));
     });
     pRow->addStretch();
     addAction(pControls,
@@ -281,7 +284,10 @@ void RelatedView::showActionResult(int result) {
         text = tr("Select a track first");
         break;
     case ActionResult::Refused:
-        text = tr("Not possible: one of the crates for this set is locked");
+        text = m_pSession->areCrateNamesUsable()
+                ? tr("Not possible: one of the crates for this set is locked")
+                : tr("Not possible: mixxx.cfg gives a crate for this set no name, or two "
+                     "crates the same name");
         break;
     case ActionResult::NotNow:
         text = tr("Hidden until the end of the set with the next update");

@@ -97,6 +97,7 @@ class RelatedView : public QWidget, public virtual LibraryView {
     void showRememberDialog();
     void showActionResult(int result);
 
+    const UserSettingsPointer m_pConfig;
     /// Null when Mixxx is closing.
     const QPointer<RelatedSession> m_pSession;
     RelatedTableModel* const m_pModel;

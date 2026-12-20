@@ -105,7 +105,10 @@ class RelatedSession : public QObject {
     /// An offer that nobody has seen does not count.
     void setListVisible(bool isVisible);
 
-    static const ConfigKey kLastActionConfigKey;
+    /// See SetCrates::areNamesUsable().
+    bool areCrateNamesUsable() const {
+        return m_crates.areNamesUsable();
+    }
 
   signals:
     /// There is a new list.
@@ -121,7 +124,7 @@ class RelatedSession : public QObject {
     void request();
     RelatedReference referenceOf(int deck) const;
     RelatedRequest makeRequest() const;
-    RelatedSettings settings() const;
+    RelatedSettings readSettings() const;
     ActionResult finish(ActionResult result);
     ActionResult runPin(const QList<TrackId>& trackIds, bool mayUndo);
     ActionResult runLater(const QList<TrackId>& trackIds);
