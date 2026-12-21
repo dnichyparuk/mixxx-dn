@@ -1097,6 +1097,21 @@ StemExportPlan StemService::planExport(const TrackPointerList& tracks) const {
         item.stemFilePath = std::move(lookup.stemFilePath);
         item.codecProfile = lookup.entry.codecProfile;
         item.lease = std::move(lookup.lease);
+        // C90: the cues in the frames of the stem file, which are those of
+        // the original. Cues changed later are not in the export.
+        if (lookup.entry.sampleRate > 0) {
+            const audio::SampleRate sampleRate(
+                    static_cast<audio::SampleRate::value_t>(lookup.entry.sampleRate));
+            QList<CueInfo> cueInfos;
+            for (const auto& pCue : pTrack->getCuePoints()) {
+                cueInfos.append(pCue->getCueInfo(sampleRate));
+            }
+            item.cues = chooseExportCues(cueInfos,
+                    lookup.entry.frameLength * 1000.0 / lookup.entry.sampleRate);
+        }
+        if (!item.cues.isEmpty()) {
+            ++plan.tracksWithCues;
+        }
         plan.items.append(std::move(item));
     }
     return plan;

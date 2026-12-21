@@ -69,7 +69,7 @@
 |---|---|---|---|---|
 | [Автометки, лупы и начало аутро](loops-and-phrases/active-loops-auto-marking.md) | 4 | 3 | L | Надёжной первой доли |
 | [Сетка фраз](loops-and-phrases/phrase-grid.md) | 3 | 2 | S–M | Проверки, начинается ли фраза с первого звука |
-| ⏳ [Метки в экспорте стемов](../stems/ideas/cue-export.md) | 3 | 2 | M | Автометок, решено 2026-12-19 (C90) |
+| ✅ [Метки в экспорте стемов](../stems/features/cue-export.md) | 3 | 2 | M | Этап 1 построен 2026-12-20 (C90), ждёт проверки в Mixxx. Этапы 2 и 3 [в плане](../stems/ideas/cue-export.md#stages) |
 | [Smart Fader](mixing/smart-fader.md) | 3 | 1 | M | Отложен вами (B3). Нужен обмен басом |
 | [ONNX](foundation/onnx-runtime.md) | 2 | 2 | M–L | Mixxx 2.7 |
 | [Вспомогательная база](foundation/auxiliary-database.md) | 1 | 2 | M | Первой функции, которой она понадобится |

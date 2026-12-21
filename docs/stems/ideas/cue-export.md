@@ -2,7 +2,7 @@
 
 # Cue points in exported stems
 
-Technical design of 2026-12-19. **Nothing is built. The user wants it after the [automatic cues](auto-cue-points.md).** It extends [Export Stems...](../features/export.md): the hotcues of a track go into the exported files. The original and the cache never change. Reviewed by an independent architect on the same day: ready, with small changes.
+Technical design of 2026-12-19. **State 2026-12-20: stage 1 is built** on branch `feat/cue-export`, see the [feature page](../features/cue-export.md) and [Differences in the build](#differences-in-the-build). Not yet tried by the user. Stages 2 and 3 are not built. It extends [Export Stems...](../features/export.md): the hotcues of a track go into the exported files. The original and the cache never change. Reviewed by an independent architect on the same day: ready, with small changes.
 
 Marks: [source] read in the code, [measured] tried with synthetic files, see [Experiment](#experiment), [calculated], [web] from the linked page, [judgement], [unmeasured]. Line numbers belong to `develop` at `fc9a45b956`.
 
@@ -126,7 +126,7 @@ TagLib 2.2 began to handle the `stem` atom itself ([changelog](https://github.co
 
 | Stage | Content | Lines with tests | Accepted when |
 |---|---|---|---|
-| **1** | Hotcues and loops in `.stem.mp4` and FLAC, check box, result | 550 | Tests below pass, and cues sit right in Mixxx |
+| **1** | Hotcues and loops in `.stem.mp4` and FLAC, check box, result. **Built 2026-12-20** | 550 | Tests below pass (`StemExportCues*`, 18 tests), and cues sit right in Mixxx (trial by the user open) |
 | **2** | Beatgrid, title, artist, BPM, key | 120 | Grid within 1 ms, the same title in the library |
 | **3** | WAV through an own ID3v2 tag | 80 | The same tests for WAV |
 
@@ -157,6 +157,23 @@ Also in the log as [E36](../reports/experiments.md#e36-can-mixxxs-own-writer-put
 
 In every file with tags the hotcue on pad 9 and the loop on pad 3 were missing, as the code says. Not tried: Serato, Traktor, a deck, real cached files, files by `stemgen`.
 
+## Differences in the build
+
+Stage 1, 2026-12-20, decided by the implementing agent. Measurements: [E39](../reports/experiments.md#e39-do-exported-cue-points-come-back-in-their-place-12-20).
+
+| Design | Built | Why |
+|---|---|---|
+| Check after writing: read back, compare without colours | Also the colour as Serato's palette gives it back, and **a stem file must keep its size** | Without room, Mixxx still read every cue back, while TagLib had put the manifest a second time into the tag list [measured]. The size shows that TagLib moved data, the read-back does not. Colours are predictable |
+| Room only if `moov` is the last box, other layouts without cues | `moov` first works too: the chunk offsets behind the insertion move. A missing `meta` is created in front of `stem` | Small, and the fixtures of upstream are `moov` first. Streams decode to the same samples [measured] |
+| 16 KiB of room | 16 KiB plus twice the bytes of all labels | Very long labels must fit too |
+| The colour of suggested cues may change | It does not: `0xFFB000` is in neither Serato palette [measured]. So the countdown sees them as suggestions in an exported copy too | Measured |
+| Box "Write cue points and loops into the files (Serato tags)" | "Write hotcues and loops into the files", Serato in the tooltip. Grey also if only WAV files are chosen | Rules for settings 4 and 5 |
+| — | A black hotcue at 0 ms and a loop without length are counted as without place; a loop end behind the audio as outside | Mixxx's reader drops them; otherwise the check would fail |
+| "Else the next free one" | The lowest free Serato loop. The last active loop (no pad) is left out without counting | Simple and stable |
+| Writing again without tags after a failed check | Also for FLAC. If writing again fails, the file is removed and reported as failed | No damaged file stays |
+| Cancel checked before step 4 | Steps 4 and 5 are not interrupted; Cancel stops the export afterwards | They take about a second on an SSD, longer on a slow stick; a file without its cues would be the only gain |
+| Positions within 0.5 ms | The same. **Not within one sample:** Serato stores whole milliseconds, and no other carrier is read by Mixxx | Format limit. Measured 0.08 to 0.47 ms on real encoded files |
+
 ## Open questions
 
 None.
@@ -170,6 +187,6 @@ All by the user, 2026-12-19.
 | C90 | Build stage 1? | Yes, after the automatic cues |
 | C91 | Is the check box on at first? | Yes |
 | C92 | Which other programs shall read the files? | Only Mixxx. So no rekordbox XML, and no test with Serato is needed |
-| C93 | Report the fault to TagLib? | Yes. Text prepared, only the user sends it |
+| C93 | Report the fault to TagLib? | Yes. Text prepared, only the user sends it. E39 adds: in some cases the items can still be read, and the manifest stands twice in the file |
 
 > AI-generated: this text was autonomously generated by an AI agent.

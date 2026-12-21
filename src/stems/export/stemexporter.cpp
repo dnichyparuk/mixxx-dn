@@ -332,8 +332,19 @@ class ExportRun {
         const int unitCount = static_cast<int>(
                 m_request.items.size() * m_request.parts.size());
         m_result.trackCount = static_cast<int>(m_request.items.size());
+        // Cues go into stem files and FLAC, never into WAV (stage 1).
+        bool cuesPossible = false;
+        for (const StemExportPart part : m_request.parts) {
+            cuesPossible |= part == StemExportPart::StemFile ||
+                    m_request.format == StemExportFormat::Flac;
+        }
+        cuesPossible &= m_request.writeCues;
         int unit = 0;
         for (const auto& item : m_request.items) {
+            if (cuesPossible) {
+                m_result.cuesWithoutPlace += item.cues.withoutPlace;
+                m_result.cuesOutside += item.cues.outside;
+            }
             for (const StemExportPart part : m_request.parts) {
                 if (m_cancel.load()) {
                     m_result.cancelled = true;
@@ -382,9 +393,16 @@ class ExportRun {
         reportUnit(0.0);
         QString error;
         m_skipped = false;
-        const bool ok = part == StemExportPart::StemFile
-                ? copyStemFile(item, path, &error)
+        m_noRoom.clear();
+        const bool cues = m_request.writeCues && !item.cues.isEmpty() &&
+                (part == StemExportPart::StemFile ||
+                        m_request.format == StemExportFormat::Flac);
+        bool ok = part == StemExportPart::StemFile
+                ? copyStemFile(item, path, cues ? tagRoom(item) : 0, &error)
                 : writeAudioFile(item, part, path, &error);
+        if (ok && !m_skipped && cues) {
+            ok = addCues(item, part, path, &error);
+        }
         if (ok) {
             ++(m_skipped ? m_result.filesSkipped : m_result.filesWritten);
         } else if (!m_cancelled) {
@@ -394,15 +412,89 @@ class ExportRun {
 
     /// True if a file appeared at the final name since the question.
     bool appearedMeanwhile(const QString& path) const {
-        return !m_request.replaceExisting && QFileInfo::exists(path);
+        return !m_request.replaceExisting && !m_rewriting && QFileInfo::exists(path);
     }
 
-    bool copyStemFile(
-            const StemExportItem& item, const QString& path, QString* pError) {
+    int tagRoom(const StemExportItem& item) const {
+        return m_request.cueTagRoomForTests >= 0 ? m_request.cueTagRoomForTests
+                                                 : mp4TagRoom(item.cues.tags);
+    }
+
+    void noCues(const QString& reason) {
+        kLogger.warning() << "No cue points in" << m_fileName << ":" << reason;
+        m_result.withoutCues.append(m_fileName + QStringLiteral(": ") + reason);
+    }
+
+    /// After the file is complete: tags with Mixxx's writer, then the check
+    /// (cue-export.md, How it works). Not interrupted by Cancel. False only if
+    /// a damaged file could not be made again; then it is gone.
+    bool addCues(const StemExportItem& item,
+            StemExportPart part,
+            const QString& path,
+            QString* pError) {
+        if (!m_noRoom.isEmpty()) {
+            noCues(m_noRoom);
+            return true;
+        }
+        const bool stemFile = part == StemExportPart::StemFile;
+        QString reason;
+        const CueTagOutcome outcome = m_request.failCueTagsForTests
+                ? CueTagOutcome::NotWritten
+                : writeExportCueTags(path, stemFile, item.cues.tags, &reason);
+        switch (outcome) {
+        case CueTagOutcome::Written:
+            ++m_result.filesWithCues;
+            return true;
+        case CueTagOutcome::NotWritten:
+            noCues(m_request.failCueTagsForTests
+                            ? QStringLiteral("The tags cannot be written")
+                            : reason);
+            return true;
+        case CueTagOutcome::Damaged:
+            break;
+        }
+        // Written again exactly as without the option.
+        m_rewriting = true;
+        const bool rewritten = stemFile
+                ? copyStemFile(item, path, 0, pError)
+                : writeAudioFile(item, part, path, pError);
+        m_rewriting = false;
+        if (!rewritten) {
+            QFile::remove(path);
+            return false;
+        }
+        noCues(reason);
+        return true;
+    }
+
+    /// `room` > 0: with a `free` atom of this size behind the tag list, so that
+    /// tags can be written without moving the `stem` atom.
+    bool copyStemFile(const StemExportItem& item,
+            const QString& path,
+            int room,
+            QString* pError) {
         QFile source(item.stemFilePath);
         if (!source.open(QIODevice::ReadOnly)) {
             *pError = source.errorString();
             return false;
+        }
+        // Pieces of the copy: a range of the source, or bytes of their own.
+        struct Piece {
+            qint64 from = 0;
+            qint64 length = 0;
+            QByteArray bytes;
+        };
+        QList<Piece> pieces{Piece{0, source.size(), QByteArray()}};
+        if (room > 0) {
+            Mp4TagRoomPlan plan;
+            if (planMp4TagRoom(&source, room, &plan, &m_noRoom)) {
+                const qint64 behind = plan.moovOffset + plan.moovSize;
+                pieces = {Piece{0, plan.moovOffset, QByteArray()},
+                        Piece{0, 0, std::move(plan.moov)},
+                        Piece{behind, source.size() - behind, QByteArray()}};
+            } else if (m_noRoom.isEmpty()) {
+                m_noRoom = QStringLiteral("The layout of this MP4 file is not supported");
+            }
         }
         QSaveFile target(path);
         target.setDirectWriteFallback(false);
@@ -410,27 +502,16 @@ class ExportRun {
             *pError = target.errorString();
             return false;
         }
-        const qint64 total = std::max<qint64>(source.size(), 1);
+        qint64 total = 1;
+        for (const auto& piece : std::as_const(pieces)) {
+            total += piece.length + piece.bytes.size();
+        }
         std::vector<char> buffer(kCopyChunkBytes);
         qint64 copied = 0;
-        while (true) {
-            if (cancelRequested()) {
-                target.cancelWriting();
-                return false;
-            }
-            const qint64 count = source.read(
-                    buffer.data(), static_cast<qint64>(buffer.size()));
-            if (count < 0) {
-                *pError = source.errorString();
-                target.cancelWriting();
-                return false;
-            }
-            if (count == 0) {
-                break;
-            }
+        const auto write = [&](const char* pData, qint64 count) {
             const bool failing = m_request.failWriteAfterBytes >= 0 &&
                     copied + count > m_request.failWriteAfterBytes;
-            if (failing || target.write(buffer.data(), count) != count) {
+            if (failing || target.write(pData, count) != count) {
                 *pError = failing
                         ? QStringLiteral("No space left on the device")
                         : target.errorString();
@@ -439,6 +520,43 @@ class ExportRun {
             }
             copied += count;
             reportUnit(static_cast<double>(copied) / total);
+            return true;
+        };
+        for (const auto& piece : std::as_const(pieces)) {
+            if (cancelRequested()) {
+                target.cancelWriting();
+                return false;
+            }
+            if (!piece.bytes.isEmpty()) {
+                if (!write(piece.bytes.constData(), piece.bytes.size())) {
+                    return false;
+                }
+                continue;
+            }
+            if (!source.seek(piece.from)) {
+                *pError = source.errorString();
+                target.cancelWriting();
+                return false;
+            }
+            qint64 left = piece.length;
+            while (left > 0) {
+                if (cancelRequested()) {
+                    target.cancelWriting();
+                    return false;
+                }
+                const qint64 count = source.read(buffer.data(),
+                        std::min<qint64>(left, static_cast<qint64>(buffer.size())));
+                if (count <= 0) {
+                    *pError = count < 0 ? source.errorString()
+                                        : QStringLiteral("The stem file is shorter than expected");
+                    target.cancelWriting();
+                    return false;
+                }
+                if (!write(buffer.data(), count)) {
+                    return false;
+                }
+                left -= count;
+            }
         }
         if (appearedMeanwhile(path)) {
             target.cancelWriting();
@@ -520,7 +638,7 @@ class ExportRun {
         if (!writer.commit(pError)) {
             return false;
         }
-        if (gain < 1.0) {
+        if (gain < 1.0 && !m_rewriting) {
             m_result.reduced.append(m_fileName + QStringLiteral(": ") +
                     QString::number(20.0 * std::log10(gain), 'f', 1) +
                     QStringLiteral(" dB"));
@@ -587,6 +705,10 @@ class ExportRun {
     int m_unitCount = 1;
     bool m_cancelled = false;
     bool m_skipped = false;
+    /// The file is written again after damaged tags: it may replace itself.
+    bool m_rewriting = false;
+    /// Why the stem file got no room for tags; then it gets no cues.
+    QString m_noRoom;
 };
 
 /// Runs `m_function` and releases what it owns before the thread ends.

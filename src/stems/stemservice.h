@@ -50,6 +50,8 @@ struct StemExportPlan {
     int withoutStems = 0;
     /// The original has changed since the stems were made.
     int changedOriginal = 0;
+    /// Items with hotcues or loops for the tags (C90).
+    int tracksWithCues = 0;
 };
 
 /// Lifecycle owner of the generated stems cache and the IStemResolver that

@@ -30,7 +30,8 @@ class DlgStemExport : public QDialog {
             int withoutStems,
             int changedOriginal,
             const QString& cacheDir,
-            const QString& initialDir);
+            const QString& initialDir,
+            int tracksWithCues = 0);
 
     QList<StemExportPart> parts() const;
     StemExportFormat format() const;
@@ -38,7 +39,15 @@ class DlgStemExport : public QDialog {
     /// Tests: the folder and the parts without the file dialog.
     void setTargetDir(const QString& dir);
     void setParts(const QList<StemExportPart>& parts);
+    void setFormat(StemExportFormat format);
     bool canExport() const;
+    /// The check box "Write hotcues and loops into the files" (C90, C91): on
+    /// at first, grey if no track has cues or only WAV files are chosen.
+    bool writeCues() const;
+    bool canWriteCues() const;
+    void setWriteCues(bool write);
+    /// Why the box is grey, or which files get no cues. Empty if all do.
+    QString cueNote() const;
 
   private slots:
     void slotBrowse();
@@ -46,6 +55,7 @@ class DlgStemExport : public QDialog {
 
   private:
     const QString m_cacheDir;
+    const int m_tracksWithCues;
     parented_ptr<QCheckBox> m_pStemFile;
     parented_ptr<QCheckBox> m_pDrums;
     parented_ptr<QCheckBox> m_pBass;
@@ -53,10 +63,17 @@ class DlgStemExport : public QDialog {
     parented_ptr<QCheckBox> m_pVocals;
     parented_ptr<QCheckBox> m_pInstrumental;
     parented_ptr<QComboBox> m_pFormat;
+    parented_ptr<QCheckBox> m_pWriteCues;
+    parented_ptr<QLabel> m_pCueNote;
     parented_ptr<QLineEdit> m_pFolder;
     parented_ptr<QLabel> m_pFolderError;
     QPushButton* m_pExportButton = nullptr;
 };
+
+/// The text of the box after an export.
+QString exportResultText(const StemExportResult& result, const QString& dir);
+/// The box is a warning: a failure, a cancel, or files without their cues.
+bool exportResultIsWarning(const StemExportResult& result);
 
 /// The folder of the last export, or the music folder if there is none or it is gone
 /// (C102).

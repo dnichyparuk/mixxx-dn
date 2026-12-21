@@ -26,6 +26,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | [features/deck-generation.md](features/deck-generation.md) | Controls of a deck, auto-generate, "stems ready" label |
 | [features/live-swap.md](features/live-swap.md) | Adding stems to a playing deck |
 | [features/export.md](features/export.md) | Export to a folder |
+| [features/cue-export.md](features/cue-export.md) | Hotcues and loops in exported stem files and FLAC |
 | [features/library-and-preferences.md](features/library-and-preferences.md) | Icon, tooltip, track menu, preferences |
 | [features/auto-cues-engine.md](features/auto-cues-engine.md) | Suggested cue points inside Mixxx: queue, checks before writing, decision file, setting, removal |
 | [features/auto-cues.md](features/auto-cues.md) | Suggested cue points: the program that finds them and its installation |
@@ -59,7 +60,7 @@ Behaviour, settings, code, changed upstream files, what to check after a move to
 | `docs/stems/ideas/*.docx` | Source ideas; review result in D32 and P2-D12 |
 | [ideas/auto-cue-points.md](ideas/auto-cue-points.md) | Suggested cue points from stems: rules, study, experiment before any code |
 | [ideas/auto-cues-design.md](ideas/auto-cues-design.md) | The same: technical design, stages, tests. Stages 1 and 2 are built, step 7 (trial by the user) is open |
-| [ideas/cue-export.md](ideas/cue-export.md) | Cue points in exported stems: design, not built |
+| [ideas/cue-export.md](ideas/cue-export.md) | Cue points in exported stems: design. Stage 1 is built, stages 2 and 3 are not |
 
 ## User documents (Russian)
 
