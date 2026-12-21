@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 
+#include "stems/export/stemexporttags.h"
 #include "track/trackid.h"
 
 class QThread;
@@ -49,6 +50,9 @@ struct StemExportItem {
     /// "alac" or "aac": decides whether a level pass is needed.
     QString codecProfile;
     std::shared_ptr<StemCacheLease> lease;
+    /// Hotcues and loops for the tags, chosen on the GUI thread from the
+    /// track (C90). Empty: the files are written as without the option.
+    StemExportCues cues;
 };
 
 struct StemExportRequest {
@@ -58,8 +62,15 @@ struct StemExportRequest {
     /// false: an existing file is kept and counted as skipped.
     bool replaceExisting = false;
     QList<StemExportItem> items;
+    /// Write the cues of the items into `.stem.mp4` and FLAC files (C90, C91).
+    bool writeCues = false;
     /// Tests: simulates a full disk after this many bytes of one file.
     qint64 failWriteAfterBytes = -1;
+    /// Tests: free bytes behind `ilst` instead of mp4TagRoom(); 0 copies the
+    /// stem file without room, so that the fault in TagLib can strike.
+    int cueTagRoomForTests = -1;
+    /// Tests: writing the tags fails as with a locked file.
+    bool failCueTagsForTests = false;
 };
 
 struct StemExportResult {
@@ -70,6 +81,13 @@ struct StemExportResult {
     QStringList errors;
     /// "<file name>: <dB>" of the files that were made quieter.
     QStringList reduced;
+    /// Files that got their cue points (C90).
+    int filesWithCues = 0;
+    /// "<file name>: <reason>": complete, but without cue points.
+    QStringList withoutCues;
+    /// Per track, see StemExportCues.
+    int cuesWithoutPlace = 0;
+    int cuesOutside = 0;
     bool cancelled = false;
     /// Set if the request was refused as a whole.
     QString refused;

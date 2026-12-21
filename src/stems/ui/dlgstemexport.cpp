@@ -32,9 +32,11 @@ DlgStemExport::DlgStemExport(QWidget* pParent,
         int withoutStems,
         int changedOriginal,
         const QString& cacheDir,
-        const QString& initialDir)
+        const QString& initialDir,
+        int tracksWithCues)
         : QDialog(pParent),
-          m_cacheDir(cacheDir) {
+          m_cacheDir(cacheDir),
+          m_tracksWithCues(tracksWithCues) {
     setWindowTitle(tr("Export Stems"));
     auto* pLayout = new QVBoxLayout(this);
     pLayout->addWidget(
@@ -87,6 +89,18 @@ DlgStemExport::DlgStemExport(QWidget* pParent,
     m_pFormat->addItem(
             tr("WAV, 24 bit"), static_cast<int>(StemExportFormat::Wav));
     pForm->addRow(tr("Format of the audio files:"), m_pFormat);
+    // C91: on at first, not remembered; only the new copies change.
+    m_pWriteCues = make_parented<QCheckBox>(
+            tr("Write hotcues and loops into the files"), this);
+    m_pWriteCues->setChecked(true);
+    m_pWriteCues->setToolTip(
+            tr("Only the exported files change. Mixxx reads the cue points "
+               "when it adds such a file to the library. Hotcues 1 to 8 and "
+               "up to 8 saved loops; loops come back on pads 9 to 16. Stored "
+               "as Serato tags in stem files and FLAC."));
+    pForm->addRow(QString(), m_pWriteCues);
+    m_pCueNote = make_parented<QLabel>(this);
+    pForm->addRow(QString(), m_pCueNote);
     auto* pFolderRow = new QHBoxLayout();
     m_pFolder = make_parented<QLineEdit>(initialDir, this);
     auto* pBrowse = new QPushButton(tr("Browse..."), this);
@@ -111,6 +125,10 @@ DlgStemExport::DlgStemExport(QWidget* pParent,
     connect(pButtons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(pBrowse, &QPushButton::clicked, this, &DlgStemExport::slotBrowse);
     connect(m_pFolder, &QLineEdit::textChanged, this, &DlgStemExport::update);
+    connect(m_pFormat,
+            QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this,
+            &DlgStemExport::update);
     update();
 }
 
@@ -144,6 +162,26 @@ void DlgStemExport::setParts(const QList<StemExportPart>& parts) {
     m_pOther->setChecked(parts.contains(StemExportPart::Other));
     m_pVocals->setChecked(parts.contains(StemExportPart::Vocals));
     m_pInstrumental->setChecked(parts.contains(StemExportPart::Instrumental));
+}
+
+void DlgStemExport::setFormat(StemExportFormat format) {
+    m_pFormat->setCurrentIndex(m_pFormat->findData(static_cast<int>(format)));
+}
+
+bool DlgStemExport::writeCues() const {
+    return m_pWriteCues->isEnabled() && m_pWriteCues->isChecked();
+}
+
+bool DlgStemExport::canWriteCues() const {
+    return m_pWriteCues->isEnabled();
+}
+
+void DlgStemExport::setWriteCues(bool write) {
+    m_pWriteCues->setChecked(write);
+}
+
+QString DlgStemExport::cueNote() const {
+    return m_pCueNote->text();
 }
 
 StemExportFormat DlgStemExport::format() const {
@@ -180,13 +218,24 @@ void DlgStemExport::update() {
                 "The folder is part of the stem cache. Choose another folder.");
     }
     m_pFolderError->setText(error);
+    const QList<StemExportPart> chosen = parts();
+    const bool stemFile = chosen.contains(StemExportPart::StemFile);
+    const bool audioFiles = chosen.size() > (stemFile ? 1 : 0);
+    const bool wav = audioFiles && format() == StemExportFormat::Wav;
+    QString note;
+    if (m_tracksWithCues == 0) {
+        note = tr("The selected tracks have no hotcues or loops to write.");
+    } else if (wav) {
+        note = tr("WAV files get no cue points.");
+    }
+    m_pCueNote->setText(note);
+    m_pCueNote->setVisible(!note.isEmpty());
+    m_pWriteCues->setEnabled(m_tracksWithCues > 0 && (stemFile || (audioFiles && !wav)));
     m_pExportButton->setEnabled(
             error.isEmpty() && !dir.isEmpty() && !parts().isEmpty());
 }
 
-namespace {
-
-QString resultText(const StemExportResult& result, const QString& dir) {
+QString exportResultText(const StemExportResult& result, const QString& dir) {
     QStringList lines;
     if (!result.refused.isEmpty()) {
         return result.refused;
@@ -198,6 +247,26 @@ QString resultText(const StemExportResult& result, const QString& dir) {
     if (result.filesSkipped > 0) {
         lines << QObject::tr(
                 "%n existing file(s) kept.", "", result.filesSkipped);
+    }
+    if (result.filesWithCues > 0) {
+        lines << QObject::tr("Cue points written into %n file(s).", "", result.filesWithCues);
+    }
+    if (result.cuesWithoutPlace > 0) {
+        lines << QObject::tr(
+                "No place in the tags for %n cue point(s): hotcues after pad 8, "
+                "jumps, more than 8 loops.",
+                "",
+                result.cuesWithoutPlace);
+    }
+    if (result.cuesOutside > 0) {
+        lines << QObject::tr(
+                "%n cue point(s) outside the audio were left out.",
+                "",
+                result.cuesOutside);
+    }
+    if (!result.withoutCues.isEmpty()) {
+        lines << QObject::tr("Complete, but without cue points:");
+        lines << result.withoutCues;
     }
     if (!result.reduced.isEmpty()) {
         lines << QObject::tr(
@@ -212,7 +281,9 @@ QString resultText(const StemExportResult& result, const QString& dir) {
     return lines.join(QChar('\n'));
 }
 
-} // anonymous namespace
+bool exportResultIsWarning(const StemExportResult& result) {
+    return !result.ok() || !result.withoutCues.isEmpty();
+}
 
 QString initialExportDir(const UserSettingsPointer& pConfig) {
     const QString dir = settings::kExportDir.get(pConfig);
@@ -239,7 +310,8 @@ void showStemExport(QWidget* pParent, StemExportPlan plan) {
             plan.withoutStems,
             plan.changedOriginal,
             pService->cacheManager().cacheDir(),
-            initialExportDir(pService->config()));
+            initialExportDir(pService->config()),
+            plan.tracksWithCues);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -248,6 +320,7 @@ void showStemExport(QWidget* pParent, StemExportPlan plan) {
     pService->config()->setValue(settings::kExportDir, request.targetDir);
     request.parts = dialog.parts();
     request.format = dialog.format();
+    request.writeCues = dialog.writeCues();
     request.items = std::move(plan.items);
     assignFileNames(&request);
     int existing = 0;
@@ -324,10 +397,11 @@ void showStemExport(QWidget* pParent, StemExportPlan plan) {
                     return;
                 }
                 auto* pBox =
-                        new QMessageBox(result.ok() ? QMessageBox::Information
-                                                    : QMessageBox::Warning,
+                        new QMessageBox(exportResultIsWarning(result)
+                                        ? QMessageBox::Warning
+                                        : QMessageBox::Information,
                                 QObject::tr("Export Stems"),
-                                resultText(result, targetDir),
+                                exportResultText(result, targetDir),
                                 QMessageBox::Ok,
                                 pParent);
                 pBox->setAttribute(Qt::WA_DeleteOnClose);
