@@ -405,7 +405,13 @@ Blind listening page (D10), rules frozen on 2026-12-20: a pattern is a candidate
 - Information for the pages, **nothing built differently:** on the roll card the plain loop roll was preferred over the Beatmasher repeat and Mixxx Glitch ("in a set: yes"). On the voice card the loop roll of the whole deck was preferred over Beatmasher on the vocal stem only ("in a set: yes").
 - One listener and synthetic sound: this shows a preference and proves nothing about real tracks (the 95% caveat of the kit). Record: [E40](../../stems/reports/experiments.md#e40-which-effects-and-patterns-does-the-user-prefer-by-ear-12-20-and-12-21).
 
-Status of D10: answered.
+**Decision of the user, the same day, after the page (wins over the ticks above):**
+
+- Patterns: **Repeat, Build, Reverse.** Double and Swing back are dropped; Triplets are not wanted.
+- Lengths: **2, 1, 1/2 and 1/4 beat.** 1/8 and 1/16 are dropped, so the knob has five positions (Off and four lengths) instead of seven. That also helps the Pro II, whose FX knobs needed about 3 steps for each length.
+- Not built yet. Stage 2 and the shorter knob need their own branch and review. Saved chain presets store the knob position, so the change of the scale needs a migration or a new parameter; the architect decides.
+
+Status of D10: decided.
 
 ## Open questions for the user
 

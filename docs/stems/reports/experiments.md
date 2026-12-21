@@ -792,6 +792,7 @@ Logs: `cue-export-2026-12-20` in the folder of raw data.
   - D10: ticked "would use": plain loop roll, double hits, triplets, reverse. On the roll card plain loop roll beat the Beatmasher repeat and Glitch; on the voice card the loop roll of the whole deck beat Beatmasher on the vocal stem.
 - **Outcome per rule:** D2 not met (maybe is not yes): nothing to build now, bass-sparing preference recorded; decision "do not build now, if built then the soft split". D3 not decidable yet. D4 first half met, second open. D10 candidates: double hits, triplets, reverse; favourite undecided.
 - **Consistency of the repeated cards:** the repeated Tremolo card gave the same favourite as the first, so the D2 answers stand. The repeated pattern card gave another favourite (loop roll first, build-up second), so the D10 favourite is undecided and only the ticks count.
+- **Decision of the user afterwards (2026-12-21):** Beatmasher patterns Repeat, Build, Reverse; lengths 2, 1, 1/2, 1/4 beat. Taken by the user directly, so the ticks of the page no longer decide D10.
 - **Limits:** one listener, synthetic sound, no real tracks, no DJ setup. It shows a preference and proves nothing about real tracks. D3 and D4 still need about 5 minutes each in Mixxx.
 
 Raw data: `effects-review-2026-12-20` in the folder of raw data (answers, protocol, build and self-test scripts). No music of the user was used.
