@@ -18,6 +18,7 @@ State: 2026-12-17, branch `develop`, based on upstream `main` `9110e86d24` (2026
 | [Generation from a deck](../features/deck-generation.md) | Three skin files | Low |
 | [Adding stems to a playing deck](../features/live-swap.md) | **Audio engine** | **High** |
 | [Export](../features/export.md) | None | Low |
+| [Cue points in exports](../features/cue-export.md) | None, but Serato tags and TagLib of upstream | Low |
 | [Library, menu, preferences](../features/library-and-preferences.md) | Track table, track menu, preferences | Medium |
 | [Controller mappings](../features/controllers.md) | None, but one is a copy | Low |
 | [Fixes of upstream bugs](../features/upstream-fixes.md) | Engine, Media Foundation, one dialog | Medium |
