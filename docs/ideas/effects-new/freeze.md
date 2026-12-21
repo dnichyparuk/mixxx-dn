@@ -280,6 +280,12 @@ As a pull request it would be one effect class with tests, without the guard.
 - The processor load is an estimate.
 - Scripts: `freeze.py` and `plate.py` in `D:\projects\mixxx-stems-experiments\fx-freeze-2026-12-17` on the developer's computer, not in Git.
 
+## Answer of the user, 2026-12-21
+
+Blind card (D4): Freeze (the new effect) was the favourite and wanted in a set. The rule needs a second half: the existing ways must be "not enough" when tried in Mixxx. That trial is **not tried yet**. Status stays "waits for the trial"; the first half is met.
+
+One listener and synthetic sound: this shows a preference and proves nothing about real tracks (the 95% caveat of the kit). Record: [E40](../../stems/reports/experiments.md#e40-which-effects-and-patterns-does-the-user-prefer-by-ear-12-20-and-12-21).
+
 ## Open questions for the user
 
 None. A button with a soft release (stage 2) is decided with the layout of the controllers (B4).
