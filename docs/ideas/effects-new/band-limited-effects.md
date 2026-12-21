@@ -354,6 +354,17 @@ These are registrations, the harmless kind, see the [principle for upstream file
 - The processor load is an estimate.
 - Scripts, next to the listening files: `separation.py` (formulas), `effects.py` (ports), `measure.py` (Bitcrusher), `render.py` (files), `svf_check.py` (filter).
 
+## Answer of the user, 2026-12-21
+
+Blind listening page, rules frozen on 2026-12-20: build an effect if a version that spares the bass is the favourite **and** the answer to "in a set" is "yes".
+
+- Tremolo, Flanger: favourite "spares the bass, soft split". Phaser: favourite "spares the bass". All three "in a set: maybe". **Rule not met, nothing to build now.** The preference is recorded: the bass-sparing version was preferred on all three, and the kick was heard firmer in the same versions. Decision of the user: do not build now; if built, the soft split.
+- Bitcrusher, medium and strong: no favourite, "in a set: no". No.
+- The repeated Tremolo card agreed with the first.
+- One listener and synthetic sound: this shows a preference and proves nothing about real tracks (the 95% caveat of the kit). Record: [E40](../../stems/reports/experiments.md#e40-which-effects-and-patterns-does-the-user-prefer-by-ear-12-20-and-12-21).
+
+Status of D2: answered.
+
 ## Open questions for the user
 
 | # | Question | What it blocks | Planned unless decided otherwise |

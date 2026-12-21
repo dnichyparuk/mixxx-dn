@@ -155,6 +155,12 @@ Stage 0 touches no file. After a move to a newer Mixxx check the meaning of `add
 - Nothing was heard. All levels come from formulas for ideal filters, not from Mixxx.
 - Script: `band.py` in `D:\projects\mixxx-stems-experiments\fx-freeze-2026-12-17` on the developer's computer, not in Git. The formulas above are complete without it.
 
+## Answer of the user, 2026-12-21
+
+Blind cards (D3): the favourite echo is the one from the whole track, and the kick was firmer there too. The favourite reverb is also from the whole track, with the kick firmer in the version above 250 Hz. The trial in Mixxx (Filter, Echo, Reverb in Dry+Wet) is **not tried yet**, so the rule ("enough after trying it in Mixxx") cannot be decided. Status stays "waits for the trial", about 5 minutes.
+
+One listener and synthetic sound: this shows a preference and proves nothing about real tracks (the 95% caveat of the kit). Record: [E40](../../stems/reports/experiments.md#e40-which-effects-and-patterns-does-the-user-prefer-by-ear-12-20-and-12-21).
+
 ## Open questions for the user
 
 None.

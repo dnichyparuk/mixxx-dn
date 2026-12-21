@@ -778,6 +778,25 @@ Draft for <https://github.com/taglib/taglib/issues>. **Only the user sends it,**
 
 Logs: `cue-export-2026-12-20` in the folder of raw data.
 
+## Effects and patterns by ear
+
+### E40. Which effects and patterns does the user prefer by ear? (12-20 and 12-21)
+
+- **Question:** D2: are effects that spare the bass wanted? D3: is Echo or Reverb behind a high-pass enough? D4: is a Freeze effect needed? D10: which Beatmasher patterns?
+- **Setup:** one offline page with blind cards, made by `build.py` and checked by `selftest.py`. D2 and D10 used the files of 2026-12-17 with new names and order; D3 and D4 came from simple models, not recorded in Mixxx. All sound synthetic. Gain as in Mixxx terms for D2, D3 and D10 (the change of the kick is the question); equal level in the first second for D4. Two cards were repeated in a new order.
+- **Rules frozen 2026-12-20, before any answer:** D2 per effect: build if a bass-sparing version is the favourite and the best one is "in a set: yes". D3: nothing to build if "enough" after trying it in Mixxx. D4: build if wanted in the blind card and the existing ways are "not enough" in Mixxx. D10: a pattern is a candidate if "would use" is ticked. If a repeated card gives another favourite, that set counts as undecided.
+- **Answers, 2026-12-21, one listener:**
+  - D2: Tremolo, Flanger and Phaser: favourite is the bass-sparing version (soft split for Tremolo and Flanger), kick firmer in the same versions, "in a set: maybe". Bitcrusher medium and strong: no favourite, kick firmer in the bass-sparing versions, "in a set: no".
+  - D3: favourite echo and favourite reverb from the whole track; kick firmer in the echo from the whole track and in the reverb above 250 Hz. Trial in Mixxx: not tried yet.
+  - D4: Freeze favourite and wanted in a set. Trial in Mixxx: not tried yet.
+  - D10: ticked "would use": plain loop roll, double hits, triplets, reverse. On the roll card plain loop roll beat the Beatmasher repeat and Glitch; on the voice card the loop roll of the whole deck beat Beatmasher on the vocal stem.
+- **Outcome per rule:** D2 not met (maybe is not yes): nothing to build now, bass-sparing preference recorded; decision "do not build now, if built then the soft split". D3 not decidable yet. D4 first half met, second open. D10 candidates: double hits, triplets, reverse; favourite undecided.
+- **Consistency of the repeated cards:** the repeated Tremolo card gave the same favourite as the first, so the D2 answers stand. The repeated pattern card gave another favourite (loop roll first, build-up second), so the D10 favourite is undecided and only the ticks count.
+- **Decision of the user afterwards (2026-12-21):** Beatmasher patterns Repeat, Build, Reverse; lengths 2, 1, 1/2, 1/4 beat. Taken by the user directly, so the ticks of the page no longer decide D10.
+- **Limits:** one listener, synthetic sound, no real tracks, no DJ setup. It shows a preference and proves nothing about real tracks. D3 and D4 still need about 5 minutes each in Mixxx.
+
+Raw data: `effects-review-2026-12-20` in the folder of raw data (answers, protocol, build and self-test scripts). No music of the user was used.
+
 ## Test suite
 
 ### E24. Why do three tests always fail? (12-16)
