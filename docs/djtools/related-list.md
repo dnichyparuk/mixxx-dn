@@ -63,9 +63,9 @@ Mapping of the Pro II, "Library": `relatedTracksView`, `list` or `search`.
 
 | Key in `mixxx.cfg`, group `[DjTools]` | Default |
 |---|---|
-| `related_max_tempo_change` | 0.06 |
-| `related_rows`, `related_core_rows`, `related_unanalysed_rows` | 50, 8, 20 |
-| `related_show_unanalysed` | 1 |
+| `related_max_tempo_change` | 0.06, a fraction. On the page [DJ Tools](preferences.md) as "Largest change of tempo" in percent. The list follows when it is made again |
+| `related_rows`, `related_core_rows`, `related_unanalysed_rows` | 50, 8, 20. The last one means something else for the [search](related-tracks.md): it shows none of the new tracks if there are more |
+| `related_show_unanalysed` | 1. With 0 the filter "Not analysed" is not shown |
 | `related_min_track_seconds` | 90 |
 | `related_genre_button` | 0, read when the skin is loaded |
 

@@ -2,7 +2,7 @@
 
 # Settings: one approach for everything this fork adds
 
-**Status, 2026-12-19: accepted by the user (C100 to C103), to be built after the [automatic cues](../../stems/ideas/auto-cue-points.md). Nothing is built yet.** Reviewed by an independent architect on the same day: ready, with small changes. Line numbers refer to `fc9a45b956`.
+**Status, 2026-12-20: built, all four stages, after the user accepted it (C100 to C103). The user has not tried it yet.** What works how: [page Stems](../../stems/features/library-and-preferences.md), [page DJ Tools](../../djtools/preferences.md), [limit of the cache](../../stems/features/cache-safety.md#the-limit). The text below is the review as it was accepted; [where the code differs](#built-differently). Reviewed by an independent architect on the same day: ready, with small changes. Line numbers refer to `fc9a45b956`.
 
 How it was made: an inventory from the code, then two independent reviews, one by a UX agent and one by an architect agent. Their claims used here were checked against the code. Nothing was run and no page was looked at on a screen.
 
@@ -324,9 +324,28 @@ Both agreed on one page for each module, on keeping every key, and on not moving
 
 ## Proposal for the fork rules
 
-For `docs/fork-rules.md`, under "Workflow", if the user agrees. Not changed here:
+The rules are now a section of their own in the [fork rules](../../fork-rules.md#settings). This was the proposal:
 
 > - A setting follows the [rules for settings](#rules-for-every-future-setting): one place, key and default once in the header of its module, effect and dependence in the tooltip, never a renamed key without migration.
+
+## Built differently
+
+All by the agent that built it, 2026-12-20.
+
+| Review | Code | Why |
+|---|---|---|
+| Stage 1, bug 1: OK switches a refused cache on | Was already repaired with the [safety of the cache](../../stems/features/cache-safety.md) | |
+| Bug 2: the filter "Not analysed" without rows | The filter is not shown while the setting is 0 | |
+| Bug 3: crate names | An empty name is left out of the search. The message names `mixxx.cfg` if the names are the reason | |
+| "Size limit", used space | Also the free space of the disk, and what 10 GB means | A larger limit does not help on a full disk |
+| The page writes all keys with OK | Limit and segment only if they were changed | The page rounds and has bounds. A default that nobody chose can change later |
+| A changed tempo makes an open list new | It does not. The tooltip says when it acts | Rows would move under the hand. It also saves a path between page and list |
+| Page DJ Tools with a `.ui` file | Built in code | Two fields |
+| 12 upstream lines | 11 | |
+| Generator "Mixxx Demucs wrapper" | "Demucs" | "wrapper" is one of the words to avoid |
+| Cache problems in the group "Decks", unknown files not mentioned | Unknown files in the group "Stem cache" | |
+| AAC files are 3 to 4 times smaller | About 5 times | Five streams with 256 kbit/s are 48 MB for five minutes, ALAC about 270 MB |
+| Model: empty means chosen by the quality | The tooltip also says that cue points may not be suggested | Came with the automatic cues |
 
 ## Open questions
 
@@ -335,7 +354,7 @@ None. All decided by the user, 2026-12-19:
 | # | Question | Decision |
 |---|---|---|
 | C100 | Build this? | **Yes, after the automatic cues:** stages 1 and 2, then 3. Stage 4 begins with the next new stem setting, the automatic cues |
-| C101 | The limit of 10 GB holds about 40 tracks. A larger default, such as 50 GB, for about 200? | **Yes**, for new profiles. Whoever has pressed OK keeps 10 GB and sets it on the page |
+| C101 | The limit of 10 GB holds about 40 tracks. A larger default, such as 50 GB, for about 200? | **Yes**, for new profiles. Whoever has pressed OK keeps 10 GB and sets it on the page, which explains it |
 | C102 | Shall the export remember its folder? | **Yes, only the folder.** Parts and format begin as today (P2-D84) |
 | C103 | Is a page DJ Tools with two settings right, or do more belong on it? | **Two** |
 

@@ -23,6 +23,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
@@ -107,12 +108,12 @@ class StemPublishTestBase : public MixxxTest, public ::SoundSourceProviderRegist
         m_otherPath = m_tempDir.filePath(QStringLiteral("music/trance2.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_otherPath);
 
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
-        config()->setValue(StemService::kGeneratorProviderConfigKey, kProviderId);
-        config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("test"));
-        config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
-        config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("alac"));
+        config()->setValue(settings::kGeneratorProvider, kProviderId);
+        config()->setValue(settings::kGeneratorModel, QStringLiteral("test"));
+        config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
+        config()->setValue(settings::kGeneratorCodec, QStringLiteral("alac"));
 
         for (const auto& [group, item] : std::vector<std::pair<QString, QString>>{
                      {QStringLiteral("[Master]"), QStringLiteral("crossfader")},
@@ -288,7 +289,7 @@ TEST_F(StemWaveformTriggerTest, EmitsAfterCommitAndResetsLiveWaveform) {
 }
 
 TEST_F(StemWaveformTriggerTest, NotEmittedWhenAutoWaveformIsOff) {
-    config()->setValue(StemService::kAutoWaveformConfigKey, false);
+    config()->setValue(settings::kAutoWaveform, false);
     const auto pTrack = newTrack(m_originalPath, kTrackId);
     pTrack->setWaveform(WaveformPointer::create());
 

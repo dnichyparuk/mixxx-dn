@@ -77,7 +77,12 @@ class BeatmasherEngineTest : public BaseSignalPathTest {
         ASSERT_TRUE(pTrack->trySetBpm(kBpm));
         record(1);
         ASSERT_EQ(ControlObject::get(ConfigKey(m_sGroup1, "file_bpm")), kBpm);
-        // Fills the cache of the reader. After that every run is the same.
+        fillReaderCache();
+    }
+
+    /// After each load: the reader works in another thread, and a chunk that is not read
+    /// in time is silence. After that every run is the same.
+    void fillReaderCache() {
         m_waitForReader = true;
         play([](bool) {});
         m_waitForReader = false;
@@ -259,6 +264,7 @@ TEST_F(BeatmasherEngineTest, EjectingEndsTheHoldAndAForgottenKnobDoesNothing) {
     ASSERT_TRUE(loadTrack(m_pMixerDeck1.get(), Track::newTemporary(m_trackPath)));
     EXPECT_EQ(lengthOfSound(record(40)), 0);
     ASSERT_TRUE(m_pMixerDeck1->getLoadedTrack()->trySetBpm(kBpm));
+    fillReaderCache();
     // Length is still at 1/2.
     EXPECT_TRUE(play([](bool) {}) == track);
 }
@@ -277,6 +283,7 @@ TEST_F(BeatmasherEngineTest, LoadingWithinOneBufferEndsTheHoldLikeAPause) {
     // Half a beat, the fade and one buffer
     EXPECT_LE(lengthOfSound(record(60)), 2 * (kHalfBeat + 442) + kProcessBufferSize);
     ASSERT_TRUE(m_pMixerDeck1->getLoadedTrack()->trySetBpm(kBpm));
+    fillReaderCache();
     EXPECT_TRUE(play([](bool) {}) == track);
 }
 

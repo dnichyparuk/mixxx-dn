@@ -11,6 +11,7 @@
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/stemswapowner.h"
 #include "track/track.h"
 #include "util/logger.h"
@@ -305,7 +306,7 @@ void StemDeckControls::postAutoGenerate(int deckIndex) {
 
 void StemDeckControls::autoGenerate(int deckIndex) {
     if (m_disconnected ||
-            !m_pConfig->getValue(StemService::kAutoGenerateOnPlayConfigKey, false)) {
+            !settings::kAutoGenerateOnPlay.get(m_pConfig)) {
         return;
     }
     Deck* const pDeck = m_decks[deckIndex].get();

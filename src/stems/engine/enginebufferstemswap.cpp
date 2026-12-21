@@ -19,6 +19,7 @@
 #include "engine/readaheadmanager.h"
 #include "engine/sync/syncable.h"
 #include "moc_enginebufferstemswap.cpp"
+#include "stems/stemsettings.h"
 #include "track/track.h"
 #include "util/defs.h"
 #include "util/logger.h"
@@ -202,10 +203,6 @@ class EngineBufferStemSwap::SwapReadAheadManager : public ReadAheadManager {
 // ---------------------------------------------------------------------------
 
 // static
-const ConfigKey EngineBufferStemSwap::kHotSwapConfigKey =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("hot_swap"));
-
-// static
 EngineBufferStemSwap* EngineBufferStemSwap::forGroup(const QString& group) {
     const auto it = std::find_if(
             s_instances.begin(), s_instances.end(), [&group](const auto* pSwap) {
@@ -230,7 +227,7 @@ void EngineBufferStemSwap::install(EngineBuffer* pBuffer, EngineDeck* pDeck) {
         pDeck->m_stemBuffer.clear();
     }
     pBuffer->m_pStemSwap = std::make_unique<EngineBufferStemSwap>(pBuffer, pDeck);
-    setOriginalsOnStemPath(pDeck->m_pConfig->getValue(kHotSwapConfigKey, false));
+    setOriginalsOnStemPath(mixxx::stems::settings::kHotSwap.get(pDeck->m_pConfig));
 }
 
 // static

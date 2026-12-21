@@ -4,7 +4,7 @@
 
 Review of 2026-12-19 at `fc9a45b956`, by a lead agent with a UX agent and an architect agent who worked independently. Faults were found by reading the code; no C++ was run. Marks: **[source]** read in the code, **[measured]** tried with synthetic files, **[calculated]**, **[judgement]**, **[unmeasured]**. Paths are in `src/` unless they say otherwise.
 
-It builds on [auxiliary-database.md](auxiliary-database.md), whose decisions stay (C53 to C55), with [one addition](#one-addition-to-the-accepted-plan). **An independent architect has reviewed this page on the same day:** ready, with small changes. Stages 1 to 3 are built and in `develop` (2026-12-20), see [cache-safety.md](../../stems/features/cache-safety.md). Options and their pages belong to the review of the settings, `docs/ideas/foundation/settings-organisation.md`.
+It builds on [auxiliary-database.md](auxiliary-database.md), whose decisions stay (C53 to C55), with [one addition](#one-addition-to-the-accepted-plan). **An independent architect has reviewed this page on the same day:** ready, with small changes. Stages 1 to 3 are built and in `develop` (2026-12-20), see [cache-safety.md](../../stems/features/cache-safety.md). **Stage 4 is built as well** (2026-12-20), see [the limit](../../stems/features/cache-safety.md#the-limit). Options and their pages belong to the review of the settings, `docs/ideas/foundation/settings-organisation.md`.
 
 ## Result
 
@@ -192,7 +192,7 @@ Each is useful alone and can be taken back alone. Lines are estimates without te
 | **1. Never delete on suspicion** | S, 100 lines | B1, B5: reading returns errors, damaged index renamed, unknown files kept, lock file, message in Preferences. **OK in Preferences must not switch the cache on again after a refused start** (`dlgprefstems.cpp` 235), because the lock makes that case ordinary | Index missing, a damaged page, a disk that vanishes during the sweep, two managers: **no stem file is gone** |
 | **2. A new result wins** | S, 30 | B7, B7a: a file name of its own for each generation. `relative_path` is already stored | Damaged entry and regeneration under a held lease both end with the new file |
 | **3. Right track, right stems** | M, 130 | B2, B6: fingerprint 2, moved to `src/util/` | The pair of B2 gets two keys. Tag edit with another decoder name keeps its stems |
-| **4. The limit is honest** | S, 80 | B3: warning before a batch, batch protected. Used space and number of tracks in Preferences come with stage 2 of the settings, once | 40 tracks into a limit for 20: it stops and says so, the first 20 are there |
+| **4. The limit is honest**, built | S, 80 | B3: warning before a batch, batch protected. Used space and number of tracks in Preferences come with stage 2 of the settings, once | 40 tracks into a limit for 20: it stops and says so, the first 20 are there |
 | **5. Move without new work** | M, 100 | B4, B9, B10: look for the key after the fingerprint, check the file, bind it. Ids only as hints | New library and new paths: the generator is never called. Same id with another file: no icon, nothing deleted |
 | **6. Small ones** | S, 40 | B8 add first. "Core: crate not found". New installations of the portable package keep the profile outside the tools. **Existing ones are not moved** | Failing write keeps the mark. An old installation starts with its old profile |
 | **7. Decision file** | S, 210 | Common class and `stems_decisions.sqlite` | With the automatic cues, not before. Damage, newer version, full disk, no copy |

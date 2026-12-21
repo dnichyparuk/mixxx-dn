@@ -10,6 +10,7 @@
 #include "mixer/playerinfo.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/mixxxtest.h"
 
 using namespace mixxx;
@@ -25,9 +26,9 @@ class StemAutoPauseTest : public MixxxTest {
   protected:
     void SetUp() override {
         ASSERT_TRUE(m_tempDir.isValid());
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
-        config()->setValue(StemService::kPauseDuringPlaybackConfigKey, true);
+        config()->setValue(settings::kPauseDuringPlayback, true);
         m_controls.push_back(std::make_unique<ControlObject>(
                 ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader"))));
         m_pNumDecks = std::make_unique<ControlObject>(
@@ -154,7 +155,7 @@ TEST_F(StemAutoPauseTest, FollowsNumDecksChange) {
 }
 
 TEST_F(StemAutoPauseTest, OffByDefault) {
-    config()->remove(StemService::kPauseDuringPlaybackConfigKey);
+    config()->remove(settings::kPauseDuringPlayback);
     EXPECT_FALSE(m_pService->isPauseDuringPlayback());
     bindWithDecks(2);
     setDeckPlay(1, 1.0);

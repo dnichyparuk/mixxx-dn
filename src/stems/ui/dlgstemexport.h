@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QList>
 
+#include "preferences/usersettings.h"
 #include "stems/export/stemexporter.h"
 #include "util/parented_ptr.h"
 
@@ -56,6 +57,10 @@ class DlgStemExport : public QDialog {
     parented_ptr<QLabel> m_pFolderError;
     QPushButton* m_pExportButton = nullptr;
 };
+
+/// The folder of the last export, or the music folder if there is none or it is gone
+/// (C102).
+QString initialExportDir(const UserSettingsPointer& pConfig);
 
 /// The whole interaction of the menu action: options, the one question about
 /// existing files, progress with Cancel, and the result. Takes over the

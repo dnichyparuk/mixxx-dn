@@ -26,7 +26,7 @@ class StemService;
 /// GUI-thread object owned by StemService.
 ///
 /// - Starts a swap of the loaded track to its cached stems, only with the
-///   preference `[Stems],hot_swap` on (EngineBufferStemSwap::kHotSwapConfigKey):
+///   preference `[Stems],hot_swap` on (settings::kHotSwap):
 ///   on request, see requestSwap(), and with `[Stems],hot_swap_auto` by itself when
 ///   the stems of a loaded track get ready. The end of a bypass never starts one
 ///   (D33).
@@ -41,10 +41,6 @@ class StemService;
 class StemSwapOwner : public QObject {
     Q_OBJECT
   public:
-    /// bool, default false. Read at each event, has no effect without
-    /// EngineBufferStemSwap::kHotSwapConfigKey.
-    static const ConfigKey kHotSwapAutoConfigKey;
-
     /// Developer mode as given on the command line.
     StemSwapOwner(StemService* pService, UserSettingsPointer pConfig);
     /// Tests: without a service nothing but the debug control starts a swap.

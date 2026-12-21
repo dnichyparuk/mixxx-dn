@@ -315,7 +315,8 @@ class StemCacheManager final {
 
     /// LRU eviction (doc 4.3): while the sum of all entry sizes exceeds
     /// `quotaBytes`, removes entries by last_accessed_utc ascending, skipping
-    /// pinned entries, leased entries and `protectedCacheKey` (the entry just
+    /// pinned entries, leased entries, the stems of a batch that is being made
+    /// (StemCacheIndex::protectTrack()) and `protectedCacheKey` (the entry just
     /// committed). Entries without a file and unknown files do not count.
     /// Retries earlier failed deletes first. An entry whose file
     /// cannot be deleted (open on Windows) is removed from DB and index

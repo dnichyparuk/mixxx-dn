@@ -14,6 +14,7 @@
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/scheduler/stemreverifier.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -38,7 +39,7 @@ class StemReverifyTest : public MixxxTest, public ::SoundSourceProviderRegistrat
         ASSERT_TRUE(QDir().mkpath(m_tempDir.filePath(QStringLiteral("music"))));
         m_originalPath = m_tempDir.filePath(QStringLiteral("music/trance.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_originalPath);
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
     }
 

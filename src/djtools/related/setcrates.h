@@ -31,13 +31,16 @@ class SetCrates {
         Done,
         /// One of the crates that would change is locked.
         Locked,
-        /// The names in the settings are the same, or the database failed.
+        /// A name in the settings is empty or used twice, or the database failed.
         Failed,
     };
 
     SetCrates(UserSettingsPointer pConfig, TrackCollection* pTrackCollection);
 
     RelatedCrateNames names() const;
+    /// All three have a name in the settings, and not the same one. Otherwise some
+    /// actions fail.
+    bool areNamesUsable() const;
     /// Not valid if the crate does not exist.
     CrateId crateId(Kind kind) const;
     /// Empty if the crate does not exist.

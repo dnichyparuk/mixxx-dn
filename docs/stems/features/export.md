@@ -11,7 +11,7 @@
 - It never starts a generation. Tracks without stems, or with a changed original, are skipped and counted.
 - It works for a bypassed track and with the cache switched off (P2-D82). Files in the cache stay locked until the export ends.
 - After a cancel, finished files stay and the one in progress goes (P2-D80). The stem cache itself is refused as a folder.
-- The choices are not remembered (P2-D84, the user may decide).
+- **Only the folder is remembered** (C102, user, 2026-12-19), in `[Stems],export_dir`, when the export starts. If it is gone, the music folder is offered. Parts and format always begin the same (P2-D84).
 - It writes no tags and no cue points. Design for that, not built: [cue points in exported stems](../ideas/cue-export.md).
 
 ## Code

@@ -8,6 +8,7 @@
 
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
+#include "djtools/djtoolssettings.h"
 #include "library/trackcollection.h"
 #include "moc_relatedsession.cpp"
 #include "util/logger.h"
@@ -41,9 +42,6 @@ bool containsAll(const QSet<TrackId>& set, const QList<TrackId>& trackIds) {
 
 } // anonymous namespace
 
-const ConfigKey RelatedSession::kLastActionConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("related_last_action"));
-
 RelatedSession::RelatedSession(UserSettingsPointer pConfig,
         TrackCollection* pTrackCollection,
         DbConnectionPoolPtr pDbConnectionPool,
@@ -65,7 +63,7 @@ RelatedSession::RelatedSession(UserSettingsPointer pConfig,
     addButton(QStringLiteral("related_pin_toggle"), Action::Pin);
     addButton(QStringLiteral("related_later_toggle"), Action::Later);
 
-    m_lastAction = m_pConfig->getValue(kLastActionConfigKey, QString()).toLongLong();
+    m_lastAction = m_pConfig->getValue(settings::kRelatedLastAction, QString()).toLongLong();
     if (m_lastAction <= 0) {
         // Crates that were filled by hand before belong to the next set.
         saveLastAction();
@@ -183,7 +181,7 @@ void RelatedSession::request() {
     job.wanted.crates = m_crates.names();
     job.wanted.startSession = m_startSession;
     job.wanted.now = job.request.now;
-    if (m_pConfig->getValue(key(QStringLiteral("related_genre_button")), false)) {
+    if (settings::kRelatedGenreButton.get(m_pConfig)) {
         job.wanted.genreOfTrack = m_reference.trackId;
     }
     if (m_changes == m_changesInData) {
@@ -199,7 +197,7 @@ RelatedRequest RelatedSession::makeRequest() const {
     RelatedRequest request;
     request.reference = m_reference;
     request.filters = m_filters;
-    request.settings = settings();
+    request.settings = readSettings();
     request.mayOffer = m_reference.trackId > 0 && m_reference.trackId == m_heardReference;
     request.offers = m_offers;
     request.notNow = m_notNow;
@@ -217,28 +215,20 @@ RelatedRequest RelatedSession::makeRequest() const {
     return request;
 }
 
-RelatedSettings RelatedSession::settings() const {
-    const auto number = [this](const char* item, double defaultValue) {
-        return std::max(0.0, m_pConfig->getValue(key(QString::fromLatin1(item)), defaultValue));
-    };
+RelatedSettings RelatedSession::readSettings() const {
     RelatedSettings result;
-    result.maxTempoChange = number("related_max_tempo_change", result.maxTempoChange);
-    // Less than a minute would make a set of every track.
+    result.maxTempoChange = settings::kRelatedMaxTempoChange.get(m_pConfig);
     result.setGapMillis =
-            std::llround(std::max(1.0, number("related_set_gap_minutes", 60)) * kMinuteMillis);
+            std::llround(settings::kRelatedSetGapMinutes.get(m_pConfig) * kMinuteMillis);
     result.cratesEndMillis =
-            std::llround(std::max(0.1, number("related_crates_end_hours", 6)) * kHourMillis);
-    result.rows = static_cast<int>(number("related_rows", result.rows));
-    result.coreRows = static_cast<int>(number("related_core_rows", result.coreRows));
-    result.notAnalysedRows =
-            static_cast<int>(number("related_unanalysed_rows", result.notAnalysedRows));
-    result.showNotAnalysed =
-            m_pConfig->getValue(key(QStringLiteral("related_show_unanalysed")), true);
-    result.minTrackSeconds = number("related_min_track_seconds", result.minTrackSeconds);
-    result.later.waitTracks =
-            static_cast<int>(number("related_later_wait_tracks", result.later.waitTracks));
-    result.later.maxOffers =
-            static_cast<int>(number("related_later_max_offers", result.later.maxOffers));
+            std::llround(settings::kRelatedCratesEndHours.get(m_pConfig) * kHourMillis);
+    result.rows = settings::kRelatedRows.get(m_pConfig);
+    result.coreRows = settings::kRelatedCoreRows.get(m_pConfig);
+    result.notAnalysedRows = settings::kRelatedUnanalysedRows.get(m_pConfig);
+    result.showNotAnalysed = settings::kRelatedShowUnanalysed.get(m_pConfig);
+    result.minTrackSeconds = settings::kRelatedMinTrackSeconds.get(m_pConfig);
+    result.later.waitTracks = settings::kRelatedLaterWaitTracks.get(m_pConfig);
+    result.later.maxOffers = settings::kRelatedLaterMaxOffers.get(m_pConfig);
     return result;
 }
 
@@ -455,7 +445,7 @@ void RelatedSession::saveLastAction() {
     const qint64 now = m_clock();
     const bool isLongAgo = now - m_lastAction >= kHourMillis;
     m_lastAction = now;
-    m_pConfig->setValue(kLastActionConfigKey, QString::number(now));
+    m_pConfig->setValue(settings::kRelatedLastAction, QString::number(now));
     if (isLongAgo) {
         // So that a crash does not bring back the crates of the last set.
         m_pConfig->save();
@@ -470,7 +460,7 @@ std::vector<qint64> RelatedSession::playTimesOfHistory() const {
 
 bool RelatedSession::isLastSetOver() const {
     const qint64 now = m_clock();
-    const qint64 quiet = settings().cratesEndMillis;
+    const qint64 quiet = readSettings().cratesEndMillis;
     // The first check is usually enough and needs no database.
     return now - m_lastAction >= quiet &&
             isQuietSince(playTimesOfHistory(), m_lastAction, now, quiet);
@@ -478,7 +468,7 @@ bool RelatedSession::isLastSetOver() const {
 
 QDate RelatedSession::dayOfLastSet() const {
     return QDateTime::fromMSecsSinceEpoch(
-            beginOfSetWith(playTimesOfHistory(), m_lastAction, settings().setGapMillis))
+            beginOfSetWith(playTimesOfHistory(), m_lastAction, readSettings().setGapMillis))
             .date();
 }
 

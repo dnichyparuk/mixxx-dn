@@ -20,6 +20,7 @@
 #include "stems/providers/clistemgeneratorprovider.h"
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -74,7 +75,7 @@ class StemServiceTest : public MixxxTest, ::SoundSourceProviderRegistration {
         m_originalPath = m_tempDir.filePath(QStringLiteral("music/trance.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_originalPath);
         m_cacheDir = m_tempDir.filePath(QStringLiteral("cache"));
-        config()->setValue(StemService::kCacheDirConfigKey, m_cacheDir);
+        config()->setValue(settings::kCacheDir, m_cacheDir);
     }
 
     void TearDown() override {
@@ -115,10 +116,10 @@ class StemServiceTest : public MixxxTest, ::SoundSourceProviderRegistration {
 };
 
 TEST_F(StemServiceTest, DefaultCacheDirIsInSettingsPath) {
-    config()->setValue(StemService::kCacheDirConfigKey, QString());
+    config()->setValue(settings::kCacheDir, QString());
     EXPECT_EQ(QDir(config()->getSettingsPath()).filePath(QStringLiteral("stems-cache")),
             StemService::cacheDirFromConfig(config()));
-    config()->setValue(StemService::kCacheDirConfigKey, m_cacheDir);
+    config()->setValue(settings::kCacheDir, m_cacheDir);
     EXPECT_EQ(m_cacheDir, StemService::cacheDirFromConfig(config()));
 }
 
@@ -145,13 +146,13 @@ TEST_F(StemServiceTest, NoTrackIdIsMiss) {
 }
 
 TEST_F(StemServiceTest, DisabledPreferenceIsMiss) {
-    config()->setValue(StemService::kUseCachedStemsConfigKey, false);
+    config()->setValue(settings::kUseCachedStems, false);
     const auto pService = createSeededService();
     EXPECT_FALSE(pService->isEnabled());
     const auto pTrack = Track::newDummy(m_originalPath, kTrackId);
     EXPECT_FALSE(pService->resolveForTrack(*pTrack));
     pService->setEnabled(true);
-    EXPECT_TRUE(config()->getValue(StemService::kUseCachedStemsConfigKey, false));
+    EXPECT_TRUE(config()->getValue(settings::kUseCachedStems, false));
     EXPECT_TRUE(pService->resolveForTrack(*pTrack));
 }
 
@@ -222,27 +223,32 @@ TEST_F(StemServiceTest, OpensSeededStemThroughSoundSourceProxy) {
 }
 
 TEST_F(StemServiceTest, ActiveProfileFollowsGenerationSettings) {
-    config()->setValue(StemService::kGeneratorProviderConfigKey, QStringLiteral("cli.stemgen"));
-    config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("htdemucs"));
-    config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("alac"));
+    config()->setValue(settings::kGeneratorProvider, QStringLiteral("cli.stemgen"));
+    config()->setValue(settings::kGeneratorModel, QStringLiteral("htdemucs"));
+    config()->setValue(settings::kGeneratorCodec, QStringLiteral("alac"));
     StemService service(config());
     ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
     EXPECT_EQ(QStringLiteral("cli.stemgen|htdemucs|alac|1"),
             service.cacheManager().activeProfileId());
-    config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("aac"));
+    config()->setValue(settings::kGeneratorCodec, QStringLiteral("aac"));
     service.reloadGenerationSettings();
     EXPECT_EQ(QStringLiteral("cli.stemgen|htdemucs|aac|1"),
             service.cacheManager().activeProfileId());
 }
 
 TEST_F(StemServiceTest, CacheQuotaFromConfig) {
+    // The old default counts as a choice: every OK of the preferences has stored it.
+    config()->setValue(settings::kCacheQuotaGb, 10);
     EXPECT_EQ(static_cast<qint64>(10) * 1024 * 1024 * 1024,
             StemService::cacheQuotaBytesFromConfig(config()));
-    config()->setValue(StemService::kCacheQuotaGbConfigKey, 0.5);
+    config()->remove(settings::kCacheQuotaGb);
+    EXPECT_EQ(static_cast<qint64>(50) * 1024 * 1024 * 1024,
+            StemService::cacheQuotaBytesFromConfig(config()));
+    config()->setValue(settings::kCacheQuotaGb, 0.5);
     EXPECT_EQ(static_cast<qint64>(512) * 1024 * 1024,
             StemService::cacheQuotaBytesFromConfig(config()));
-    config()->setValue(StemService::kCacheQuotaGbConfigKey, -1.0);
-    EXPECT_EQ(static_cast<qint64>(10) * 1024 * 1024 * 1024,
+    config()->setValue(settings::kCacheQuotaGb, -1.0);
+    EXPECT_EQ(static_cast<qint64>(50) * 1024 * 1024 * 1024,
             StemService::cacheQuotaBytesFromConfig(config()));
 }
 
@@ -252,7 +258,7 @@ TEST_F(StemServiceTest, EvictionClearsStemInfoAndWaveformAnalysis) {
     const QString otherPath = m_tempDir.filePath(QStringLiteral("music/other.wav"));
     mixxxtest::copyFile(stemFixture(QStringLiteral("01-drum.wav")), otherPath);
     // About 1 KB: everything but the protected entry is evicted.
-    config()->setValue(StemService::kCacheQuotaGbConfigKey, 1e-6);
+    config()->setValue(settings::kCacheQuotaGb, 1e-6);
     StemService service(config());
     ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
     const auto evicted = service.importExistingStem(kTrackId, m_originalPath, alacFixture());
@@ -457,7 +463,7 @@ TEST_F(StemServiceTest, StartupSweepConfirmsAndQueuesStaleBindings) {
 }
 
 TEST_F(StemServiceTest, DisabledPreferenceNeverSubstitutes) {
-    config()->setValue(StemService::kUseCachedStemsConfigKey, false);
+    config()->setValue(settings::kUseCachedStems, false);
     const auto pService = createSeededService();
     ASSERT_FALSE(pService->isEnabled());
     SoundSourceProxy::setStemResolver(pService);
@@ -502,8 +508,8 @@ TEST_F(StemServiceTest, ShutdownWithRunningJobIsCleanAndFast) {
     profile.progressMode = CliProgressMode::JsonLines;
     profile.outputMode = CliOutputMode::File;
     profile.presets.insert(QStringLiteral("default"), {QStringLiteral("htdemucs"), 0.25});
-    config()->setValue(StemService::kGeneratorProviderConfigKey, profile.id);
-    config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+    config()->setValue(settings::kGeneratorProvider, profile.id);
+    config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
 
     auto pService = std::make_unique<StemService>(config());
     ASSERT_TRUE(pService->registry()->registerProvider(

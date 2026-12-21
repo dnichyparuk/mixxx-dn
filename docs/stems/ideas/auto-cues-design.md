@@ -360,7 +360,7 @@ Asked for by the user on 2026-12-20. Behaviour: [auto-cues-engine.md](../feature
 
 ### By the user
 
-1. [ ] First set the cache limit to about 50 GB: the default of 10 GB holds only about 36 tracks of five minutes.
+1. [ ] First set the size limit to about 50 GB: a profile from before 2026-12-20 keeps 10 GB, which holds only about 36 tracks of five minutes.
 2. [ ] Switch it on, make stems for 30 to 40 tracks, among them club versions and some outside house.
 3. [ ] Go through pads 2 and 3. Which marks did you delete or move? Proposed limit: at least 80% stay. In E35 it was 32 of 33.
 4. [ ] Are the tracks outside house silent, or at least not wrong?

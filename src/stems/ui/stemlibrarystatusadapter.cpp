@@ -93,8 +93,8 @@ QString codecDisplayName(const QString& codecProfile) {
 
 QString presetLine(const QString& preset) {
     return preset.isEmpty()
-            ? StemLibraryStatusAdapter::tr("Quality preset: unknown")
-            : StemLibraryStatusAdapter::tr("Quality preset: %1").arg(preset);
+            ? StemLibraryStatusAdapter::tr("Quality: unknown")
+            : StemLibraryStatusAdapter::tr("Quality: %1").arg(preset);
 }
 
 } // anonymous namespace

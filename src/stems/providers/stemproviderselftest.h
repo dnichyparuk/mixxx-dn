@@ -12,7 +12,7 @@
 
 namespace mixxx::stems {
 
-/// The "Test Provider" logic of the stems preferences page (plan R14, 11.2a).
+/// The "Test" logic of the stems preferences page (plan R14, 11.2a).
 /// Free of any UI so it can be tested with the fake CLI. It runs on whatever
 /// thread calls it (the preferences page uses a worker thread).
 class StemProviderSelfTest {

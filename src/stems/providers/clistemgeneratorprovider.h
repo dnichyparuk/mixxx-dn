@@ -16,10 +16,6 @@ namespace mixxx::stems {
 /// File name of the Mixxx-owned Demucs wrapper, relative to a search root.
 extern const QString kStemCliWrapperRelativePath; // "tools/stems/mixxx_stem_cli.py"
 
-/// [Stems],cli_wrapper_path: explicit path of the wrapper script. Overrides
-/// the search below.
-extern const ConfigKey kStemCliWrapperPathConfigKey;
-
 /// Locates tools/stems/mixxx_stem_cli.py. Search order:
 ///  1. `overridePath` if non-empty. It is used as is when the file exists;
 ///     otherwise the result is empty (an explicit setting never silently
@@ -35,7 +31,7 @@ QString resolveStemCliWrapperPath(const QString& overridePath,
         const QString& resourceDir,
         const QString& applicationDir);
 
-/// Convenience overload: override from kStemCliWrapperPathConfigKey, the
+/// Convenience overload: override from settings::kCliWrapperPath, the
 /// resource dir from `pConfig` and QCoreApplication::applicationDirPath().
 QString resolveStemCliWrapperPath(const UserSettingsPointer& pConfig);
 

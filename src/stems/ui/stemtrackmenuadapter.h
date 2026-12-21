@@ -5,7 +5,9 @@
 #include <QMenu>
 #include <QString>
 #include <functional>
+#include <utility>
 
+#include "stems/stembatchroom.h"
 #include "track/track_decl.h"
 #include "track/trackref.h"
 #include "util/parented_ptr.h"
@@ -32,6 +34,13 @@ class StemTrackMenuAdapter : public QMenu {
 
     StemTrackMenuAdapter(QWidget* pParent, TrackPointersProvider trackPointersProvider);
     ~StemTrackMenuAdapter() override;
+
+    /// Shows what a selection does to the cache and returns whether to begin. For
+    /// tests; default: a message box.
+    using BatchConfirmation = std::function<bool(const StemBatchRoom::Question&)>;
+    void setBatchConfirmation(BatchConfirmation batchConfirmation) {
+        m_batchConfirmation = std::move(batchConfirmation);
+    }
 
     /// Enables or disables the actions for the selected tracks, from the
     /// in-memory state of the service (no SQL, no track loading).
@@ -113,10 +122,12 @@ class StemTrackMenuAdapter : public QMenu {
     void slotRemoveSuggestedCues();
 
   private:
+    bool confirmBatch(const StemBatchRoom::Question& question);
     /// Text and state of Suggest Cue Points.
     void updateSuggestCues(bool anyCachedStems);
 
     const TrackPointersProvider m_trackPointersProvider;
+    BatchConfirmation m_batchConfirmation;
     /// Of the last update: Suggest Cue Points needs no Track objects, so that a whole
     /// library can be selected.
     QList<TrackRef> m_trackRefs;

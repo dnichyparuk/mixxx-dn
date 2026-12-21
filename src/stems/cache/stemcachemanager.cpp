@@ -787,17 +787,7 @@ StemCacheEvictionResult StemCacheManager::evictToQuota(
     if (result.totalBytesAfter <= quotaBytes) {
         return result;
     }
-    std::sort(entries.begin(),
-            entries.end(),
-            [](const StemCacheEntry& lhs, const StemCacheEntry& rhs) {
-                if (lhs.lastAccessedUtc != rhs.lastAccessedUtc) {
-                    return lhs.lastAccessedUtc < rhs.lastAccessedUtc;
-                }
-                if (lhs.createdAtUtc != rhs.createdAtUtc) {
-                    return lhs.createdAtUtc < rhs.createdAtUtc;
-                }
-                return lhs.cacheKey < rhs.cacheKey;
-            });
+    std::sort(entries.begin(), entries.end(), StemCacheIndex::isRemovedBefore);
     QSet<TrackId> affected;
     for (const auto& entry : std::as_const(entries)) {
         if (result.totalBytesAfter <= quotaBytes) {

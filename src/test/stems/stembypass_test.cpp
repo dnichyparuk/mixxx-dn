@@ -10,6 +10,7 @@
 #include "sources/soundsourceproxy.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/stemlibrarystatusadapter.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -35,7 +36,7 @@ class StemBypassTest : public MixxxTest, public ::SoundSourceProviderRegistratio
         m_otherPath = m_tempDir.filePath(QStringLiteral("music/trance2.wav"));
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_originalPath);
         mixxxtest::copyFile(stemFixture(QStringLiteral("trance_mainmix.wav")), m_otherPath);
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
 
         m_pService = std::make_shared<StemService>(config());

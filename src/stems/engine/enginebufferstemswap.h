@@ -188,11 +188,9 @@ class EngineBufferStemSwap : public QObject {
     /// their crossfade dips more than a swap within one buffer (P2-D34).
     static constexpr int kDefaultKeylockFadeMs = 0;
 
-    /// The preference, default off (P2-D33): originals take the stem path
-    /// (variant B), so that their stems can be swapped in.
-    static const ConfigKey kHotSwapConfigKey;
-    /// Applies to the next load. Read from the preference when a deck is
-    /// constructed.
+    /// settings::kHotSwap, default off (P2-D33): originals take the stem path
+    /// (variant B), so that their stems can be swapped in. Applies to the next
+    /// load. Read from the preference when a deck is constructed.
     static void setOriginalsOnStemPath(bool enabled) {
         s_originalsOnStemPath.store(enabled);
     }

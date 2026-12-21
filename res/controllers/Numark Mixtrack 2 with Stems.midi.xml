@@ -56,7 +56,7 @@
                     The other deck loses its bass. While Shift is held, the PFL light shows whether the bass of the deck is open.
                 </description>
             </option>
-            <option variable="bassSwapUsesLowKill" type="boolean" default="true" label="Low kill for tracks without stems">
+            <option variable="bassSwapUsesLowKill" type="boolean" default="true" label="Bass swap: use the low kill without stems">
                 <description>
                     The low kill of the equaliser also takes the low part of the kick. If off, a swap with such a track is refused.
                 </description>
@@ -68,7 +68,7 @@
                     Shows the tracks that fit to the playing one in tempo and key. Press it again for the other deck. If off, both library buttons switch between folders and tracks.
                 </description>
             </option>
-            <option variable="relatedTracksView" type="enum" label="Show related tracks">
+            <option variable="relatedTracksView" type="enum" label="Second library button opens">
                 <value label="In the list Related Tracks" default="true">list</value>
                 <value label="As a search in Tracks">search</value>
                 <description>

@@ -10,6 +10,7 @@
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "control/pollingcontrolproxy.h"
+#include "djtools/djtoolssettings.h"
 #include "djtools/loops/looplabel.h"
 #include "moc_deckloophold.cpp"
 #include "track/beats.h"
@@ -26,7 +27,6 @@ namespace {
 
 const Logger kLogger("DeckLoopHold");
 
-constexpr double kDefaultReserveSeconds = 2;
 constexpr double kNotSet = audio::FramePos::kLegacyInvalidEnginePosition;
 // StemDeckControls::State::PreWarming. The stem cache may not be built.
 constexpr double kStemsAreAdded = 4;
@@ -40,18 +40,10 @@ double toFrames(double samples) {
 
 } // anonymous namespace
 
-const ConfigKey DeckLoopHold::kEnabledConfigKey =
-        ConfigKey(QStringLiteral("[DjTools]"), QStringLiteral("active_loop_enabled"));
-const ConfigKey DeckLoopHold::kReserveSecondsConfigKey = ConfigKey(
-        QStringLiteral("[DjTools]"), QStringLiteral("active_loop_reserve_seconds"));
-
 DeckLoopHold::DeckLoopHold(const QString& group, UserSettingsPointer pConfig)
         : m_group(group),
           m_pConfig(std::move(pConfig)),
-          m_hold(std::clamp(
-                  m_pConfig->getValue(kReserveSecondsConfigKey, kDefaultReserveSeconds),
-                  0.5,
-                  8.0)),
+          m_hold(settings::kActiveLoopReserveSeconds.get(m_pConfig)),
           m_pVisualPosition(VisualPlayPosition::getVisualPlayPosition(group)) {
     const auto key = [this](const QString& item) {
         return ConfigKey(m_group, item);
@@ -164,7 +156,7 @@ void DeckLoopHold::look() {
     snapshot.elapsedSeconds = elapsedSeconds;
     snapshot.playsNormally = m_pPlayLatched->toBool() && !m_pReverse->toBool() &&
             !m_pScratching->toBool();
-    snapshot.blocked = m_pAutoDj->toBool() || !m_pConfig->getValue(kEnabledConfigKey, true);
+    snapshot.blocked = m_pAutoDj->toBool() || !settings::kActiveLoopEnabled.get(m_pConfig);
     snapshot.stemsAreAdded = m_pStemState->get() == kStemsAreAdded;
 
     const auto loop = m_hold.update(snapshot);

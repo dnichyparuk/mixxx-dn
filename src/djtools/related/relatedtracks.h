@@ -35,6 +35,7 @@ class RelatedTracks : public QObject {
     enum class Result {
         Working = 0,
         Shown = 1,
+        /// No deck has a track, or the settings name no crate for the pinned ones.
         NoTrack = 2,
         /// The track has neither tempo nor key.
         NotAnalysed = 3,
@@ -56,10 +57,6 @@ class RelatedTracks : public QObject {
     const RelatedDecks& decks() const {
         return m_decks;
     }
-
-    static const ConfigKey kShowUnanalysedConfigKey;
-    static const ConfigKey kUnanalysedDaysConfigKey;
-    static const ConfigKey kUnanalysedRowsConfigKey;
 
   private:
     void addButton(const QString& item, Result (RelatedTracks::*pShow)());

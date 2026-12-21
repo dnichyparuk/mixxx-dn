@@ -8,128 +8,70 @@
   </property>
   <layout class="QVBoxLayout" name="mainLayout">
    <item>
-    <widget class="QGroupBox" name="cacheGroup">
+    <widget class="QGroupBox" name="decksGroup">
      <property name="title">
-      <string>Cached stems</string>
+      <string>Decks</string>
      </property>
-     <layout class="QGridLayout" name="cacheLayout">
+     <layout class="QGridLayout" name="decksLayout" columnstretch="0,1,0">
       <item row="0" column="0" colspan="3">
        <widget class="QCheckBox" name="useCachedStems">
+        <property name="toolTip">
+         <string>Load the stems of a track if it has them. Off: always the original. Applies to the next track you load.</string>
+        </property>
         <property name="text">
          <string>Use cached stems</string>
         </property>
        </widget>
       </item>
-      <item row="1" column="0">
-       <widget class="QLabel" name="cacheDirLabel">
+      <item row="1" column="0" colspan="3">
+       <widget class="QLabel" name="cacheStatusLabel">
         <property name="text">
-         <string>Cache directory</string>
-        </property>
-       </widget>
-      </item>
-      <item row="1" column="1">
-       <widget class="QLineEdit" name="cacheDirEdit"/>
-      </item>
-      <item row="1" column="2">
-       <widget class="QPushButton" name="cacheDirBrowse">
-        <property name="text">
-         <string>Browse...</string>
-        </property>
-       </widget>
-      </item>
-      <item row="2" column="0" colspan="3">
-       <widget class="QLabel" name="cacheDirNote">
-        <property name="text">
-         <string>Changing the cache directory takes effect after restarting Mixxx. Existing cached stems are not moved and the old directory is left untouched.</string>
+         <string/>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
         </property>
        </widget>
       </item>
-      <item row="3" column="0">
-       <widget class="QLabel" name="quotaLabel">
-        <property name="text">
-         <string>Cache size limit</string>
-        </property>
-       </widget>
-      </item>
-      <item row="3" column="1">
-       <widget class="QDoubleSpinBox" name="quotaSpin">
-        <property name="suffix">
-         <string> GB</string>
-        </property>
-        <property name="decimals">
-         <number>1</number>
-        </property>
-        <property name="minimum">
-         <double>0.100000000000000</double>
-        </property>
-        <property name="maximum">
-         <double>100000.000000000000000</double>
-        </property>
-        <property name="singleStep">
-         <double>1.000000000000000</double>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="0" colspan="3">
-       <widget class="QCheckBox" name="pauseDuringPlayback">
-        <property name="text">
-         <string>Pause batch stem generation while a deck is playing (jobs started from a deck continue)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="5" column="0" colspan="3">
-       <widget class="QCheckBox" name="autoWaveform">
-        <property name="text">
-         <string>Generate stem waveforms automatically</string>
-        </property>
-       </widget>
-      </item>
-      <item row="6" column="0" colspan="3">
-       <widget class="QCheckBox" name="autoGenerateOnPlay">
-        <property name="text">
-         <string>Generate missing stems when a track starts playing on a deck</string>
-        </property>
-       </widget>
-      </item>
-      <item row="8" column="0" colspan="3">
-       <widget class="QCheckBox" name="deckCpuJobsDuringPlayback">
-        <property name="text">
-         <string>With the CPU as device, start jobs from a deck also while a deck is playing</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="0" colspan="3">
+      <item row="2" column="0" colspan="3">
        <widget class="QCheckBox" name="hotSwap">
         <property name="toolTip">
          <string>Applies to the next track you load. Uses more memory.</string>
         </property>
         <property name="text">
-         <string>Prepare decks for adding stems while they play (experimental)</string>
+         <string>Allow adding stems to a playing deck (experimental)</string>
         </property>
        </widget>
       </item>
-      <item row="10" column="0" colspan="3">
-       <widget class="QCheckBox" name="hotSwapAuto">
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-        <property name="toolTip">
-         <string>Without this option, the generate button of the deck or controller adds the stems.</string>
-        </property>
-        <property name="text">
-         <string>Add stems to a loaded track by itself as soon as they are ready</string>
-        </property>
-       </widget>
-      </item>
-      <item row="11" column="0" colspan="3">
-       <widget class="QLabel" name="cacheStatusLabel">
-        <property name="wordWrap">
-         <bool>true</bool>
-        </property>
-       </widget>
+      <item row="3" column="0" colspan="3">
+       <layout class="QHBoxLayout" name="hotSwapAutoLayout">
+        <item>
+         <spacer name="hotSwapAutoIndent">
+          <property name="orientation">
+           <enum>Qt::Horizontal</enum>
+          </property>
+          <property name="sizeType">
+           <enum>QSizePolicy::Fixed</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>20</width>
+            <height>1</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="hotSwapAuto">
+          <property name="toolTip">
+           <string>Off: press the stem button of the deck or controller.</string>
+          </property>
+          <property name="text">
+           <string>Add them as soon as they are ready</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
      </layout>
     </widget>
@@ -139,162 +81,108 @@
      <property name="title">
       <string>Stem generation</string>
      </property>
-     <layout class="QGridLayout" name="generatorLayout">
+     <layout class="QGridLayout" name="generatorLayout" columnstretch="0,1,0">
       <item row="0" column="0">
-       <widget class="QLabel" name="providerLabel">
+       <widget class="QLabel" name="presetLabel">
+        <property name="toolTip">
+         <string>For Generate Stems in the track menu of the library. Quality takes about three times as long as Default.</string>
+        </property>
         <property name="text">
-         <string>Provider</string>
+         <string>Quality, from the library</string>
+        </property>
+        <property name="buddy">
+         <cstring>presetCombo</cstring>
         </property>
        </widget>
       </item>
       <item row="0" column="1" colspan="2">
-       <widget class="QComboBox" name="providerCombo"/>
+       <widget class="QComboBox" name="presetCombo">
+        <property name="toolTip">
+         <string>For Generate Stems in the track menu of the library. Quality takes about three times as long as Default.</string>
+        </property>
+       </widget>
       </item>
       <item row="1" column="0">
-       <widget class="QLabel" name="presetLabel">
+       <widget class="QLabel" name="deckPresetLabel">
+        <property name="toolTip">
+         <string>For stems requested with a controller, or when a track starts playing. Quality takes about three times as long as Default.</string>
+        </property>
         <property name="text">
-         <string>Quality preset (track menu)</string>
+         <string>Quality, from a deck</string>
+        </property>
+        <property name="buddy">
+         <cstring>deckPresetCombo</cstring>
         </property>
        </widget>
       </item>
       <item row="1" column="1" colspan="2">
-       <widget class="QComboBox" name="presetCombo"/>
+       <widget class="QComboBox" name="deckPresetCombo">
+        <property name="toolTip">
+         <string>For stems requested with a controller, or when a track starts playing. Quality takes about three times as long as Default.</string>
+        </property>
+       </widget>
       </item>
       <item row="2" column="0">
-       <widget class="QLabel" name="deckPresetLabel">
+       <widget class="QLabel" name="deviceLabel">
+        <property name="toolTip">
+         <string>Mixxx never changes to the CPU by itself. The CPU is very slow.</string>
+        </property>
         <property name="text">
-         <string>Quality preset (decks)</string>
+         <string>Device</string>
+        </property>
+        <property name="buddy">
+         <cstring>deviceCombo</cstring>
         </property>
        </widget>
       </item>
       <item row="2" column="1" colspan="2">
-       <widget class="QComboBox" name="deckPresetCombo"/>
-      </item>
-      <item row="3" column="0">
-       <widget class="QLabel" name="modelLabel">
-        <property name="text">
-         <string>Model override (track menu)</string>
+       <widget class="QComboBox" name="deviceCombo">
+        <property name="toolTip">
+         <string>Mixxx never changes to the CPU by itself. The CPU is very slow.</string>
         </property>
        </widget>
       </item>
-      <item row="3" column="1" colspan="2">
-       <widget class="QLineEdit" name="modelEdit"/>
-      </item>
-      <item row="4" column="0">
-       <widget class="QLabel" name="deviceLabel">
-        <property name="text">
-         <string>Device</string>
-        </property>
-       </widget>
-      </item>
-      <item row="4" column="1" colspan="2">
-       <widget class="QComboBox" name="deviceCombo"/>
-      </item>
-      <item row="5" column="0" colspan="3">
+      <item row="3" column="0" colspan="3">
        <widget class="QLabel" name="deviceWarning">
         <property name="text">
-         <string>Warning: generating stems on the CPU is very slow. Mixxx never falls back to the CPU automatically.</string>
+         <string>The CPU is very slow: one track can take many minutes.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
         </property>
        </widget>
       </item>
-      <item row="6" column="0">
-       <widget class="QLabel" name="segmentLabel">
+      <item row="4" column="0" colspan="3">
+       <widget class="QCheckBox" name="autoGenerateOnPlay">
+        <property name="toolTip">
+         <string>Loads the computer during a set. Applies to the next start of a deck.</string>
+        </property>
         <property name="text">
-         <string>Segment (0 = default)</string>
+         <string>Generate missing stems when a track starts playing</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0" colspan="3">
+       <widget class="QCheckBox" name="pauseDuringPlayback">
+        <property name="toolTip">
+         <string>The running job is finished first. Jobs from a deck continue.</string>
+        </property>
+        <property name="text">
+         <string>Pause library jobs while a deck is playing</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0" alignment="Qt::AlignLeft|Qt::AlignTop">
+       <widget class="QPushButton" name="testProviderButton">
+        <property name="toolTip">
+         <string>Checks the tools and generates stems of a short test tone.</string>
+        </property>
+        <property name="text">
+         <string>Test</string>
         </property>
        </widget>
       </item>
       <item row="6" column="1" colspan="2">
-       <widget class="QSpinBox" name="segmentSpin">
-        <property name="maximum">
-         <number>100</number>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="0">
-       <widget class="QLabel" name="codecLabel">
-        <property name="text">
-         <string>Audio codec</string>
-        </property>
-       </widget>
-      </item>
-      <item row="7" column="1" colspan="2">
-       <widget class="QComboBox" name="codecCombo"/>
-      </item>
-      <item row="8" column="0">
-       <widget class="QLabel" name="pythonLabel">
-        <property name="text">
-         <string>Python (with Demucs)</string>
-        </property>
-       </widget>
-      </item>
-      <item row="8" column="1">
-       <widget class="QLineEdit" name="pythonEdit">
-        <property name="placeholderText">
-         <string>Empty: find it automatically</string>
-        </property>
-       </widget>
-      </item>
-      <item row="8" column="2">
-       <widget class="QPushButton" name="pythonBrowse">
-        <property name="text">
-         <string>Browse...</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="0">
-       <widget class="QLabel" name="ffmpegLabel">
-        <property name="text">
-         <string>ffmpeg executable</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="1">
-       <widget class="QLineEdit" name="ffmpegEdit">
-        <property name="placeholderText">
-         <string>Empty: find it automatically</string>
-        </property>
-       </widget>
-      </item>
-      <item row="9" column="2">
-       <widget class="QPushButton" name="ffmpegBrowse">
-        <property name="text">
-         <string>Browse...</string>
-        </property>
-       </widget>
-      </item>
-      <item row="10" column="0">
-       <widget class="QLabel" name="wrapperLabel">
-        <property name="text">
-         <string>Generator script path</string>
-        </property>
-       </widget>
-      </item>
-      <item row="10" column="1">
-       <widget class="QLineEdit" name="wrapperEdit">
-        <property name="placeholderText">
-         <string>Empty: use the script shipped with Mixxx</string>
-        </property>
-       </widget>
-      </item>
-      <item row="10" column="2">
-       <widget class="QPushButton" name="wrapperBrowse">
-        <property name="text">
-         <string>Browse...</string>
-        </property>
-       </widget>
-      </item>
-      <item row="11" column="0">
-       <widget class="QPushButton" name="testProviderButton">
-        <property name="text">
-         <string>Test Provider</string>
-        </property>
-       </widget>
-      </item>
-      <item row="11" column="1" colspan="2">
        <widget class="QLabel" name="testResultLabel">
         <property name="text">
          <string/>
@@ -307,7 +195,7 @@
         </property>
        </widget>
       </item>
-      <item row="12" column="0" colspan="3">
+      <item row="7" column="0" colspan="3">
        <widget class="QLabel" name="toolsStatusLabel">
         <property name="text">
          <string/>
@@ -349,7 +237,7 @@
         </property>
        </widget>
       </item>
-      <item>
+      <item alignment="Qt::AlignLeft">
        <widget class="QPushButton" name="suggestCuesStartAgain">
         <property name="text">
          <string>Start again</string>
@@ -366,13 +254,315 @@
         </property>
        </widget>
       </item>
-      <item>
+      <item alignment="Qt::AlignLeft">
        <widget class="QPushButton" name="suggestCuesStop">
         <property name="toolTip">
          <string>The tracks that are still waiting get no suggestions. What is written stays.</string>
         </property>
         <property name="text">
          <string>Stop suggesting cue points</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="cacheGroup">
+     <property name="title">
+      <string>Stem cache</string>
+     </property>
+     <layout class="QGridLayout" name="cacheLayout" columnstretch="0,1,0">
+      <item row="0" column="0">
+       <widget class="QLabel" name="quotaLabel">
+        <property name="toolTip">
+         <string>Above it, the stems that were not used for the longest time are deleted, but never those of a selection that is being made. Checked after each generated track.</string>
+        </property>
+        <property name="text">
+         <string>Size limit</string>
+        </property>
+        <property name="buddy">
+         <cstring>quotaSpin</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1" colspan="2">
+       <widget class="QDoubleSpinBox" name="quotaSpin">
+        <property name="toolTip">
+         <string>Above it, the stems that were not used for the longest time are deleted, but never those of a selection that is being made. Checked after each generated track.</string>
+        </property>
+        <property name="suffix">
+         <string> GB</string>
+        </property>
+        <property name="decimals">
+         <number>1</number>
+        </property>
+        <property name="minimum">
+         <double>0.1</double>
+        </property>
+        <property name="maximum">
+         <double>100000</double>
+        </property>
+        <property name="singleStep">
+         <double>5</double>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0" colspan="3">
+       <widget class="QLabel" name="cacheUseLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0" colspan="3">
+       <widget class="QLabel" name="unknownFilesLabel">
+        <property name="text">
+         <string/>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QGroupBox" name="advancedGroup">
+     <property name="title">
+      <string>Advanced</string>
+     </property>
+     <layout class="QGridLayout" name="advancedLayout" columnstretch="0,1,0">
+      <item row="0" column="0">
+       <widget class="QLabel" name="cacheDirLabel">
+        <property name="toolTip">
+         <string>Applies after a restart. Existing stems are not moved and stay in the old folder.</string>
+        </property>
+        <property name="text">
+         <string>Cache folder</string>
+        </property>
+        <property name="buddy">
+         <cstring>cacheDirEdit</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLineEdit" name="cacheDirEdit">
+        <property name="toolTip">
+         <string>Applies after a restart. Existing stems are not moved and stay in the old folder.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QPushButton" name="cacheDirBrowse">
+        <property name="text">
+         <string>Browse...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="codecLabel">
+        <property name="toolTip">
+         <string>ALAC is lossless. AAC files are about 5 times smaller. Applies to new stems.</string>
+        </property>
+        <property name="text">
+         <string>Audio format</string>
+        </property>
+        <property name="buddy">
+         <cstring>codecCombo</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1" colspan="2">
+       <widget class="QComboBox" name="codecCombo">
+        <property name="toolTip">
+         <string>ALAC is lossless. AAC files are about 5 times smaller. Applies to new stems.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0" colspan="3">
+       <widget class="QCheckBox" name="autoWaveform">
+        <property name="toolTip">
+         <string>Also needs "Generate waveforms when analyzing library" on the page Waveforms.</string>
+        </property>
+        <property name="text">
+         <string>Generate stem waveforms</string>
+        </property>
+       </widget>
+      </item>
+      <item row="3" column="0" colspan="3">
+       <widget class="QCheckBox" name="deckCpuJobsDuringPlayback">
+        <property name="toolTip">
+         <string>Only for the device CPU. Can cause dropouts.</string>
+        </property>
+        <property name="text">
+         <string>Run deck jobs on the CPU while a deck is playing</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="providerLabel">
+        <property name="toolTip">
+         <string>The program that makes the stems. stemgen handles only tracks with 44.1 kHz.</string>
+        </property>
+        <property name="text">
+         <string>Generator</string>
+        </property>
+        <property name="buddy">
+         <cstring>providerCombo</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="1" colspan="2">
+       <widget class="QComboBox" name="providerCombo">
+        <property name="toolTip">
+         <string>The program that makes the stems. stemgen handles only tracks with 44.1 kHz.</string>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel" name="modelLabel">
+        <property name="toolTip">
+         <string>Empty: chosen by the quality. A model that is entered here is used for every quality. Mixxx may not suggest cue points for its stems.</string>
+        </property>
+        <property name="text">
+         <string>Model, from the library</string>
+        </property>
+        <property name="buddy">
+         <cstring>modelEdit</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="5" column="1" colspan="2">
+       <widget class="QLineEdit" name="modelEdit">
+        <property name="toolTip">
+         <string>Empty: chosen by the quality. A model that is entered here is used for every quality. Mixxx may not suggest cue points for its stems.</string>
+        </property>
+        <property name="placeholderText">
+         <string>Chosen by the quality</string>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="QLabel" name="segmentLabel">
+        <property name="toolTip">
+         <string>Length of the pieces in which a track is separated. Shorter pieces need less memory on the graphics card. stemgen ignores it.</string>
+        </property>
+        <property name="text">
+         <string>Segment</string>
+        </property>
+        <property name="buddy">
+         <cstring>segmentSpin</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="1" colspan="2">
+       <widget class="QSpinBox" name="segmentSpin">
+        <property name="toolTip">
+         <string>Length of the pieces in which a track is separated. Shorter pieces need less memory on the graphics card. stemgen ignores it.</string>
+        </property>
+        <property name="specialValueText">
+         <string>Automatic</string>
+        </property>
+        <property name="suffix">
+         <string> s</string>
+        </property>
+        <property name="maximum">
+         <number>100</number>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="0">
+       <widget class="QLabel" name="pythonLabel">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="text">
+         <string>Python (with Demucs)</string>
+        </property>
+        <property name="buddy">
+         <cstring>pythonEdit</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="1">
+       <widget class="QLineEdit" name="pythonEdit">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="placeholderText">
+         <string>Found automatically</string>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="2">
+       <widget class="QPushButton" name="pythonBrowse">
+        <property name="text">
+         <string>Browse...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="8" column="0">
+       <widget class="QLabel" name="ffmpegLabel">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="text">
+         <string>ffmpeg</string>
+        </property>
+        <property name="buddy">
+         <cstring>ffmpegEdit</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="8" column="1">
+       <widget class="QLineEdit" name="ffmpegEdit">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="placeholderText">
+         <string>Found automatically</string>
+        </property>
+       </widget>
+      </item>
+      <item row="8" column="2">
+       <widget class="QPushButton" name="ffmpegBrowse">
+        <property name="text">
+         <string>Browse...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="0">
+       <widget class="QLabel" name="wrapperLabel">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="text">
+         <string>Generator script</string>
+        </property>
+        <property name="buddy">
+         <cstring>wrapperEdit</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="1">
+       <widget class="QLineEdit" name="wrapperEdit">
+        <property name="toolTip">
+         <string>Empty: found automatically.</string>
+        </property>
+        <property name="placeholderText">
+         <string>Found automatically</string>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="2">
+       <widget class="QPushButton" name="wrapperBrowse">
+        <property name="text">
+         <string>Browse...</string>
         </property>
        </widget>
       </item>
@@ -387,7 +577,7 @@
      <property name="sizeHint" stdset="0">
       <size>
        <width>20</width>
-       <height>40</height>
+       <height>0</height>
       </size>
      </property>
     </spacer>

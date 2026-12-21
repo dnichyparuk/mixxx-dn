@@ -22,7 +22,7 @@
 | Designs, order of work, open questions | [ideas/README.md](ideas/README.md) |
 | **Questions that wait for the DJ,** with evidence and status, in Russian | [ideas/open-questions-review-ru.md](ideas/open-questions-review-ru.md) |
 | Where our features keep their data, what is precious | [ideas/foundation/data-storage.md](ideas/foundation/data-storage.md) |
-| All settings of the fork, and rules for new ones (accepted, not built yet) | [ideas/foundation/settings-organisation.md](ideas/foundation/settings-organisation.md) |
+| Settings of the fork: [page Stems](stems/features/library-and-preferences.md), [page DJ Tools](djtools/preferences.md), [rules for new ones](fork-rules.md#settings) | Review with a list of all: [ideas/foundation/settings-organisation.md](ideas/foundation/settings-organisation.md) |
 | Moving to a newer Mixxx | [stems/technical/porting.md](stems/technical/porting.md) |
 
 ## Function map

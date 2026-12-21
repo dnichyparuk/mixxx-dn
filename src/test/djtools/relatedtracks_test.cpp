@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "control/controlobject.h"
+#include "djtools/djtoolssettings.h"
 #include "djtools/related/relatedquery.h"
 #include "library/library.h"
 #include "library/librarytablemodel.h"
@@ -83,6 +84,17 @@ TEST(RelatedQueryTest, Pinned) {
                              "crate:\"Set core\" bpm:\"\" | "
                              "crate:\"Set tonight\""),
             query.pinnedToString(core, tonight));
+}
+
+TEST(RelatedQueryTest, AnEmptyCrateNameAsksForNothing) {
+    useNotation(KeyUtils::KeyNotation::Lancelot);
+    const QString name = QStringLiteral("Set");
+    RelatedQuery query;
+    EXPECT_EQ(QString(), query.pinnedToString(QString(), QString()));
+    query.bpm = 124;
+    EXPECT_EQ(QStringLiteral("crate:\"Set\""), query.pinnedToString(QString(), name));
+    EXPECT_EQ(QStringLiteral("crate:\"Set\" ~bpm:124 | crate:\"Set\" bpm:\"\""),
+            query.pinnedToString(name, QString()));
 }
 
 TEST(RelatedQueryTest, EveryNotationIsUnderstood) {
@@ -222,7 +234,7 @@ TEST_F(RelatedTracksTest, NotAnalysedFromTheCratesAndNew) {
     press();
     EXPECT_EQ((QList<TrackId>{inCrate, sevenDays}), found());
 
-    m_pConfig->setValue(RelatedTracks::kShowUnanalysedConfigKey, false);
+    m_pConfig->setValue(mixxx::djtools::settings::kRelatedShowUnanalysed, false);
     press();
     EXPECT_TRUE(found().isEmpty());
 }

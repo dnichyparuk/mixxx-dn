@@ -405,7 +405,11 @@ TEST_F(CueWriterTest, Check5QuietTimeAfterAPlayer) {
     QElapsedTimer timer;
     timer.start();
     offer(song);
-    EXPECT_EQ(CueStatus::State::Ready, state(song));
+    const auto offered = state(song);
+    // On a busy computer the search alone can take longer than the quiet time.
+    if (timer.elapsed() < 1400) {
+        EXPECT_EQ(CueStatus::State::Ready, offered);
+    }
     ASSERT_TRUE(waitForState(song, CueStatus::State::Written));
     EXPECT_GE(timer.elapsed(), 1400);
 }

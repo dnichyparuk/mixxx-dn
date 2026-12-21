@@ -45,9 +45,6 @@ class DeckLoopHold : public QObject {
     /// Looks at the deck. Called about every 50 ms.
     void look();
 
-    static const ConfigKey kEnabledConfigKey;
-    static const ConfigKey kReserveSecondsConfigKey;
-
   private:
     void readLoops();
     bool switchOn(const LoopHoldState::Loop& loop);

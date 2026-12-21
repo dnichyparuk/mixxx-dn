@@ -6,12 +6,19 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QPushButton>
 #include <QSpinBox>
+#include <QTemporaryDir>
+#include <utility>
 
 #include "stems/engine/enginebufferstemswap.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/mixxxtest.h"
+#include "test/pagepicture.h"
 
 using mixxx::stems::StemService;
 
@@ -40,7 +47,8 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_EQ(QStringLiteral("alac"), child<QComboBox>(dlg, "codecCombo")->currentData().toString());
     EXPECT_EQ(QStringLiteral("cli.mixxx-demucs"),
             child<QComboBox>(dlg, "providerCombo")->currentData().toString());
-    EXPECT_EQ(StemService::kDefaultCacheQuotaGb, child<QDoubleSpinBox>(dlg, "quotaSpin")->value());
+    EXPECT_EQ(mixxx::stems::settings::CacheLimit::kDefaultGb,
+            child<QDoubleSpinBox>(dlg, "quotaSpin")->value());
     EXPECT_FALSE(child<QCheckBox>(dlg, "autoGenerateOnPlay")->isChecked());
     EXPECT_FALSE(child<QCheckBox>(dlg, "deckCpuJobsDuringPlayback")->isChecked());
     EXPECT_FALSE(child<QCheckBox>(dlg, "hotSwap")->isChecked());
@@ -70,21 +78,25 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     child<QLineEdit>(dlg, "ffmpegEdit")->setText(QStringLiteral("C:/tools/ffmpeg.exe"));
     dlg.slotApply();
 
-    EXPECT_FALSE(config()->getValue(StemService::kUseCachedStemsConfigKey, true));
-    EXPECT_DOUBLE_EQ(3.0, config()->getValue(StemService::kCacheQuotaGbConfigKey, 0.0));
-    EXPECT_TRUE(config()->getValue(StemService::kPauseDuringPlaybackConfigKey, false));
-    EXPECT_TRUE(config()->getValue(StemService::kAutoGenerateOnPlayConfigKey, false));
-    EXPECT_TRUE(config()->getValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, false));
+    EXPECT_FALSE(config()->getValue(mixxx::stems::settings::kUseCachedStems, true));
+    EXPECT_DOUBLE_EQ(3.0, config()->getValue(mixxx::stems::settings::kCacheQuotaGb, 0.0));
+    EXPECT_TRUE(config()->getValue(mixxx::stems::settings::kPauseDuringPlayback, false));
+    EXPECT_TRUE(config()->getValue(mixxx::stems::settings::kAutoGenerateOnPlay, false));
+    EXPECT_TRUE(config()->getValue(mixxx::stems::settings::kDeckCpuJobsDuringPlayback, false));
     EXPECT_TRUE(config()->getValue(ConfigKey("[Stems]", "hot_swap"), false));
     EXPECT_TRUE(config()->getValue(ConfigKey("[Stems]", "hot_swap_auto"), false));
     EXPECT_TRUE(EngineBufferStemSwap::originalsOnStemPath());
-    EXPECT_EQ(QStringLiteral("quality"), config()->getValueString(StemService::kGeneratorPresetConfigKey));
+    EXPECT_EQ(QStringLiteral("quality"),
+            config()->getValueString(mixxx::stems::settings::kGeneratorPreset));
     EXPECT_EQ(QStringLiteral("fast"),
-            config()->getValueString(StemService::kDeckGeneratorPresetConfigKey));
-    EXPECT_EQ(QStringLiteral("cpu"), config()->getValueString(StemService::kGeneratorDeviceConfigKey));
-    EXPECT_EQ(5, config()->getValue(StemService::kGeneratorSegmentConfigKey, 0));
-    EXPECT_EQ(QStringLiteral("htdemucs_ft"), config()->getValueString(StemService::kGeneratorModelConfigKey));
-    EXPECT_EQ(QStringLiteral("C:/tools/ffmpeg.exe"), config()->getValueString(StemService::kFfmpegPathConfigKey));
+            config()->getValueString(mixxx::stems::settings::kDeckGeneratorPreset));
+    EXPECT_EQ(QStringLiteral("cpu"),
+            config()->getValueString(mixxx::stems::settings::kGeneratorDevice));
+    EXPECT_EQ(5, config()->getValue(mixxx::stems::settings::kGeneratorSegment, 0));
+    EXPECT_EQ(QStringLiteral("htdemucs_ft"),
+            config()->getValueString(mixxx::stems::settings::kGeneratorModel));
+    EXPECT_EQ(QStringLiteral("C:/tools/ffmpeg.exe"),
+            config()->getValueString(mixxx::stems::settings::kFfmpegPath));
 
     // A new page loads the saved values.
     {
@@ -112,12 +124,14 @@ TEST_F(DlgPrefStemsTest, AppliesAndResetsToDefaults) {
     EXPECT_FALSE(child<QCheckBox>(dlg, "hotSwapAuto")->isEnabled());
     EXPECT_TRUE(child<QLineEdit>(dlg, "modelEdit")->text().isEmpty());
     dlg.slotApply();
-    EXPECT_TRUE(config()->getValue(StemService::kUseCachedStemsConfigKey, false));
+    EXPECT_TRUE(config()->getValue(mixxx::stems::settings::kUseCachedStems, false));
     EXPECT_FALSE(EngineBufferStemSwap::originalsOnStemPath());
     EXPECT_FALSE(config()->getValue(ConfigKey("[Stems]", "hot_swap_auto"), true));
-    EXPECT_EQ(QStringLiteral("cuda"), config()->getValueString(StemService::kGeneratorDeviceConfigKey));
-    EXPECT_EQ(QStringLiteral("default"), config()->getValueString(StemService::kGeneratorPresetConfigKey));
-    EXPECT_TRUE(config()->getValueString(StemService::kFfmpegPathConfigKey).isEmpty());
+    EXPECT_EQ(QStringLiteral("cuda"),
+            config()->getValueString(mixxx::stems::settings::kGeneratorDevice));
+    EXPECT_EQ(QStringLiteral("default"),
+            config()->getValueString(mixxx::stems::settings::kGeneratorPreset));
+    EXPECT_TRUE(config()->getValueString(mixxx::stems::settings::kFfmpegPath).isEmpty());
 }
 
 TEST_F(DlgPrefStemsTest, ApplyReloadsServiceSettings) {
@@ -134,5 +148,133 @@ TEST_F(DlgPrefStemsTest, ApplyReloadsServiceSettings) {
         EXPECT_TRUE(service.isEnabled());
     }
     StemService::setInstance(nullptr);
+}
+
+/// A file from before this page, with every setting: OK without a change keeps it.
+TEST_F(DlgPrefStemsTest, OkKeepsAFullFile) {
+    const QList<std::pair<QString, QString>> values = {
+            {"use_cached_stems", "0"},
+            {"hot_swap", "1"},
+            {"hot_swap_auto", "1"},
+            {"generator_preset", "quality"},
+            {"deck_generator_preset", "fast"},
+            {"generator_device", "auto"},
+            {"auto_generate_on_play", "1"},
+            {"pause_during_playback", "1"},
+            {"suggest_cues", "0"},
+            {"cache_quota_gb", "10"},
+            {"cache_dir", "D:/somewhere/stems"},
+            {"generator_codec", "aac"},
+            {"auto_waveform", "0"},
+            {"deck_cpu_jobs_during_playback", "1"},
+            {"generator_provider", "cli.my-own"},
+            {"generator_model", "my_model"},
+            {"generator_segment", "12"},
+            {"python_path", "D:/tools/python.exe"},
+            {"ffmpeg_path", "D:/tools/ffmpeg.exe"},
+            {"cli_wrapper_path", "D:/tools/wrapper.py"},
+            {"tools_dir", "D:/tools"},
+            {"export_dir", "D:/export"},
+            {"suggest_cues_store_created", "1"},
+            {"suggest_cues_request", "7"},
+    };
+    for (const auto& [item, value] : values) {
+        config()->setValue(ConfigKey(QStringLiteral("[Stems]"), item), value);
+    }
+    DlgPrefStems dlg(nullptr, config());
+    dlg.slotUpdate();
+    EXPECT_FALSE(child<QCheckBox>(dlg, "deckCpuJobsDuringPlayback")->isEnabled());
+    EXPECT_TRUE(child<QComboBox>(dlg, "deviceCombo")
+                    ->currentText()
+                    .contains(QStringLiteral("GPU")));
+    dlg.slotApply();
+    for (const auto& [item, value] : values) {
+        EXPECT_EQ(value, config()->getValueString(ConfigKey(QStringLiteral("[Stems]"), item)))
+                << item.toStdString();
+    }
+    EngineBufferStemSwap::setOriginalsOnStemPath(false);
+}
+
+TEST_F(DlgPrefStemsTest, LimitIsOnlyStoredIfTheUserChangesIt) {
+    namespace settings = mixxx::stems::settings;
+    DlgPrefStems dlg(nullptr, config());
+    dlg.slotUpdate();
+    dlg.slotApply();
+    EXPECT_FALSE(config()->exists(settings::kCacheQuotaGb));
+    auto* pQuota = child<QDoubleSpinBox>(dlg, "quotaSpin");
+    // More digits than the page has, and more than it allows
+    for (const char* text : {"12.34", "200000", "0.01", "0"}) {
+        config()->setValue(settings::kCacheQuotaGb, QString::fromLatin1(text));
+        dlg.slotUpdate();
+        dlg.slotApply();
+        EXPECT_EQ(QString::fromLatin1(text),
+                config()->getValueString(settings::kCacheQuotaGb));
+    }
+    pQuota->setValue(75);
+    dlg.slotApply();
+    EXPECT_DOUBLE_EQ(75, settings::kCacheQuotaGb.get(config()));
+}
+
+TEST_F(DlgPrefStemsTest, ResetShowsAllDefaults) {
+    config()->setValue(ConfigKey("[Stems]", "suggest_cues"), true);
+    config()->setValue(ConfigKey("[Stems]", "auto_waveform"), false);
+    config()->setValue(ConfigKey("[Stems]", "generator_codec"), QStringLiteral("aac"));
+    config()->setValue(ConfigKey("[Stems]", "cache_quota_gb"), 10);
+    config()->setValue(ConfigKey("[Stems]", "cache_dir"), QStringLiteral("D:/x"));
+    config()->setValue(ConfigKey("[Stems]", "pause_during_playback"), true);
+    DlgPrefStems dlg(nullptr, config());
+    dlg.slotUpdate();
+    dlg.slotResetToDefaults();
+    EXPECT_FALSE(child<QCheckBox>(dlg, "suggestCues")->isChecked());
+    EXPECT_TRUE(child<QCheckBox>(dlg, "autoWaveform")->isChecked());
+    EXPECT_FALSE(child<QCheckBox>(dlg, "pauseDuringPlayback")->isChecked());
+    EXPECT_EQ(QStringLiteral("alac"),
+            child<QComboBox>(dlg, "codecCombo")->currentData().toString());
+    EXPECT_EQ(50, child<QDoubleSpinBox>(dlg, "quotaSpin")->value());
+    EXPECT_EQ(QString(), child<QLineEdit>(dlg, "cacheDirEdit")->text());
+}
+
+TEST_F(DlgPrefStemsTest, ThePageFits) {
+    QTemporaryDir cacheDir;
+    config()->setValue(ConfigKey("[Stems]", "cache_dir"), cacheDir.path());
+    config()->setValue(ConfigKey("[Stems]", "cache_quota_gb"), 10);
+    StemService service(config());
+    ASSERT_TRUE(service.initialize(StemService::WorkerMode::ManualForTests));
+    StemService::setInstance(&service);
+    {
+        DlgPrefStems dlg(nullptr, config());
+        dlg.slotUpdate();
+        expectPageFits(&dlg, QStringLiteral("stems"));
+    }
+    // With everything that the page can show, and the numbers of another language.
+    const QLocale oldLocale;
+    QLocale::setDefault(QLocale(QLocale::Russian));
+    {
+        DlgPrefStems dlg(nullptr, config());
+        config()->setValue(ConfigKey("[Stems]", "generator_device"), QStringLiteral("cpu"));
+        config()->setValue(ConfigKey("[Stems]", "hot_swap"), true);
+        service.batchRoom().setFreeDiskSpace([] { return qint64{2'500'000'000}; });
+        dlg.slotUpdate();
+        for (const char* name : {"cacheStatusLabel",
+                     "unknownFilesLabel",
+                     "toolsStatusLabel",
+                     "testResultLabel",
+                     "suggestCuesStatusLabel",
+                     "suggestCuesRequestLabel"}) {
+            auto* pLabel = child<QLabel>(dlg, name);
+            pLabel->setText(QString::fromLatin1(name) +
+                    QStringLiteral(": a text that is long enough for a second line, with a "
+                                   "folder such as C:/Users/Somebody/AppData/Local/Mixxx/"
+                                   "analysis/stems/objects and something after it."));
+            pLabel->show();
+        }
+        for (const char* name : {"suggestCuesStartAgain", "suggestCuesStop"}) {
+            child<QPushButton>(dlg, name)->show();
+        }
+        expectPageFits(&dlg, QStringLiteral("stems-full"));
+    }
+    QLocale::setDefault(oldLocale);
+    StemService::setInstance(nullptr);
+    service.shutdown();
 }
 // AI-generated: this file was autonomously generated by an AI agent.

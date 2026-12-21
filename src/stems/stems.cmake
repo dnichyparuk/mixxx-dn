@@ -18,6 +18,7 @@ if(STEM_CACHE)
     src/stems/cache/stemcacheindex.cpp
     src/stems/cache/stemcachelease.cpp
     src/stems/cache/stemcachemanager.cpp
+    src/stems/cache/stemcachespace.cpp
   )
   set(STEM_CACHE_HOOK_SOURCES src/stems/stemsubstitution.cpp)
   set(STEM_CACHE_ENGINE_SOURCES src/stems/engine/enginebufferstemswap.cpp)
@@ -57,6 +58,7 @@ if(STEM_CACHE)
   )
   set(
     STEM_CACHE_SERVICE_SOURCES
+    src/stems/stembatchroom.cpp
     src/stems/stemservice.cpp
     src/stems/stemdeckcontrols.cpp
     src/stems/stemswapowner.cpp
@@ -90,6 +92,7 @@ if(STEM_CACHE)
     src/test/stems/stemcachelease_test.cpp
     src/test/stems/stemcachemanager_test.cpp
     src/test/stems/stemcachesafety_test.cpp
+    src/test/stems/stemcachespace_test.cpp
     src/test/stems/stemleaseaudiosource_test.cpp
     src/test/stems/stemservice_test.cpp
     src/test/stems/stemsubstitution_test.cpp

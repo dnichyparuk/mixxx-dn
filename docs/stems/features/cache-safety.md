@@ -19,10 +19,32 @@ What the cache may delete, which stems belong to which track, and how a track is
 | Stem files away, for example the disk | Their rows stay. The stems work again when the files are back | No |
 | File that the list does not know | Stays, is not used, does not count for the limit | In Preferences |
 
-- The message is a window after the start, once. The same text stands in **Preferences > Stems** below the limit, with the number and size of unknown files. **So they cannot grow without being seen.** A button to delete them belongs to the stage "The limit is honest".
+- The message is a window after the start, once. The same text stands in **Preferences > Stems**, group "Decks". The number and size of unknown files stand in the group "Stem cache". **So they cannot grow without being seen.** There is no button to delete them (agent, 2026-12-20): after a missing list these files are all the stems of the user, and the list may come back.
 - If the cache was refused, **OK in Preferences does not switch it on**. The setting is kept for the next start.
 - **A new result wins.** Each stem file has a name of its own. The new file is stored first, then the old one goes, at once or when the last deck has let it go.
 - **Regenerate keeps the old stems until the new ones are stored.** If it fails or is cancelled, the old ones stay, and the tooltip in the library says why it failed.
+
+## The limit
+
+`[Stems],cache_quota_gb`, 50 GB in a new profile (C101, user, 2026-12-19). That is about 200 tracks of five minutes with ALAC.
+
+**A stored limit never changes by itself** (agent, 2026-12-20). Older builds stored the old default of 10 GB with every OK of the preferences, so a stored 10 may be a choice or not, and a larger limit fills the disk. The page says what 10 GB means: how much is used, about how many tracks still fit, and that new profiles have 50 GB. The user then changes it or not.
+
+After each finished job the stems that were not used for the longest time go until the cache is below its limit. **Never those of the batch that is being made** (C112, user, 2026-12-19). A batch is everything that was asked for from the library since nothing was waiting. Tracks of the selection that already have stems belong to it.
+
+| A selection | What the user sees |
+| --- | --- |
+| Fits | Nothing |
+| One track that takes the place of an older one | Nothing: this is what a limit is for |
+| Pushes out stems of other tracks | Question before: how much is needed, and how many tracks lose their stems |
+| Does not fit even so | Question before: how many fit, and that Mixxx stops there |
+| None of the new ones fits | Message, they are not started. What waits already goes on |
+
+- The sizes are estimates: from the length of the tracks and the stems that are in the cache, or 0.9 MB a second for ALAC and 0.16 for AAC. Jobs that wait already are counted.
+- **Right before each batch job the room is checked again.** If there is none, the batch stops. The tracks without stems get the state "error" with the reason in the tooltip, and one window says it. It waits until no deck plays, and counts only tracks that still have no stems then: if the user made room and generated them meanwhile, it does not come.
+- **The free space of the disk counts, too.** 1 GB always stays free, also if the cache is at its limit: a new file is stored before an old one goes. The disk is asked at a click, when the page opens, at the start and after each job on the thread of the worker, so a slow disk does not hold up the main thread while music plays.
+- Jobs from a deck are not checked and not protected. They push out old stems as before, but not those of a batch.
+- A lower limit deletes nothing at Apply, only after the next finished job.
 
 ## Which stems belong to a track
 
@@ -52,7 +74,7 @@ What the cache may delete, which stems belong to which track, and how a track is
 Nothing has to be done, and no stems are made again.
 
 1. The first start adds columns and a table. `user_version` stays 1.
-2. Every track with stems is checked once in the background. A track that is loaded on a deck goes first. Until its check is done it plays the original, and "Add stems by itself" can add them later.
+2. Every track with stems is checked once in the background. A track that is loaded on a deck goes first. Until its check is done it plays the original, and "Add them as soon as they are ready" can add them later.
 3. If two tracks shared the stems of one by mistake, the right one keeps them. The other one loses the link and needs new stems.
 
 While generation jobs run, only one check runs between two of them. So let the checks finish before a large batch.
@@ -65,6 +87,7 @@ The older build opens the cache, finds old and new stem files, and changes nothi
 
 - **The older build deletes, at its start, all files that its list does not know.** This concerns the unknown files that the new build has kept. After a missing or damaged list: put the copy back, or move the folder `objects` away, **before** starting an older build.
 - The older build also removes rows whose files are away, and does not know the lock. **Never run an older build and another Mixxx on one cache at the same time.**
+- **An older build has a limit of 10 GB if none is stored in `mixxx.cfg`**, and its next finished job deletes down to that. Store a limit on the page Stems before you go back.
 - It can again give the stems of one version of a song to another one. The new build finds this later, because a binding that the older build wrote is checked again.
 
 ## Code
@@ -76,6 +99,7 @@ The older build opens the cache, finds old and new stem files, and changes nothi
 | Lock, problem, unknown files | `StemCacheManager::open()`, `problem()`, `isOpen()`, `sweepOnStartup()`. Lock file `.lock` |
 | Storing a result | `StemCacheManager::storeStems()` |
 | Deletions that are meant | Table `pending_deletes` |
+| The limit | `StemCacheManager::evictToQuota()`, `StemCacheIndex::protectTrack()`, `space()`; calculation in `cache/stemcachespace.*`; questions and texts in `stembatchroom.*`; `StemGenerationScheduler::stopBatch()` |
 | Comparison with the mix | `cache/stemorigincheck.*`, used by `scheduler/stemreverifier.cpp` |
 | Message | `StemService::cacheProblemText()`, `showCacheProblem()`, `DlgPrefStems::showCacheStatus()` |
 
@@ -100,6 +124,7 @@ Without the stem cache the folder `src/stems` and its line in `CMakeLists.txt` g
 
 ## Tests and evidence
 
+- The limit: `StemCacheSpace*`, `StemBatchRoom*`, `StemTrackMenuAdapterTest.ABatchNeverRemovesItsOwnStems` with six tracks and room for three. The windows: `StemTrackMenuAdapterTest.TheQuestionBeforeABatch`, `CueSuggestionsTest.AStoppedBatchIsToldOnceAndNotWhileADeckPlays`.
 - `StemCacheSafety*` has one test per fault and case. `AudioFingerprint*`, `StemCache*`, `StemReverify*`, `StemTrackMenuAdapter*` cover the neighbours.
 - **Cost**, synthetic files, Windows 11, median of 11, old and new build in turn in one session. The fingerprint is made by the worker, before stems are made and at a check, never when a track loads with known stems.
 
@@ -117,6 +142,8 @@ Without the stem cache the folder `src/stems` and its line in `CMakeLists.txt` g
 
 ## Known limits
 
+- A batch that was interrupted by the end of Mixxx is not protected after the next start: its stems are then stems like any others.
+- The number of tracks that fit is an estimate. If a batch stops earlier or later than the question said, nothing is lost.
 - The comparison does not see a difference that lies between the windows, or a voice more than about 24 dB below the music (17 dB for AAC) if the right file is away or damaged. The right file then loses its link later and needs new stems.
 - With AAC stems, half a second of nothing but loud noise over the whole spectrum can look like other audio (0.95 with white noise in stereo). That track loses its link and needs new stems. ALAC, the default, does not have this problem.
 - If a new decoder starts a file at another sample, the old stems are shifted against it and are not used. Make them again.

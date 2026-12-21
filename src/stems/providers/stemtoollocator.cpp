@@ -10,14 +10,10 @@
 
 #include "moc_stemtoollocator.cpp"
 #include "stems/providers/clistemgeneratorprovider.h"
+#include "stems/stemsettings.h"
 #include "util/assert.h"
 
 namespace mixxx::stems {
-
-const ConfigKey kStemPythonPathConfigKey =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("python_path"));
-const ConfigKey kStemToolsDirConfigKey =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("tools_dir"));
 
 namespace {
 
@@ -270,14 +266,10 @@ const StemToolInfo& StemToolSnapshot::tool(StemTool tool) const {
 StemToolSearchInput StemToolSearchInput::fromConfig(const UserSettingsPointer& pConfig) {
     StemToolSearchInput input;
     if (pConfig) {
-        input.pythonPath = pConfig->getValueString(kStemPythonPathConfigKey).trimmed();
-        // The same key as StemService::kFfmpegPathConfigKey.
-        input.ffmpegPath = pConfig->getValueString(
-                                          ConfigKey(QStringLiteral("[Stems]"),
-                                                  QStringLiteral("ffmpeg_path")))
-                                   .trimmed();
-        input.wrapperPath = pConfig->getValueString(kStemCliWrapperPathConfigKey).trimmed();
-        input.toolsDir = pConfig->getValueString(kStemToolsDirConfigKey).trimmed();
+        input.pythonPath = settings::kPythonPath.get(pConfig);
+        input.ffmpegPath = settings::kFfmpegPath.get(pConfig);
+        input.wrapperPath = settings::kCliWrapperPath.get(pConfig);
+        input.toolsDir = settings::kToolsDir.get(pConfig);
         input.resourceDir = pConfig->getResourcePath();
     }
     input.appDir = QCoreApplication::applicationDirPath();

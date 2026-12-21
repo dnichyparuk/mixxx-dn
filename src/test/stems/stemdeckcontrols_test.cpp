@@ -13,6 +13,7 @@
 #include "stems/providers/stemgeneratorregistry.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "test/stems/stemdeckcontrols_testutil.h"
@@ -41,12 +42,12 @@ class StemDeckControlsTest : public MixxxTest, public ::SoundSourceProviderRegis
   protected:
     void SetUp() override {
         ASSERT_TRUE(m_tempDir.isValid());
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
         config()->setValue(
-                StemService::kGeneratorProviderConfigKey, QString(ControlledStemProvider::kId));
+                settings::kGeneratorProvider, QString(ControlledStemProvider::kId));
         config()->setValue(
-                StemService::kGeneratorPresetConfigKey, QStringLiteral("quality"));
+                settings::kGeneratorPreset, QStringLiteral("quality"));
         addControl(QStringLiteral("[Master]"), QStringLiteral("crossfader"));
         addControl(QStringLiteral("[App]"), QStringLiteral("num_samplers"));
         addControl(QStringLiteral("[App]"), QStringLiteral("num_preview_decks"));
@@ -153,10 +154,10 @@ class StemDeckControlsTest : public MixxxTest, public ::SoundSourceProviderRegis
 /// uses them is checked by GenerateButtonSchedulesDeckJob.
 TEST_F(StemDeckControlsTest, DeckSettingsIgnoreMenuPresetAndModel) {
     config()->setValue(
-            StemService::kGeneratorProviderConfigKey, QStringLiteral("cli.mixxx-demucs"));
-    config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("auto"));
-    config()->setValue(StemService::kGeneratorCodecConfigKey, QStringLiteral("aac"));
-    config()->setValue(StemService::kGeneratorSegmentConfigKey, 5);
+            settings::kGeneratorProvider, QStringLiteral("cli.mixxx-demucs"));
+    config()->setValue(settings::kGeneratorDevice, QStringLiteral("auto"));
+    config()->setValue(settings::kGeneratorCodec, QStringLiteral("aac"));
+    config()->setValue(settings::kGeneratorSegment, 5);
     const auto light = StemService::deckGenerationSettingsFromConfig(config());
     EXPECT_EQ(QStringLiteral("default"), light.preset);
     EXPECT_EQ(QStringLiteral("htdemucs"), light.modelId);
@@ -167,18 +168,18 @@ TEST_F(StemDeckControlsTest, DeckSettingsIgnoreMenuPresetAndModel) {
     EXPECT_EQ(QStringLiteral("htdemucs_ft_specialists"),
             StemService::generationSettingsFromConfig(config()).modelId);
 
-    config()->setValue(StemService::kGeneratorModelConfigKey, QStringLiteral("other"));
+    config()->setValue(settings::kGeneratorModel, QStringLiteral("other"));
     EXPECT_TRUE(light == StemService::deckGenerationSettingsFromConfig(config()));
     EXPECT_EQ(QStringLiteral("other"),
             StemService::generationSettingsFromConfig(config()).modelId);
 
     // Without an override the preset "default" is the same job (P2-D46).
-    config()->setValue(StemService::kGeneratorModelConfigKey, QString());
-    config()->setValue(StemService::kGeneratorPresetConfigKey, QStringLiteral("default"));
+    config()->setValue(settings::kGeneratorModel, QString());
+    config()->setValue(settings::kGeneratorPreset, QStringLiteral("default"));
     EXPECT_TRUE(light == StemService::generationSettingsFromConfig(config()));
 
     // The preset of the decks changes only the deck jobs (P2-D95).
-    config()->setValue(StemService::kDeckGeneratorPresetConfigKey, QStringLiteral("quality"));
+    config()->setValue(settings::kDeckGeneratorPreset, QStringLiteral("quality"));
     const auto deck = StemService::deckGenerationSettingsFromConfig(config());
     EXPECT_EQ(QStringLiteral("quality"), deck.preset);
     EXPECT_EQ(QStringLiteral("htdemucs_ft_specialists"), deck.modelId);
@@ -449,7 +450,7 @@ TEST_F(StemDeckControlsTest, BatchQueuedTrackShowsState7AndGeneratePromotes) {
     const auto pRunning = newTrack(kOtherTrackId);
     const auto pTrack = newTrack(kTrackId);
     // Equal settings: the batch job itself is promoted.
-    config()->setValue(StemService::kGeneratorPresetConfigKey, QStringLiteral("default"));
+    config()->setValue(settings::kGeneratorPreset, QStringLiteral("default"));
     m_pService->reloadGenerationSettings();
     m_pProvider->m_block.store(true);
     load(2, pRunning);
@@ -536,7 +537,7 @@ TEST_F(StemDeckControlsTest, PressAfterShutdownIsIgnored) {
 }
 
 TEST_F(StemDeckControlsTest, CpuDeckJobWaitsUntilNoDeckPlays) {
-    config()->setValue(StemService::kGeneratorDeviceConfigKey, QStringLiteral("cpu"));
+    config()->setValue(settings::kGeneratorDevice, QStringLiteral("cpu"));
     m_pService->reloadGenerationSettings();
     const auto pTrack = newTrack(kTrackId);
     load(1, pTrack);
@@ -554,7 +555,7 @@ TEST_F(StemDeckControlsTest, CpuDeckJobWaitsUntilNoDeckPlays) {
     load(1, pOther);
     press(1, "stem_generate");
     EXPECT_FALSE(scheduler()->isRunning());
-    config()->setValue(StemService::kDeckCpuJobsDuringPlaybackConfigKey, true);
+    config()->setValue(settings::kDeckCpuJobsDuringPlayback, true);
     m_pService->reloadGenerationSettings();
     EXPECT_TRUE(scheduler()->isRunning());
     ASSERT_TRUE(waitForState(1, State::CachedNotActive));
@@ -578,7 +579,7 @@ TEST_F(StemDeckControlsTest, GpuDeckJobRunsWhileBatchJobsArePaused) {
 /// The order for a track that is loaded onto a playing deck: `play_latched` is
 /// set before the track is announced, and does not change afterwards.
 TEST_F(StemDeckControlsTest, AutoGeneratesWhenTrackIsAnnouncedAfterTheStart) {
-    config()->setValue(StemService::kAutoGenerateOnPlayConfigKey, true);
+    config()->setValue(settings::kAutoGenerateOnPlay, true);
     setValue(1, "play", 1.0);
     setValue(1, "play_latched", 1.0);
     QCoreApplication::processEvents();

@@ -48,6 +48,10 @@
 #include "preferences/dialog/dlgprefmodplug.h"
 #endif // __MODPLUG__
 
+#ifdef __DJ_TOOLS__
+#include "djtools/ui/dlgprefdjtools.h"
+#endif // __DJ_TOOLS__
+
 #ifdef __STEM_CACHE__
 #include "stems/ui/dlgprefstems.h"
 #endif // __STEM_CACHE__
@@ -254,6 +258,13 @@ DlgPreferences::DlgPreferences(
             tr("Modplug Decoder"),
             "ic_preferences_modplug.svg");
 #endif // __MODPLUG__
+
+#ifdef __DJ_TOOLS__
+    addPageWidget(PreferencesPage(new DlgPrefDjTools(this, m_pConfig),
+                          new QTreeWidgetItem(contentsTreeWidget, QTreeWidgetItem::Type)),
+            tr("DJ Tools"),
+            "ic_preferences_library.svg");
+#endif // __DJ_TOOLS__
 
 #ifdef __STEM_CACHE__
     addPageWidget(PreferencesPage(

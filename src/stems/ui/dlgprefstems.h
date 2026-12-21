@@ -17,7 +17,8 @@ namespace Ui {
 class DlgPrefStems;
 } // namespace Ui
 
-/// Preferences page of the generated stems cache ([Stems] settings).
+/// Preferences page "Stems", see docs/stems/features/library-and-preferences.md. The
+/// settings stand in stems/stemsettings.h.
 class DlgPrefStems : public DlgPreferencePage {
     Q_OBJECT
 
@@ -60,9 +61,15 @@ class DlgPrefStems : public DlgPreferencePage {
     void showSuggestCuesStatus();
     /// What is wrong with the cache, and files that it does not know.
     void showCacheStatus();
+    /// What is used, and how many tracks fit into the limit on the page.
+    void showCacheUse();
 
     const std::unique_ptr<Ui::DlgPrefStems> m_pUi;
     const UserSettingsPointer m_pConfig;
+    /// As slotUpdate() has shown them: values that the user has not changed are not
+    /// stored.
+    double m_shownQuotaGb = 0;
+    int m_shownSegment = 0;
 
     // The self-test runs on its own thread (R14): the UI stays responsive.
     QThread* m_pTestThread = nullptr;

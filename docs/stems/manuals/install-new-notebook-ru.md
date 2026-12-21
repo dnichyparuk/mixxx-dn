@@ -15,7 +15,7 @@
    предупредит, а стемы будут работать.
    Если Windows покажет предупреждение SmartScreen: «Подробнее» → «Выполнить в любом случае».
 3. Запускайте Mixxx файлом **`start-mixxx-stems.cmd`**.
-4. В Mixxx: **Preferences → Stems → Test Provider**. Ответ должен начинаться с `OK:`.
+4. В Mixxx: **Preferences → Stems → Test**. Ответ должен начинаться с `OK:`.
 
 Без NVIDIA: откройте командную строку в этой папке и запустите `setup-stems.cmd -Cpu`. Потом в
 Mixxx выберите **Preferences → Stems → Device: CPU (slow)**.

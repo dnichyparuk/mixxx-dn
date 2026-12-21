@@ -26,6 +26,7 @@
 #include "stems/providers/stemproviderselftest.h"
 #include "stems/scheduler/stemgenerationscheduler.h"
 #include "stems/stemservice.h"
+#include "stems/stemsettings.h"
 #include "stems/ui/dlgprefstems.h"
 #include "stems/ui/stemtrackmenuadapter.h"
 #include "test/mixxxtest.h"
@@ -781,7 +782,7 @@ class StemToolsServiceTest : public MixxxTest, public ::SoundSourceProviderRegis
         mixxxtest::copyFile(
                 getTestDir().filePath(QStringLiteral("stems/stem02/trance_mainmix.wav")),
                 m_originalPath);
-        config()->setValue(StemService::kCacheDirConfigKey,
+        config()->setValue(settings::kCacheDir,
                 m_tempDir.filePath(QStringLiteral("cache")));
         m_pTrack = Track::newDummy(m_originalPath, kTrackId);
     }
@@ -794,7 +795,7 @@ class StemToolsServiceTest : public MixxxTest, public ::SoundSourceProviderRegis
     bool createService(bool builtIn = false) {
         m_pService = std::make_unique<StemService>(config());
         if (!builtIn) {
-            config()->setValue(StemService::kGeneratorProviderConfigKey,
+            config()->setValue(settings::kGeneratorProvider,
                     QString(ToggleProvider::kId));
             m_pProvider = std::make_shared<ToggleProvider>();
             EXPECT_TRUE(m_pService->registry()->registerProvider(m_pProvider));
@@ -826,11 +827,12 @@ class StemToolsServiceTest : public MixxxTest, public ::SoundSourceProviderRegis
     /// No tool can be found: every choice is wrong.
     void breakAllTools() {
         const QString nowhere = m_tempDir.filePath(QStringLiteral("nowhere"));
-        config()->setValue(kStemPythonPathConfigKey,
+        config()->setValue(settings::kPythonPath,
                 QString(nowhere + QStringLiteral("/") + exe(QStringLiteral("python"))));
-        config()->setValue(StemService::kFfmpegPathConfigKey,
+        config()->setValue(settings::kFfmpegPath,
                 QString(nowhere + QStringLiteral("/") + exe(QStringLiteral("ffmpeg"))));
-        config()->setValue(kStemCliWrapperPathConfigKey, QString(nowhere + QStringLiteral("/script.py")));
+        config()->setValue(settings::kCliWrapperPath,
+                QString(nowhere + QStringLiteral("/script.py")));
     }
 
     TrackPointer newTrack(int id) {
@@ -890,9 +892,9 @@ TEST_F(StemToolsServiceTest, ToolsInstalledWhileMixxxRunsAreFound) {
     const QString python = makeFile(m_tempDir.filePath(QStringLiteral("inst/") + exe(QStringLiteral("python"))));
     const QString ffmpeg = makeFile(m_tempDir.filePath(QStringLiteral("inst/") + exe(QStringLiteral("ffmpeg"))));
     const QString script = makeFile(m_tempDir.filePath(QStringLiteral("inst/script.py")));
-    config()->setValue(kStemPythonPathConfigKey, python);
-    config()->setValue(StemService::kFfmpegPathConfigKey, ffmpeg);
-    config()->setValue(kStemCliWrapperPathConfigKey, script);
+    config()->setValue(settings::kPythonPath, python);
+    config()->setValue(settings::kFfmpegPath, ffmpeg);
+    config()->setValue(settings::kCliWrapperPath, script);
     // What Apply does.
     m_pService->reloadGenerationSettings();
     ASSERT_TRUE(waitFor([this] { return m_pService->isGeneratorAvailable(); }));
@@ -1010,7 +1012,7 @@ TEST_F(StemToolsServiceTest, MenuIsOffWithAReasonAndOnWhenToolsAreThere) {
 TEST_F(StemToolsServiceTest, CacheFolderThatCannotBeUsedDoesNotBreakTheTools) {
     // A folder below a file cannot be made.
     const QString blocker = makeFile(m_tempDir.filePath(QStringLiteral("blocker")));
-    config()->setValue(StemService::kCacheDirConfigKey, QString(blocker + QStringLiteral("/cache")));
+    config()->setValue(settings::kCacheDir, QString(blocker + QStringLiteral("/cache")));
     EXPECT_FALSE(createService());
     waitForTools();
     EXPECT_FALSE(m_pService->isEnabled());
@@ -1045,7 +1047,7 @@ TEST_F(StemToolsServiceTest, PreferencesShowTheToolsAndKeepTheChosenPython) {
         const QString nowhere = m_tempDir.filePath(QStringLiteral("nowhere/") + exe(QStringLiteral("python")));
         pPython->setText(nowhere);
         dlg.slotApply();
-        EXPECT_EQ(nowhere, config()->getValueString(kStemPythonPathConfigKey));
+        EXPECT_EQ(nowhere, config()->getValueString(settings::kPythonPath));
         ASSERT_TRUE(waitFor([&] {
             return !m_pService->toolLocator()->isRefreshing() &&
                     !m_pService->toolSnapshot()->python.error.isEmpty();

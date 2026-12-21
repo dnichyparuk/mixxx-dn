@@ -73,9 +73,11 @@ Preferences, Controllers, группа «Library»:
 
 | Настройка | Если выключить |
 |---|---|
-| Show related tracks | Вместо списка можно выбрать обычный поиск |
+| Second library button opens | Вместо списка можно выбрать обычный поиск |
 | Hold the second library button to pin | Вторая кнопка срабатывает сразу при нажатии, закрепления с неё нет |
 | Hold the first library button for later | То же для первой кнопки |
+
+**Насколько можно менять темп.** Preferences, страница **DJ Tools**, пункт **Largest change of tempo**, по умолчанию 6%. Фильтр «Tempo» убирает треки, которым нужно больше. Новое значение видно, когда список построится заново: со следующим треком или когда вы переключите фильтр.
 
 Подробности для разработчика: [related-list.md](related-list.md).
 

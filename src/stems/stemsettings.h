@@ -2,29 +2,165 @@
 #pragma once
 
 #include <QString>
+#include <algorithm>
 
 #include "preferences/configobject.h"
+#include "preferences/usersettings.h"
 
-/// Key and default of the settings of the stem module, each in one place. Begins
-/// with the automatic cue points; the older keys of StemService follow when the page
-/// Stems is sorted.
+/// The settings of the stem module: key, default and limits, each in one place. The
+/// page in the preferences and the code that uses a setting both read it from here.
+/// Rules for a new one: docs/fork-rules.md, "Settings".
 namespace mixxx::stems::settings {
 
-/// bool: find cue points for new stems and write them as hotcues 2 and 3.
-inline const ConfigKey kSuggestCues =
-        ConfigKey(QStringLiteral("[Stems]"), QStringLiteral("suggest_cues"));
-inline constexpr bool kSuggestCuesDefault = false;
+class Key {
+  public:
+    explicit Key(const QString& item)
+            : m_key(QStringLiteral("[Stems]"), item) {
+    }
+    operator const ConfigKey&() const {
+        return m_key;
+    }
 
+  private:
+    ConfigKey m_key;
+};
+
+class Flag : public Key {
+  public:
+    Flag(const QString& item, bool defaultValue)
+            : Key(item),
+              defaultValue(defaultValue) {
+    }
+    bool get(const UserSettingsPointer& pConfig) const {
+        return pConfig->getValue<bool>(*this, defaultValue);
+    }
+    const bool defaultValue;
+};
+
+/// A value that is not a number gives the default, one outside the limits the limit.
+template<typename T>
+class Number : public Key {
+  public:
+    Number(const QString& item, T defaultValue, T least, T greatest)
+            : Key(item),
+              defaultValue(defaultValue),
+              least(least),
+              greatest(greatest) {
+    }
+    T get(const UserSettingsPointer& pConfig) const {
+        return std::clamp(pConfig->getValue<T>(*this, defaultValue), least, greatest);
+    }
+    const T defaultValue;
+    const T least;
+    const T greatest;
+};
+
+/// Without spaces at the ends. An empty value gives the default.
+class Text : public Key {
+  public:
+    explicit Text(const QString& item, const QString& defaultValue = QString())
+            : Key(item),
+              defaultValue(defaultValue) {
+    }
+    QString get(const UserSettingsPointer& pConfig) const {
+        const QString value = pConfig->getValueString(*this).trimmed();
+        return value.isEmpty() ? defaultValue : value;
+    }
+    const QString defaultValue;
+};
+
+/// Gigabytes of 1024^3 bytes. Zero, less, or no number gives the default. The page
+/// offers 0.1 and more, the key may hold less.
+class CacheLimit : public Key {
+  public:
+    static constexpr double kDefaultGb = 50.0;
+    /// The default until 2026-12-20. Every OK in the preferences has stored it, so it
+    /// cannot be told from a choice of the user and stays.
+    static constexpr double kOldDefaultGb = 10.0;
+    static constexpr double kGreatestGb = 100000.0;
+    static constexpr double kBytesPerGb = 1024.0 * 1024.0 * 1024.0;
+
+    using Key::Key;
+    double get(const UserSettingsPointer& pConfig) const {
+        const double value = pConfig->getValue<double>(*this, kDefaultGb);
+        return value > 0.0 ? std::min(value, kGreatestGb) : kDefaultGb;
+    }
+    qint64 bytes(const UserSettingsPointer& pConfig) const {
+        return static_cast<qint64>(get(pConfig) * kBytesPerGb);
+    }
+};
+
+// ---- Decks ----
+
+inline const Flag kUseCachedStems(QStringLiteral("use_cached_stems"), true);
+/// Prepare decks for adding stems while they play, from the next load on.
+inline const Flag kHotSwap(QStringLiteral("hot_swap"), false);
+/// Add them without a button. Needs kHotSwap.
+inline const Flag kHotSwapAuto(QStringLiteral("hot_swap_auto"), false);
+
+// ---- Stem generation ----
+
+/// "fast", "default" or "quality", for jobs from the library.
+inline const Text kGeneratorPreset(
+        QStringLiteral("generator_preset"), QStringLiteral("default"));
+/// The same for jobs from a deck (P2-D95).
+inline const Text kDeckGeneratorPreset(
+        QStringLiteral("deck_generator_preset"), QStringLiteral("default"));
+/// "cpu" only if the user has chosen it (D2). "auto" is an old value that means the
+/// same as "cuda" for our generator.
+inline const Text kGeneratorDevice(
+        QStringLiteral("generator_device"), QStringLiteral("cuda"));
+/// Make the stems of a track without stems when it starts to play (P2-D20, P2-D41).
+inline const Flag kAutoGenerateOnPlay(QStringLiteral("auto_generate_on_play"), false);
+/// Hold back the next job from the library while a deck plays (R9, OQ-8).
+inline const Flag kPauseDuringPlayback(QStringLiteral("pause_during_playback"), false);
+
+// ---- Automatic cues ----
+
+/// Find cue points for new stems and write them as hotcues 2 and 3.
+inline const Flag kSuggestCues(QStringLiteral("suggest_cues"), false);
 /// State, no setting: stems_decisions.sqlite was made once. If it is missing later,
 /// it was lost.
-inline const ConfigKey kSuggestCuesStoreCreated = ConfigKey(
-        QStringLiteral("[Stems]"), QStringLiteral("suggest_cues_store_created"));
-
+inline const Key kSuggestCuesStoreCreated(QStringLiteral("suggest_cues_store_created"));
 /// State, no setting: the last "Suggest Cue Points", see
 /// CueSuggestions::storeRequestState(). If it is open, it goes on at the next start, also
 /// with the setting off.
-inline const ConfigKey kSuggestCuesRequest = ConfigKey(
-        QStringLiteral("[Stems]"), QStringLiteral("suggest_cues_request"));
+inline const Key kSuggestCuesRequest(QStringLiteral("suggest_cues_request"));
+
+// ---- Stem cache ----
+
+inline const CacheLimit kCacheQuotaGb(QStringLiteral("cache_quota_gb"));
+/// Empty: stems-cache in the settings folder. Read at the start.
+inline const Text kCacheDir(QStringLiteral("cache_dir"));
+
+// ---- Advanced ----
+
+/// "alac" or "aac"
+inline const Text kGeneratorCodec(
+        QStringLiteral("generator_codec"), QStringLiteral("alac"));
+/// Also needs [Library],EnableWaveformGenerationWithAnalysis (R3).
+inline const Flag kAutoWaveform(QStringLiteral("auto_waveform"), true);
+/// With the device "cpu": start jobs from a deck also while a deck plays (P2-D46).
+inline const Flag kDeckCpuJobsDuringPlayback(
+        QStringLiteral("deck_cpu_jobs_during_playback"), false);
+inline const Text kGeneratorProvider(
+        QStringLiteral("generator_provider"), QStringLiteral("cli.mixxx-demucs"));
+/// Empty: the model of the quality. Only for jobs from the library.
+inline const Text kGeneratorModel(QStringLiteral("generator_model"));
+/// Seconds, 0: chosen by the generator.
+inline const Number<int> kGeneratorSegment(
+        QStringLiteral("generator_segment"), 0, 0, 100);
+/// Paths of the tools, empty: search. See StemToolLocator.
+inline const Text kPythonPath(QStringLiteral("python_path"));
+inline const Text kFfmpegPath(QStringLiteral("ffmpeg_path"));
+inline const Text kCliWrapperPath(QStringLiteral("cli_wrapper_path"));
+/// Only in mixxx.cfg.
+inline const Text kToolsDir(QStringLiteral("tools_dir"));
+
+// ---- Export ----
+
+/// State, no setting: the folder of the last export (C102).
+inline const Text kExportDir(QStringLiteral("export_dir"));
 
 } // namespace mixxx::stems::settings
 // AI-generated: this file was autonomously generated by an AI agent.

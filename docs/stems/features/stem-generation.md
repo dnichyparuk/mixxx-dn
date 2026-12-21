@@ -7,8 +7,9 @@ Stems are made by an external program in the background. The generator itself, i
 ## Behaviour
 
 - **Stems > Generate Stems** in the track menu queues the selected tracks (batch jobs). **Regenerate Stems** replaces the stored ones when the new ones are ready; if it fails, they stay. A deck can ask for its track as well: [deck generation](deck-generation.md).
-- Two quality presets (P2-D95): **track menu** (`generator_preset`) and **decks** (`deck_generator_preset`). The model override applies to the track menu only.
+- Two quality presets (P2-D95): **from the library** (`generator_preset`) and **from a deck** (`deck_generator_preset`). A model that is entered by hand applies to the library only.
 - Stems that exist are used, whatever preset made them. A deck job for such a track is not started.
+- A selection that does not fit into the limit of the cache: a question before, and the batch stops before it deletes its own stems, see [the limit](cache-safety.md#the-limit).
 - The preset is stored with the stems and shown in the library. `fast` and `default` use the same model and the same cache entry: the first file stays until it is made again.
 
 ## Settings in `[Stems]`
@@ -17,9 +18,9 @@ Stems are made by an external program in the background. The generator itself, i
 | --- | --- | --- |
 | `generator_provider` | `cli.mixxx-demucs` | Or `cli.stemgen` |
 | `generator_preset`, `deck_generator_preset` | `default` | `fast`, `default`, `quality` |
-| `generator_model` | empty | Model override, track menu only |
-| `generator_device` | `cuda` | `cpu` only if chosen, never by itself (D2) |
-| `generator_segment` | 0 | 0 is the default of the program |
+| `generator_model` | empty | "Model, from the library" on the page. Not for jobs from a deck |
+| `generator_device` | `cuda` | `cpu` only if chosen, never by itself (D2). An old `auto` works like `cuda` and is kept, but the page no longer offers it |
+| `generator_segment` | 0 | 0 to 100 seconds. 0 is the default of the program, "Automatic" on the page |
 | `generator_codec` | `alac` | `aac` loses quality |
 | `python_path`, `ffmpeg_path`, `cli_wrapper_path`, `tools_dir` | empty | See "Finding the tools" |
 | `pause_during_playback` | off | Holds back batch jobs while a deck plays |

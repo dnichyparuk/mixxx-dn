@@ -85,9 +85,6 @@ struct StemToolSearchInput {
     static StemToolSearchInput fromConfig(const UserSettingsPointer& pConfig);
 };
 
-extern const ConfigKey kStemPythonPathConfigKey; // [Stems],python_path
-extern const ConfigKey kStemToolsDirConfigKey;   // [Stems],tools_dir
-
 /// Finds the stem tools and keeps the latest result (P2-2d).
 ///
 /// search() only looks at files and starts nothing. refresh() runs it on a
